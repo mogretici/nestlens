@@ -12,7 +12,12 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join, resolve } from 'path';
-import { installable, waitForInstallable, type FetchLike } from '../../scripts/registry-wait.mjs';
+import {
+  INSTALL_ACCEPT,
+  installable,
+  waitForInstallable,
+  type FetchLike,
+} from '../../scripts/registry-wait.mjs';
 
 const ROOT = resolve(__dirname, '..', '..');
 
@@ -45,10 +50,32 @@ describe('registry-wait', () => {
     expect(requests).toEqual([
       {
         url: 'https://registry.npmjs.org/nestlens-mcp',
-        accept: 'application/vnd.npm.install-v1+json',
+        accept: INSTALL_ACCEPT,
       },
     ]);
   });
+
+  it('sends the Accept header npm sends, byte for byte', () => {
+    // The CDN keeps a copy per header value: 0.20.1 waited on the bare media
+    // type, saw the version, and npx kept getting the stale corgi document.
+    const pacote = readFileSync(
+      join(ROOT, 'node_modules', 'npm', 'node_modules', 'pacote', 'lib', 'registry.js'),
+      'utf8',
+    );
+    const corgi = /const corgiDoc = '([^']+)'/.exec(pacote)?.[1];
+
+    expect(corgi).toBeDefined();
+    expect(INSTALL_ACCEPT).toBe(corgi);
+  });
+
+  it.each(['smoke-published-package.mjs', 'smoke-mcp-package.mjs'])(
+    '%s installs with prefer-online, so a retry is not answered from npm’s cache',
+    (script) => {
+      const source = readFileSync(join(ROOT, 'scripts', script), 'utf8');
+
+      expect(source).toContain("npm_config_prefer_online: 'true'");
+    },
+  );
 
   it('escapes a scoped name the way the registry expects', async () => {
     // Arrange
