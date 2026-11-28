@@ -76,7 +76,14 @@ const waitForRegistry = (target) =>
  */
 const handshake = (command, args, cwd) =>
   new Promise((resolvePromise) => {
-    const child = spawn(command, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    // prefer-online makes npm revalidate a packument it has cached instead of
+    // trusting it for the registry's max-age of 300 seconds: without it, a stale
+    // document from the first attempt answered every retry with ETARGET.
+    const child = spawn(command, args, {
+      cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, npm_config_prefer_online: 'true' },
+    });
     const replies = [];
     let stderr = '';
     const finish = (result) => {

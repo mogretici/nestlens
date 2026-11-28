@@ -104,7 +104,7 @@ try {
       'reflect-metadata',
       'rxjs',
     ],
-    { cwd: workspace, stdio: 'inherit' },
+    { cwd: workspace, stdio: 'inherit', env: { ...process.env, npm_config_prefer_online: 'true' } },
   );
 
   writeFileSync(join(workspace, 'main.js'), APP);

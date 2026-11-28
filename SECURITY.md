@@ -88,6 +88,7 @@ maintainers' job, not the reporter's.
 
 | Advisory | Severity | Affected | Summary |
 |---|---|---|---|
+| [GHSA-9r38-c8pc-684q](https://github.com/mogretici/nestlens/security/advisories/GHSA-9r38-c8pc-684q) | Medium | `>= 0.7.0, < 0.20.1` | A failed alert delivery logged the webhook URL, which carries the Telegram, Slack or Discord secret |
 | [GHSA-6j6j-5mp3-j5hf](https://github.com/mogretici/nestlens/security/advisories/GHSA-6j6j-5mp3-j5hf) | High | `< 0.8.13` | Recorded request bodies were never masked |
 | [GHSA-2rh2-q3cq-qxxv](https://github.com/mogretici/nestlens/security/advisories/GHSA-2rh2-q3cq-qxxv) | High | `< 0.8.7` | IP whitelist could be bypassed with an `X-Forwarded-For` header |
 

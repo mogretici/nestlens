@@ -1,3 +1,5 @@
+export const INSTALL_ACCEPT: string;
+
 export type FetchLike = (
   url: URL,
   init: { headers: Record<string, string> },
