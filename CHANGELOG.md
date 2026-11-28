@@ -1,3 +1,10 @@
+## [0.20.1](https://github.com/mogretici/nestlens/compare/v0.20.0...v0.20.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **alerting:** name a failed webhook by position and host, never by its URL ([6997ba8](https://github.com/mogretici/nestlens/commit/6997ba8eb7f75fcf81069826d21131cf4768a3c1)), closes [#2](https://github.com/mogretici/nestlens/issues/2)
+
 # [0.20.0](https://github.com/mogretici/nestlens/compare/v0.19.1...v0.20.0) (2026-11-28)
 
 
