@@ -120,6 +120,19 @@ fail; on 0.21.0 each distinct error paged, so an operation two of whose fields
 failed paged twice. A `filter` that dropped 4xx resolver exceptions to keep
 them off the pager can go; the Exceptions page still lists them.
 
+Error log lines are paired too. With an application logger NestLens records —
+pino, winston, nestjs-pino, any logger object rather than `logger: false` —
+Nest's `ExceptionsHandler` logs every 5xx it answers at `error`, and so does a
+catch-all filter that logs, under the request's id; that line paged a second
+time, as *New log entry*. An `error` or `fatal` line logged by a request is now
+part of that request's one failure. Whichever of a request's entries arrives
+first is the page — often that line, since the exception is written once the
+answer is out — so each now says what failed: a log line gives its level,
+context and first line (`Error: <message>` for Nest's), a request its method,
+path and status, an operation its name, status and first error. A message adds
+at most 500 characters to a page. A request that answered fine but logged an
+error still pages once; a line logged outside any request pages as before.
+
 ### A rate beside `failures-only` keeps what it picks
 
 `preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures

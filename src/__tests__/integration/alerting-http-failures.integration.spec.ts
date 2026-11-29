@@ -15,6 +15,11 @@
  * NestLens's answering a moment later — against a local stand-in for the
  * webhook, with the throttle the application configured.
  *
+ * Each runs without a logger and with one of the application's own, which
+ * NestLens records: Nest's `ExceptionsHandler` and a catch-all filter log a
+ * 5xx at `error`, under the request's id, and on 0.21.0 that line paged a
+ * second time, as "New log entry".
+ *
  * 0.20.3, measured with this file: the application's filter ahead paged once
  * for a 5xx, never for a 400, and once for the 404 (the request was stored
  * with the thrown value's 500); NestLens's alone paged twice for a 5xx and
@@ -31,6 +36,8 @@ import {
   Get,
   HttpException,
   INestApplication,
+  Logger,
+  LoggerService,
   Module,
 } from '@nestjs/common';
 import { APP_FILTER, NestFactory } from '@nestjs/core';
@@ -42,7 +49,7 @@ import request from 'supertest';
 import { NestLensModule } from '../../nestlens.module';
 import { CollectorService } from '../../core/collector.service';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
-import { ExceptionEntry } from '../../types';
+import { ExceptionEntry, LogEntry } from '../../types';
 
 const SENTINEL = 'alerting probe: sentinel';
 
@@ -52,10 +59,13 @@ const databaseError = (code: string, message: string): Error =>
 
 /**
  * The application's own catch-all: an HttpException with its status, a
- * missing record with a 404, anything else with a 500.
+ * missing record with a 404, anything else with a 500 — logged at `error`,
+ * as a catch-all does.
  */
 @Catch()
 class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
     const status =
@@ -64,9 +74,20 @@ class AllExceptionsFilter implements ExceptionFilter {
         : (exception as { code?: unknown }).code === 'P2025'
           ? 404
           : 500;
+    if (status >= 500) this.logger.error((exception as Error).message, (exception as Error).stack);
     response.status(status).json({ statusCode: status });
   }
 }
+
+/** An application's logger, printing nothing: what NestLens records through it is what counts. */
+const silentLogger = (): LoggerService => ({
+  log: () => undefined,
+  error: () => undefined,
+  warn: () => undefined,
+  debug: () => undefined,
+  verbose: () => undefined,
+  fatal: () => undefined,
+});
 
 /**
  * The same answers, a moment after the filter is handed the exception, as a
@@ -101,6 +122,13 @@ class ProbeController {
   recordMissing(): never {
     throw databaseError('P2025', 'no such row');
   }
+
+  /** Succeeds, having logged that something it depends on failed. */
+  @Get('logged-failure')
+  loggedFailure(): { ok: true } {
+    new Logger('ProbeController').error('alerting probe: the cache is unreachable');
+    return { ok: true };
+  }
 }
 
 type FilterOrder =
@@ -108,11 +136,21 @@ type FilterOrder =
   | "NestLens's filter alone"
   | "the application's filter behind NestLens's, answering later";
 
-describe.each([
-  "the application's filter ahead of NestLens's",
-  "NestLens's filter alone",
-  "the application's filter behind NestLens's, answering later",
-] as const)('a failures webhook, with %s', (order: FilterOrder) => {
+type Logging = 'no logger' | "the application's logger";
+
+describe.each(
+  (
+    [
+      "the application's filter ahead of NestLens's",
+      "NestLens's filter alone",
+      "the application's filter behind NestLens's, answering later",
+    ] as const
+  ).flatMap((order) =>
+    (['no logger', "the application's logger"] as const).map(
+      (logging) => [order, logging] as [FilterOrder, Logging],
+    ),
+  ),
+)('a failures webhook, with %s and %s', (order: FilterOrder, logging: Logging) => {
   vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
   let stub: Server;
@@ -169,7 +207,7 @@ describe.each([
     class ProbeModule {}
 
     const created = await NestFactory.create(ProbeModule, new ExpressAdapter(), {
-      logger: false,
+      logger: logging === 'no logger' ? false : silentLogger(),
     });
     if (order === "the application's filter ahead of NestLens's") {
       created.useGlobalFilters(new AllExceptionsFilter());
@@ -209,17 +247,55 @@ describe.each([
     return posts.filter((text) => !text.includes(SENTINEL));
   };
 
-  it('pages once for a route that fails unexpectedly', async () => {
-    expect(await pagesFor('/probe/server-failure', 500)).toHaveLength(1);
+  // The one page says what failed, whichever entry of the request opened it:
+  // the exception, or the line Nest's ExceptionsHandler (or the application's
+  // filter) logged with the error's message.
+  it('pages once for a route that fails unexpectedly, with its message', async () => {
+    const pages = await pagesFor('/probe/server-failure', 500);
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toContain('alerting probe: a route failed');
   });
 
-  it('pages once for a database error answered with a 500', async () => {
-    expect(await pagesFor('/probe/database-failure', 500)).toHaveLength(1);
+  it('pages once for a database error answered with a 500, with its message', async () => {
+    const pages = await pagesFor('/probe/database-failure', 500);
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toContain('connection lost');
   });
 
   it('never pages for a bad request', async () => {
     expect(await pagesFor('/probe/bad-request', 400)).toEqual([]);
   });
+
+  if (logging === "the application's logger") {
+    it('pages once for an error logged by a request that succeeded, with the line', async () => {
+      const pages = await pagesFor('/probe/logged-failure', 200);
+
+      expect(pages).toHaveLength(1);
+      expect(pages[0]).toContain('alerting probe: the cache is unreachable');
+    });
+
+    // What the page is made from when that line arrives first: Nest's own
+    // ExceptionsHandler line, or the application filter's, as recorded.
+    it("records the error line a 5xx is logged with, under the request's id", async () => {
+      await pagesFor('/probe/server-failure', 500);
+
+      const storage = app!.get<StorageInterface>(STORAGE);
+      const exceptions = (await storage.find({ type: 'exception', limit: 10 })) as ExceptionEntry[];
+      const routed = exceptions.find((entry) => entry.payload.request !== undefined);
+      const lines = (await storage.find({ type: 'log', limit: 100 })) as LogEntry[];
+      const line = lines.find((entry) => entry.payload.level === 'error');
+      expect(routed?.requestId).toBeDefined();
+      expect(line?.requestId).toBe(routed?.requestId);
+      // Nest 11's ExceptionsHandler logs the stack as the message, first line
+      // `Error: <message>`; a filter of the application's logs what it chose.
+      expect(line?.payload.context).toBe(
+        order === "NestLens's filter alone" ? 'ExceptionsHandler' : 'AllExceptionsFilter',
+      );
+      expect(line?.payload.message.split('\n')[0]).toContain('alerting probe: a route failed');
+    });
+  }
 
   it('records on each exception the status its request was answered with', async () => {
     app = await start();

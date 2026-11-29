@@ -35,7 +35,7 @@ export interface Sampler {
 }
 
 /** Types that are recorded whatever the rate says, unless configured otherwise. */
-const DEFAULT_ALWAYS: EntryType[] = ['exception'];
+export const DEFAULT_ALWAYS: EntryType[] = ['exception'];
 
 /**
  * FNV-1a, 32-bit.

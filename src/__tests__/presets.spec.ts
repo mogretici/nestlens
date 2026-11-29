@@ -8,7 +8,7 @@
  * reaching it at a hundred lines of configuration, arrived at by reading that
  * source.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { NestLensModule } from '../nestlens.module';
 import { NESTLENS_CONFIG, NestLensConfig } from '../nestlens.config';
 import { Entry } from '../types';
@@ -192,5 +192,80 @@ describe('the failures-only preset', () => {
 
     expect(plain.sampling).toBeUndefined();
     expect(plain.filter).toBeUndefined();
+  });
+});
+
+/**
+ * What share of the entries no request owns — a cron's job, a scheduled log
+ * line — the rate keeps under the preset, through both of the collector's
+ * decisions: the sampler, then the filter.
+ *
+ * Such an entry is sampled on a coin flip rather than a hash, as nothing has
+ * to give the same answer twice. The preset's filter flipped a second coin
+ * for a type the sampler had already decided — one `always` does not name —
+ * so a rate of 0.05 kept one in four hundred of them.
+ */
+describe('the failures-only preset, for entries no request owns', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** A seeded stand-in for `Math.random` (mulberry32), so the share is the same on every run. */
+  const seeded = (seed: number): (() => number) => {
+    let current = seed >>> 0;
+    return () => {
+      current = (current + 0x6d2b79f5) >>> 0;
+      let mixed = current;
+      mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  /** The share of `runs` entries the collector would keep: sampled, then filtered. */
+  const keptShare = async (config: NestLensConfig, candidate: () => Entry): Promise<number> => {
+    vi.spyOn(Math, 'random').mockImplementation(seeded(42));
+    const effective = provided(config);
+    const sampler = createSampler(effective.sampling);
+    const runs = 20_000;
+    let kept = 0;
+    for (let index = 0; index < runs; index += 1) {
+      const next = candidate();
+      if (sampler && !sampler.shouldRecord(next)) continue;
+      if ((await effective.filter?.(next)) === false) continue;
+      kept += 1;
+    }
+    return kept / runs;
+  };
+
+  const completedJob = (): Entry => entry('job', { status: 'completed', name: 'email' });
+
+  it('keeps the rate of a type the sampler decides, not the rate squared', async () => {
+    const share = await keptShare(
+      { preset: 'failures-only', sampling: { rate: 0.05, always: ['exception'] } },
+      completedJob,
+    );
+
+    expect(share).toBeGreaterThan(0.04);
+    expect(share).toBeLessThan(0.06);
+  });
+
+  it('keeps the rate of a type `always` names, which the filter alone decides', async () => {
+    const share = await keptShare(
+      { preset: 'failures-only', sampling: { rate: 0.05 } },
+      completedJob,
+    );
+
+    expect(share).toBeGreaterThan(0.04);
+    expect(share).toBeLessThan(0.06);
+  });
+
+  it('keeps the rate of a query no request ran', async () => {
+    const share = await keptShare({ preset: 'failures-only', sampling: { rate: 0.05 } }, () =>
+      entry('query', { query: 'SELECT 1', duration: 1 }),
+    );
+
+    expect(share).toBeGreaterThan(0.04);
+    expect(share).toBeLessThan(0.06);
   });
 });

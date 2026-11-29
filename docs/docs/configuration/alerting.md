@@ -73,6 +73,20 @@ That is enough to get a message in Slack whenever your application throws.
 }
 ```
 
+The title and the description say what failed, for each kind of entry that
+can page:
+
+| Entry | Title | Description |
+|---|---|---|
+| exception | its name | its message, and the route or message it was thrown in |
+| error or fatal log line | `ERROR log (<context>)` | the first line of the message — Nest's `ExceptionsHandler` logs the stack there, and its first line is `Error: <message>` |
+| request | `Request failed` | `POST /orders → 503` |
+| GraphQL operation | `GraphQL operation failed` | `mutation PlaceOrder → 500`, and its first error |
+
+A message adds at most 500 characters to a page — Telegram refuses a message
+over 4096 — and what is sent is the masked entry. Any other type is announced
+as `New <type> entry`.
+
 ## Throttling
 
 The same failure usually fires many times in a row. Each webhook keeps a dedup
@@ -176,6 +190,10 @@ entries of a failed request.
 
 The same holds on a GraphQL API: a failed operation's exceptions, one per error
 a resolver threw, and its `graphql` entry share the request's id and page once.
+And for an `error` or `fatal` log line recorded while a request ran — Nest's
+`ExceptionsHandler` logs every 5xx it answers, and a catch-all filter usually
+does too: it is part of that request's failure, not a second one. A request
+that answered fine but logged an error pages once for it.
 
 For finer control — say, only exceptions from a specific route — use the
 [entry filter](/docs/advanced/filtering-entries) to drop entries before they
