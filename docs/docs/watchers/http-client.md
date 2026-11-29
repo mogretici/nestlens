@@ -69,6 +69,12 @@ mask it.
 
 Each hop of a redirect `fetch` follows is its own request, and its own entry.
 
+An entry carries the request id and the [OpenTelemetry](../integrations/opentelemetry.md)
+trace of the code that made the call. undici reports the end of a response
+from the connection it came over, and a pooled keep-alive connection belongs
+to whichever call opened it, so the watcher keeps the caller's context from the
+moment the call starts and records the entry inside it.
+
 ### One entry per axios call
 
 axios on Node sends through `node:http` — or undici, with its `fetch` adapter
@@ -86,7 +92,28 @@ call to the same URL made at the same moment is still recorded.
   delivered in a scope the watcher does not record.
 - Calls to a NestLens API — a path with a `__nestlens__` segment — such as the
   [MCP server's](../integrations/mcp.md) when it runs in the same process.
+- An OpenTelemetry exporter's own calls, such as the OTLP/HTTP exporter
+  sending a batch of spans or metrics. The SDK exports with tracing suppressed
+  in the context (`suppressTracing` from `@opentelemetry/core`), and a call
+  made there is not recorded. This needs `@opentelemetry/api` and
+  `openTelemetry` left on; see
+  [OpenTelemetry](../integrations/opentelemetry.md#an-exporters-own-calls).
+  Any other telemetry or monitoring agent that sends over `fetch` or
+  `node:http` is recorded like any call: list its host in `ignoreHosts`.
 - Hosts in `ignoreHosts`.
+
+### Two applications in one process
+
+The diagnostics channels belong to the process, not to an application. With
+two NestLens applications in one process, such as a test suite that boots
+several, each one subscribes, and each records every outgoing call the
+process makes, the other application's included. A call made while the other application served a request carries
+that request's id, which this application's storage has no entry for. The
+other application's axios calls are among them, since axios sends through
+`node:http` and the claim that keeps them to one entry is made only to the
+watcher the instance was handed to. To record the process's calls once, leave
+the channels on in one application and set `diagnosticsChannels: false` in the
+others, which then record only an axios instance handed to them.
 
 ### Turning it off
 

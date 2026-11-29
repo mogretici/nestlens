@@ -133,6 +133,11 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * the reason either way — with the error's code, never its address — so one
    * queue that records does not hide another that does not.
    */
+  /** Only a queue handed to `setupBullMQQueue()` has a connection whose state can change. */
+  followsConnection(): boolean {
+    return this.config.enabled === true && this.bullmqQueues.length > 0;
+  }
+
   connectionState(): 'settling' | 'settled' {
     return this.bullmqQueues.some((q) => q.state === 'connecting' && q.code === undefined)
       ? 'settling'
@@ -271,10 +276,9 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       const start = await within(startRead, this.unanswering.has(target) ? 0 : START_ID_WAIT_MS);
       if (start === TIMED_OUT) {
         this.unanswering.add(target);
-        void startRead.then(
-          () => this.unanswering.delete(target),
-          () => undefined,
-        );
+        // Settled either way, the Redis has answered: the next queue waits again.
+        const answered = (): void => void this.unanswering.delete(target);
+        void startRead.then(answered, answered);
       }
 
       const open = (lastEventId: string | undefined): void => {

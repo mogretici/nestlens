@@ -1,6 +1,7 @@
 import type { Logger } from '@nestjs/common';
 import { currentRequestId, runOutsideRequestContext } from '../../core/request-context';
-import { capturePayload } from '../capture-payload';
+import { serializePayload } from '../../core/storage/serialize-payload';
+import { markStructure, OMITTED_VALUE } from '../../core/payload-structure';
 import type { QueryData } from './query.watcher';
 
 /**
@@ -156,6 +157,18 @@ const ENVELOPE = new Set([
 
 /** How many commands may wait for their reply before the oldest is forgotten. */
 const MAX_IN_FLIGHT = 10_000;
+
+/**
+ * How much rendered command document may wait for replies before the oldest
+ * is forgotten.
+ *
+ * Each waiting command holds up to `MAX_COMMAND_BYTES`, so the count alone let
+ * ten thousand lost replies keep 0.6 GB. A connection carries one command at
+ * a time, so what is really in flight is bounded by the pool — 100
+ * connections by default, 6.4 MB at the largest — and a command still waiting
+ * past this is one whose reply was lost.
+ */
+const MAX_IN_FLIGHT_BYTES = 16 * 1024 * 1024;
 
 const MAX_QUERY_TEXT = 1_000;
 
@@ -321,11 +334,16 @@ const readable = (value: unknown, ancestors: Set<object> = new Set()): unknown =
   }
 };
 
-/** What `parameters` holds: the readable command document, or its size when too large. */
-const recordedCommand = (command: Record<string, unknown>): unknown => {
+/**
+ * What `parameters` holds — the readable command document, or its size when
+ * too large — and how many bytes it was measured at.
+ */
+const recordedCommand = (command: Record<string, unknown>): { value: unknown; bytes: number } => {
   const body = commandBody(command);
-  const kept = capturePayload(body, MAX_COMMAND_BYTES);
-  return kept === body ? readable(body) : kept;
+  const bytes = serializePayload(body).length;
+  return bytes > MAX_COMMAND_BYTES
+    ? { value: markStructure({ _truncated: true, _size: bytes }, OMITTED_VALUE), bytes: 0 }
+    : { value: readable(body), bytes };
 };
 
 /** `CommandNotFound (59): no such command: 'nope'` — the code first, then one line. */
@@ -387,6 +405,8 @@ interface InFlight {
   parameters: unknown[];
   database: string;
   requestId?: string;
+  /** What `parameters` was measured at, counted against `MAX_IN_FLIGHT_BYTES`. */
+  bytes: number;
 }
 
 /** One client this application records, with what it put on it. */
@@ -590,29 +610,43 @@ export class MongoCommandMonitor {
 
   private listen(client: MongoClientLike): [string, Listener][] {
     const inFlight = new Map<number, InFlight>();
+    let inFlightBytes = 0;
     const correlate = keepsRequestContext(client);
+
+    const forget = (requestId: number): InFlight | undefined => {
+      const command = inFlight.get(requestId);
+      if (!command) return undefined;
+      inFlight.delete(requestId);
+      inFlightBytes -= command.bytes;
+      return command;
+    };
 
     const started = (event: CommandStartedEvent): void => {
       if (!event || typeof event.commandName !== 'string') return;
       if (EXCLUDED_COMMANDS.has(event.commandName.toLowerCase())) return;
       const command = isPlainObject(event.command) ? event.command : {};
 
-      if (inFlight.size >= MAX_IN_FLIGHT) {
-        const oldest = inFlight.keys().next();
-        if (!oldest.done) inFlight.delete(oldest.value);
+      const recorded = recordedCommand(command);
+      forget(event.requestId);
+      while (
+        inFlight.size > 0 &&
+        (inFlight.size >= MAX_IN_FLIGHT || inFlightBytes + recorded.bytes > MAX_IN_FLIGHT_BYTES)
+      ) {
+        forget(inFlight.keys().next().value as number);
       }
       inFlight.set(event.requestId, {
         query: cut(describeCommand(event.commandName, command), MAX_QUERY_TEXT),
-        parameters: [recordedCommand(command)],
+        parameters: [recorded.value],
         database: event.databaseName,
         requestId: correlate ? currentRequestId() : undefined,
+        bytes: recorded.bytes,
       });
+      inFlightBytes += recorded.bytes;
     };
 
     const finish = (requestId: number, duration: number, failure: Error | undefined): void => {
-      const command = inFlight.get(requestId);
+      const command = forget(requestId);
       if (!command) return;
-      inFlight.delete(requestId);
 
       const data: QueryData = {
         query: command.query,

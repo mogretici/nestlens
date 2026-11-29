@@ -39,6 +39,12 @@ export interface ReportsWatcherStatus {
    * followed after startup, so a connection lost later is said.
    */
   connectionState?(): 'settling' | 'settled';
+  /**
+   * Whether there is a connection to follow now: the watcher is on and has a
+   * host whose connection can change. Read on every follow tick in place of
+   * the status, so it has to cost a field read.
+   */
+  followsConnection?(): boolean;
 }
 
 const DOCS_URL = 'https://nestlens-docs.vercel.app/docs';

@@ -11,7 +11,8 @@
  * Following AAA (Arrange-Act-Assert).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { ConsoleLogger, LoggerService, LogLevel } from '@nestjs/common';
+import { ConsoleLogger, Logger, LoggerService, LogLevel } from '@nestjs/common';
+import { InternalLogger } from '../../core/internal-logger';
 import { CollectorService } from '../../core/collector.service';
 import { LogWatcherConfig, NestLensConfig } from '../../nestlens.config';
 import { LogEntry } from '../../types';
@@ -253,12 +254,23 @@ describe('NestLensLogger.wrap', () => {
       expect(recorded).toEqual([]);
     });
 
-    it("skips NestLens's own lines", () => {
+    it("skips NestLens's own lines, and records the application's whatever their context", () => {
       const { lens, recorded } = build();
+      const wrapped = lens.wrap(new AppLogger());
+      const print = vi
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation((message: unknown, ...rest: unknown[]) =>
+          wrapped.log(message, ...rest),
+        );
 
-      lens.wrap(new AppLogger()).log('Dashboard mounted', 'NestLens');
+      try {
+        new InternalLogger('NestLens').log('Dashboard mounted');
+      } finally {
+        print.mockRestore();
+      }
+      wrapped.log('Flushed 12 series', 'MetricsCollector');
 
-      expect(recorded).toEqual([]);
+      expect(recorded.map(({ message }) => message)).toEqual(['Flushed 12 series']);
     });
   });
 

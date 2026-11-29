@@ -17,6 +17,11 @@ export interface DataMaskerConfig {
   sensitiveUserFields?: MaskingTerms;
   /** Replacement string for masked values */
   maskReplacement?: string;
+  /**
+   * Patterns for a credential carried in a URL's path, added to the built-in
+   * Telegram, Slack and Discord ones. Each capture group is masked.
+   */
+  sensitiveUrlPaths?: readonly RegExp[];
   /** Whether to sanitize stack traces in production */
   sanitizeStackTraces?: boolean;
   /**
@@ -208,6 +213,34 @@ const newWalk = (): Walk => ({ path: new Set<object>(), remaining: MAX_MASK_NODE
 const URL_CREDENTIALS = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]*)@/;
 
 /**
+ * APIs that take their credential as a path segment, each with the secret in
+ * a capture group.
+ *
+ * Masking is by field name and a path segment has none, so a webhook URL
+ * reached storage whole: the HTTP client watcher records every call the
+ * application makes to these, in `url` and again in `path`. Matched without
+ * the host, as `path` has none; each shape is specific enough to stand alone.
+ * `security.dataMasking.sensitiveUrlPaths` adds to the list.
+ */
+const SENSITIVE_URL_PATHS: readonly RegExp[] = [
+  // Telegram Bot API: /bot<id>:<token>/<method>, and /file/bot<id>:<token>/<path>.
+  /\/bot\d+:([A-Za-z0-9_-]+)/,
+  // Slack incoming webhook: /services/T…/B…/<secret>.
+  /\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/([A-Za-z0-9]+)/,
+  // Discord webhook: /api[/v10]/webhooks/<id>/<token>.
+  /\/api(?:\/v\d+)?\/webhooks\/\d+\/([A-Za-z0-9_-]+)/,
+];
+
+/** What the `d` flag adds to a match; the ES2022 lib is not in this compile. */
+type MatchWithIndices = RegExpExecArray & {
+  indices?: ([number, number] | undefined)[];
+};
+
+/** A pattern made global and given group indices, which masking each group needs. */
+const compilePathPattern = (pattern: RegExp): RegExp =>
+  new RegExp(pattern.source, `${pattern.flags.replace(/[gyd]/g, '')}gd`);
+
+/**
  * Service for masking sensitive data in entries.
  * Prevents sensitive information from being stored or displayed.
  */
@@ -392,6 +425,7 @@ export class DataMaskerService {
   private readonly namesParam: (fieldName: string) => boolean;
   private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
+  private readonly urlPathPatterns: readonly RegExp[];
   private readonly sanitizeStackTraces: boolean;
   private readonly stackTraceSanitization: StackTraceSanitization;
   private readonly isProduction: boolean;
@@ -416,6 +450,9 @@ export class DataMaskerService {
     this.namesParam = createExactTermMatcher(this.sensitiveParams);
     this.namesUserField = createExactTermMatcher(this.sensitiveUserFields);
     this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
+    this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
+      compilePathPattern,
+    );
     this.sanitizeStackTraces = config?.sanitizeStackTraces ?? true;
     this.stackTraceSanitization =
       config?.stackTraceSanitization ?? (this.sanitizeStackTraces ? 'partial' : 'none');
@@ -645,9 +682,11 @@ export class DataMaskerService {
    * `postgres://app:hunter2@db/orders` — puts a credential where no field name
    * marks it, so masking the query alone would leave it in place.
    *
-   * Otherwise only the query is touched. The path is what the entry is *about*,
-   * and a path segment is not a named field, so there is nothing here to decide
-   * about it.
+   * In the path, only a segment of an API known to carry its credential there
+   * goes — a Telegram bot token, a Slack or Discord webhook secret, and the
+   * patterns `sensitiveUrlPaths` adds. The rest of the path is what the entry
+   * is *about*, and a path segment is not a named field, so there is nothing
+   * else to decide about it.
    *
    * Parsed by hand rather than through `URL`, because these are usually
    * relative (`/reset?token=…`) and `URL` needs a base for those — a base this
@@ -662,6 +701,39 @@ export class DataMaskerService {
         : `${scheme}${userinfo.slice(0, separator)}:${this.maskReplacement}@`;
     });
 
+    const pathEnd = url.search(/[?#]/);
+    const withPath =
+      pathEnd === -1
+        ? this.maskUrlPath(url)
+        : `${this.maskUrlPath(url.slice(0, pathEnd))}${url.slice(pathEnd)}`;
+
+    return this.maskUrlQuery(withPath);
+  }
+
+  /** Masks every capture group of every credential path pattern. */
+  private maskUrlPath(path: string): string {
+    const replacement = encodeURIComponent(this.maskReplacement);
+    let masked = path;
+
+    for (const pattern of this.urlPathPatterns) {
+      pattern.lastIndex = 0;
+      const ranges: [number, number][] = [];
+      for (let match = pattern.exec(masked); match; match = pattern.exec(masked)) {
+        if (match[0].length === 0) pattern.lastIndex++;
+        for (const range of (match as MatchWithIndices).indices?.slice(1) ?? []) {
+          const last = ranges[ranges.length - 1];
+          if (range && range[1] > range[0] && (!last || range[0] >= last[1])) ranges.push(range);
+        }
+      }
+      for (const [from, to] of ranges.reverse()) {
+        masked = `${masked.slice(0, from)}${replacement}${masked.slice(to)}`;
+      }
+    }
+
+    return masked;
+  }
+
+  private maskUrlQuery(url: string): string {
     const start = url.indexOf('?');
     if (start === -1) {
       return url;

@@ -307,15 +307,9 @@ NestLens's own lines — the pruning service starting, a storage write failing �
 are printed by your logger and never recorded: recording them would fill the
 Logs tab with NestLens talking about itself, and record a storage failure into
 the storage that is failing. They are told apart by the call they come from,
-not by their context, so a service of yours named like one of NestLens's is
-recorded as usual.
-
-A line whose context contains `NestLens` or `Collector` is not recorded either:
-
-```typescript
-this.logger.log('NestLens started'); // Context includes 'NestLens'
-this.logger.log('Collector processed entries'); // Context is 'Collector'
-```
+not by their context, so a service of yours named like one of NestLens's —
+`MetricsCollector`, `CollectorService`, `NestLensBridge` — is recorded as
+usual. To leave lines of your own out, use [`filter`](../advanced/filtering-entries.md).
 
 ## Error Logging Best Practices
 
@@ -435,10 +429,22 @@ export class AppModule {}
 Or, on a pino of your own, `pino({ hooks: nestLens.pinoHooks() })`. pino calls
 the hook for the levels it writes, so a level pino has switched off is not
 recorded. A `logMethod` of your own goes in as `pinoHooks({ logMethod })` and
-runs first; what it hands pino is what is recorded. The message is the one
-pino writes, with its `%s` and `%d` filled in; the merging object is the
-metadata, its `context` — where nestjs-pino puts the Nest context — the
-context, and its `err` the stack.
+runs first; what it hands pino is what is recorded. A `streamWrite` of your
+own goes in as `pinoHooks({ streamWrite })` the same way, and runs before
+NestLens reads the line. The message is the one pino writes, with its `%s` and
+`%d` filled in; the merging object is the metadata, its `context` — where
+nestjs-pino puts the Nest context — the context, and its `err` the stack.
+
+The fields are read from the line pino writes, after its
+[`redact`](https://getpino.io/#/docs/redaction) and `serializers`, not from the
+arguments. A path you redact is recorded as `[Redacted]`, or not at all with
+`remove: true`, and a serializer's output is what is stored. Only the merging
+object's own keys are recorded: pino's `time`, `pid` and `hostname` and a
+child logger's bindings are not. Pass the whole object `pinoHooks()` returns,
+since the line comes through its `streamWrite`. With `logMethod` alone, or for
+a line over 256 KB or one a `streamWrite` of yours turned into something other
+than JSON, the entry has its message and level and no fields. A stack is
+recorded when the error is under pino's default `errorKey`, `err`.
 
 ### Lines Logged on winston Directly
 
@@ -477,6 +483,23 @@ pino, a line logged through Nest's `Logger` reaches both. It is recorded once:
 the wrapper records it, and the hook or transport called inside that same call
 leaves it. A line logged on pino or winston directly reaches only the hook or
 the transport, and is recorded there.
+
+### Two Applications in One Process
+
+Nest's `Logger` is process-wide: `app.useLogger()` installs one logger that
+every `Logger` call in the process reaches, whichever application made it. The
+first NestLens application to initialise wraps that logger, and every line in
+the process is recorded in its storage, including the lines the second
+application logs. The second leaves the logger alone, so no line is recorded
+twice, and its log watcher reports `waiting` with the reason. When the first
+closes, it hands the logger back and the second wraps it, so from then on the
+second records every line. If the application installed a different logger in
+the meantime, that logger is left alone.
+
+To record each application's lines in its own storage, log through that
+application's own `NestLensLogger`, taken by injection, or through the logger
+its `wrap()` returned. Those record into the application that owns them,
+whichever logger is installed for the process.
 
 ## Related Watchers
 

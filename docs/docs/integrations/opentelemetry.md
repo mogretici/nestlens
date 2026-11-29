@@ -84,6 +84,19 @@ curl 'http://localhost:3000/nestlens/__nestlens__/api/entries/cursor?traceId=4bf
 
 The id is 32 hex characters. Capitals are accepted.
 
+## An exporter's own calls
+
+The SDK sends what it exports — spans, metrics, logs — with tracing suppressed
+in the context, so its exporter's HTTP calls are not traced themselves. The
+[HTTP client watcher](../watchers/http-client.md) reads the same flag and does
+not record a call made there, so an OTLP/HTTP exporter does not fill the HTTP
+client tab with one entry per export interval. A telemetry agent that does not
+go through the SDK's export path is recorded like any call; leave it out with
+`ignoreHosts`.
+
+With `openTelemetry: false` NestLens does not ask, and the exporter's calls are
+recorded.
+
 ## Turning it off
 
 ```typescript

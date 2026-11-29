@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { performance } from 'node:perf_hooks';
 import { currentRequestId } from '../core/request-context';
@@ -39,6 +40,14 @@ interface InFlight {
   call: ChannelCall;
   startedAt: number;
   done: boolean;
+  /**
+   * Runs a function in the async context the call was made in.
+   *
+   * undici publishes the end of a response from the socket's context, and a
+   * pooled keep-alive socket belongs to whichever call opened it; recorded
+   * there, a call took that caller's trace and request.
+   */
+  inCallerContext: <R>(fn: () => R) => R;
 }
 
 /** The parts of undici's request object this reads. */
@@ -75,7 +84,11 @@ interface NodeResponse {
 const asText = (value: unknown): string | undefined => {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (value instanceof Uint8Array) return Buffer.from(value).toString('latin1');
+  if (Buffer.isBuffer(value)) return value.toString('latin1');
+  // A view over the same memory: `Buffer.from(uint8Array)` would copy it.
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('latin1');
+  }
   return undefined;
 };
 
@@ -177,6 +190,7 @@ export const subscribeToOutgoingCalls = (
     inFlight.set(key, {
       startedAt: performance.now(),
       done: false,
+      inCallerContext: AsyncLocalStorage.snapshot(),
       call: {
         method,
         url,
@@ -219,7 +233,7 @@ export const subscribeToOutgoingCalls = (
     inFlight.delete(key);
     state.call.duration = Math.round(performance.now() - state.startedAt);
     if (error !== undefined) state.call.error = messageOf(error);
-    sink.record(state.call);
+    state.inCallerContext(() => sink.record(state.call));
   };
 
   const guarded =

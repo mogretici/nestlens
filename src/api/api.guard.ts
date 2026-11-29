@@ -15,6 +15,7 @@ import { AddressableRequest, resolveClientIp } from '../core/client-ip';
 import { AuthUser, AuthorizationConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from '../core/thenable';
 import { InternalLogger } from '../core/internal-logger';
+import { HostedRequest, isHostAllowed } from './loopback-host';
 
 /**
  * Extended Request type with NestLens auth user
@@ -145,6 +146,17 @@ export class NestLensGuard implements CanActivate, OnModuleDestroy {
     // Get merged authorization config (new config takes precedence over legacy)
     const authConfig = this.getMergedAuthConfig();
 
+    // Before anything that could grant: a rebound name reaches loopback with
+    // a loopback client address and same-origin browser headers.
+    if (!isHostAllowed(request as unknown as HostedRequest, authConfig.allowedHosts)) {
+      this.logger.warn(
+        `Access denied: Host '${String(request.headers.host)}' is not a loopback name, over a ` +
+          'loopback connection. Add it to authorization.allowedHosts if the application is ' +
+          'served under it.',
+      );
+      throw new ForbiddenException('Access denied under this host name');
+    }
+
     // 1. Check environment
     if (!this.isEnvironmentAllowed(authConfig)) {
       this.logger.warn(
@@ -262,6 +274,7 @@ export class NestLensGuard implements CanActivate, OnModuleDestroy {
           : ['development', 'local', 'test'],
       environmentVariable: authConfig.environmentVariable ?? 'NODE_ENV',
       allowedIps: authConfig.allowedIps,
+      allowedHosts: authConfig.allowedHosts,
       canAccess: authConfig.canAccess,
       requiredRoles: authConfig.requiredRoles,
     };

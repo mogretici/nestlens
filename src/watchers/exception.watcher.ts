@@ -41,6 +41,42 @@ const ORIGIN_DATA_BYTES = 64 * 1024;
  */
 const recordedMessages = new WeakSet<object>();
 
+/**
+ * For a transport whose context is not an object — `undefined`, a string —
+ * there is no message to key by, so the interceptor leaves the thrown value
+ * here and the filter, which Nest runs after it for the same message, takes
+ * it back. Taken, not kept: one exception object thrown from a constant by
+ * two messages is two exceptions. A thrown primitive is held until the next
+ * turn of the event loop, by which time the filter has run or never will.
+ */
+const pendingThrown = new WeakSet<object>();
+/** Thrown primitives by their text, counted: two messages may throw the same string. */
+const pendingPrimitives = new Map<string, number>();
+
+const primitiveKey = (thrown: unknown): string => `${typeof thrown}:${String(thrown)}`;
+
+const leavePending = (thrown: unknown): void => {
+  if (typeof thrown === 'object' && thrown !== null) {
+    pendingThrown.add(thrown);
+    return;
+  }
+  const key = primitiveKey(thrown);
+  const count = pendingPrimitives.get(key) ?? 0;
+  pendingPrimitives.set(key, count + 1);
+  if (count === 0) setImmediate(() => pendingPrimitives.delete(key)).unref();
+};
+
+/** Whether the interceptor already recorded this, taking the mark if so. */
+const takePending = (thrown: unknown): boolean => {
+  if (typeof thrown === 'object' && thrown !== null) return pendingThrown.delete(thrown);
+  const key = primitiveKey(thrown);
+  const count = pendingPrimitives.get(key) ?? 0;
+  if (count === 0) return false;
+  if (count === 1) pendingPrimitives.delete(key);
+  else pendingPrimitives.set(key, count - 1);
+  return true;
+};
+
 /** The Nest classes that answer for a microservice and a gateway, loaded when one fails. */
 interface ContextFilter {
   catch(exception: unknown, host: ArgumentsHost): Observable<unknown> | void;
@@ -306,8 +342,14 @@ export class ExceptionWatcher
     if (message) {
       if (recordedMessages.has(message)) return;
       recordedMessages.add(message);
+    } else if (origin.type === 'message') {
+      leavePending(exception);
     }
 
+    this.record(exception, origin, requestId);
+  }
+
+  private record(exception: unknown, origin: ExceptionOrigin, requestId: string | undefined): void {
     const thrown = describeThrown(exception);
     if (this.config.ignoreExceptions?.includes(thrown.name)) return;
 
@@ -326,17 +368,20 @@ export class ExceptionWatcher
   private recordFromRpcHost(exception: unknown, host: ArgumentsHost): void {
     const described = describeMessage(host);
     const message = host.getArgByIndex(1) as unknown;
+    const origin: ExceptionOrigin = {
+      type: 'message',
+      pattern: described.pattern ?? 'unknown',
+      transport: described.transport,
+      data: capturePayload(host.getArgByIndex(0), ORIGIN_DATA_BYTES),
+    };
 
-    this.recordOutsideHttp(
-      exception,
-      {
-        type: 'message',
-        pattern: described.pattern ?? 'unknown',
-        transport: described.transport,
-        data: capturePayload(host.getArgByIndex(0), ORIGIN_DATA_BYTES),
-      },
-      typeof message === 'object' && message !== null ? message : undefined,
-    );
+    if (typeof message === 'object' && message !== null) {
+      this.recordOutsideHttp(exception, origin, message);
+      return;
+    }
+
+    if (!this.config.enabled || takePending(exception)) return;
+    this.record(exception, origin, currentRequestId());
   }
 
   /**

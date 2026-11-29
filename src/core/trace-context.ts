@@ -82,6 +82,48 @@ export const resolveTraceReader = (
   };
 };
 
+/**
+ * The key the OpenTelemetry SDK sets in the context while it exports.
+ *
+ * `suppressTracing()` in `@opentelemetry/core` sets it around every export, so
+ * the exporter's own HTTP calls are not traced. `createContextKey` is
+ * `Symbol.for(description)` so that every copy of the API agrees on it.
+ */
+const SUPPRESS_TRACING = 'OpenTelemetry SDK Context Key SUPPRESS_TRACING';
+
+interface ContextApi {
+  context: { active(): { getValue(key: symbol): unknown } };
+  createContextKey(description: string): symbol;
+}
+
+/** Whether the code running where it is called is OpenTelemetry's own export. */
+export type TracingSuppressedReader = () => boolean;
+
+/**
+ * Tells whether tracing is suppressed in the active context, or `undefined`
+ * when there is no `@opentelemetry/api` to ask, or `openTelemetry` is off.
+ *
+ * Decided once, like `resolveTraceReader`; a broken install was already said
+ * by that one, so it is not said again here.
+ */
+export const resolveTracingSuppressed = (
+  config: boolean | OpenTelemetryConfig | undefined,
+  load: () => unknown = loadApi,
+): TracingSuppressedReader | undefined => {
+  if (!enabledBy(config)) return undefined;
+
+  let api: ContextApi;
+  try {
+    api = load() as ContextApi;
+  } catch {
+    return undefined;
+  }
+  if (typeof api.createContextKey !== 'function') return undefined;
+
+  const key = api.createContextKey(SUPPRESS_TRACING);
+  return () => api.context.active().getValue(key) === true;
+};
+
 const TRACE_ID = /^[0-9a-f]{32}$/;
 const SPAN_ID = /^[0-9a-f]{16}$/;
 

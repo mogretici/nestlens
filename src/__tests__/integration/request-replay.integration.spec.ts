@@ -43,6 +43,8 @@ let upstreamUrl = 'http://127.0.0.1:9';
 /** Held open by `GET /orders/slow` until a test lets it go. */
 let releaseSlow: () => void = () => undefined;
 let slowGate: Promise<void> = Promise.resolve();
+/** How many `GET /orders/slow` handlers are waiting on the gate now. */
+let slowWaiting = 0;
 const holdSlow = (): void => {
   slowGate = new Promise((resolve) => {
     releaseSlow = resolve;
@@ -98,7 +100,12 @@ class OrdersController {
 
   @Get('slow')
   async slow(): Promise<{ slow: boolean }> {
-    await slowGate;
+    slowWaiting += 1;
+    try {
+      await slowGate;
+    } finally {
+      slowWaiting -= 1;
+    }
     return { slow: true };
   }
 }
@@ -736,8 +743,8 @@ describe('request replay concurrency', () => {
     holdSlow();
     const body = { entryId: original.id, method: 'GET', path: '/orders/slow' };
     const held = Array.from({ length: 4 }, () => replay(app, body).then((response) => response));
-    // Let the four reach the application before the fifth arrives.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The four inside the application, each holding a slot, before the fifth arrives.
+    await vi.waitFor(() => expect(slowWaiting).toBe(4), { timeout: 10_000 });
 
     const fifth = await replay(app, body);
     releaseSlow();

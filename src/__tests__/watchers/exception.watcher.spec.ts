@@ -647,6 +647,55 @@ describe('ExceptionWatcher', () => {
       expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
     });
 
+    describe('on a transport whose context is not an object', () => {
+      const origin = { type: 'message' as const, pattern: 'orders.create', transport: 'custom' };
+      const hostWith = (context: unknown) =>
+        ({
+          getType: () => 'rpc',
+          getArgByIndex: (index: number) => [{ id: 1 }, context][index],
+        }) as unknown as ArgumentsHost;
+      /** One message as Nest runs it: the interceptor sees the exception, then the filter. */
+      const fail = async (thrown: unknown, context: unknown): Promise<void> => {
+        watcher.recordOutsideHttp(thrown, origin, undefined, 'msg-1');
+        await lastValueFrom(watcher.catch(thrown, hostWith(context)) as Observable<unknown>).catch(
+          () => undefined,
+        );
+      };
+
+      it.each([
+        ['an undefined context', undefined],
+        ['a string context', 'orders.create'],
+        ['a numeric context', 7],
+      ])('records an exception once with %s', async (_name, context) => {
+        await fail(new Error('boom'), context);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+
+      it('records a thrown string once', async () => {
+        await fail('boom', undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+
+      it('records one exception object thrown by two messages twice', async () => {
+        const constant = new RpcException('out of stock');
+
+        await fail(constant, undefined);
+        await fail(constant, undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(2);
+      });
+
+      it('records what only the filter sees, such as a guard’s refusal', async () => {
+        await lastValueFrom(
+          watcher.catch(new Error('forbidden'), hostWith(undefined)) as Observable<unknown>,
+        ).catch(() => undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('answers a WebSocket exception as Nest does, which it records from the gateway', async () => {
       // Arrange: a filter on a gateway is reached only through @UseFilters().
       const client = { emit: vi.fn() };

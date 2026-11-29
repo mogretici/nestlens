@@ -58,18 +58,50 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
 /**
+ * A line longer than this is not parsed: its fields are not recorded.
+ *
+ * Metadata is kept to 64 KB anyway, and a line many times that is a payload
+ * someone logged whole; parsing it on every call would cost the application
+ * more than the entry is worth.
+ */
+const MAX_PARSED_LINE = 256 * 1024;
+
+/** What pino wrote, parsed: `undefined` for a line too long or not JSON. */
+const parseLine = (line: string): Record<string, unknown> | undefined => {
+  if (line.length > MAX_PARSED_LINE) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * One call, in pino's argument order: an optional merging object or error,
  * then the message and the values it interpolates.
+ *
+ * The message, level and context come from the arguments. Every field — the
+ * metadata, the context, the error's stack — comes from the line pino wrote,
+ * `written`, which pino's `redact` and `serializers` have already been through:
+ * read from the arguments, a path the application redacts was stored as it
+ * was logged. Only the merging object's own keys are read from the line, so
+ * pino's `time`, `pid` and `hostname` and a child's bindings stay out, as they
+ * always have. Without a line to read, no field is recorded.
  *
  * nestjs-pino puts a Nest context in the merging object as `context`, which is
  * recorded as the entry's context; the rest of the object is its metadata.
  */
-const toPayload = (args: unknown[], level: LogLevelName): LogEntry['payload'] => {
+const toPayload = (
+  args: unknown[],
+  level: LogLevelName,
+  written: Record<string, unknown> | undefined,
+): LogEntry['payload'] => {
   const [first, ...rest] = args;
   const merging = first instanceof Error ? { err: first } : isRecord(first) ? first : undefined;
   const [template, ...values] = merging ? rest : args;
 
-  const { context, err, msg, ...fields } = merging ?? {};
+  const { msg, err } = merging ?? {};
   const error = err instanceof Error ? err : undefined;
   const message =
     typeof template === 'string'
@@ -80,26 +112,53 @@ const toPayload = (args: unknown[], level: LogLevelName): LogEntry['payload'] =>
           ? (error?.message ?? '')
           : toMessageString(template);
 
+  const fields: Record<string, unknown> = {};
+  for (const key of Object.keys(merging ?? {})) {
+    if (key === 'context' || key === 'err' || key === 'msg') continue;
+    if (written && Object.prototype.hasOwnProperty.call(written, key)) fields[key] = written[key];
+  }
+  const context = written?.context;
+  const writtenError = written?.err;
+  const stack = isRecord(writtenError) ? writtenError.stack : undefined;
+
   return {
     level,
     message,
     context: typeof context === 'string' ? context : undefined,
-    stack: error?.stack,
+    stack: typeof stack === 'string' ? stack : undefined,
     metadata: Object.keys(fields).length > 0 ? captureMetadata(fields) : undefined,
   };
 };
 
+/** A call pino is writing, waiting for the line it writes. */
+interface PendingLine {
+  args: unknown[];
+  level: LogLevelName;
+  written?: Record<string, unknown>;
+  /** Whether the line has been read, or there is nothing in it to read. */
+  seen: boolean;
+}
+
 /**
- * `hooks.logMethod` for pino: hands each call to pino, or to the
- * application's own `logMethod` first, and records the arguments pino
- * received. pino calls it only for a level that is enabled, so what is
- * recorded is what is written.
+ * pino's `hooks.logMethod` and `hooks.streamWrite`, together.
+ *
+ * `logMethod` hands each call to pino, or to the application's own
+ * `logMethod` first, and decides whether it is recorded; pino calls it only
+ * for a level that is enabled, so what is recorded is what is written.
+ * `streamWrite`, which pino calls inside that same call with the finished
+ * line, after the application's own `streamWrite`, is where its fields are
+ * read: past `redact` and `serializers`.
  */
 export const pinoHooks = (
   recorder: LogRecorder,
   hooks: PinoHooks = {},
-): PinoHooks & { logMethod: PinoLogMethod } => {
+): PinoHooks & {
+  logMethod: PinoLogMethod;
+  streamWrite: (line: string) => string;
+} => {
   const next = hooks.logMethod;
+  const nextStreamWrite = hooks.streamWrite;
+  let pending: PendingLine | undefined;
 
   return {
     ...hooks,
@@ -107,8 +166,23 @@ export const pinoHooks = (
       const recorded = recordedFurtherUp() ? undefined : levelOf(level);
 
       const write = function (this: unknown, ...written: unknown[]): void {
-        Reflect.apply(method, this, written);
-        if (recorded && recorder.accepts(recorded)) recorder.record(toPayload(written, recorded));
+        if (!recorded || !recorder.accepts(recorded)) {
+          Reflect.apply(method, this, written);
+          return;
+        }
+
+        const outer = pending;
+        // Without a merging object or an error there is no field to read: no parse.
+        const first = written[0];
+        const seen = !(first instanceof Error || isRecord(first));
+        const call: PendingLine = { args: written, level: recorded, seen };
+        pending = call;
+        try {
+          Reflect.apply(method, this, written);
+        } finally {
+          pending = outer;
+        }
+        recorder.record(toPayload(call.args, call.level, call.written));
       };
 
       if (next) {
@@ -116,6 +190,15 @@ export const pinoHooks = (
       } else {
         Reflect.apply(write, this, args);
       }
+    },
+    streamWrite(line: string): string {
+      const out = nextStreamWrite ? nextStreamWrite(line) : line;
+      const call = pending;
+      if (call && !call.seen) {
+        call.seen = true;
+        call.written = parseLine(out);
+      }
+      return out;
     },
   };
 };

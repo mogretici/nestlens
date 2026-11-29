@@ -17,6 +17,7 @@ import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watche
 import { decodeBody, readTextBody } from './http-client-body';
 import { ChannelCall, RedirectListener, subscribeToOutgoingCalls } from './http-client-channels';
 import { InternalLogger } from '../core/internal-logger';
+import { TracingSuppressedReader, resolveTracingSuppressed } from '../core/trace-context';
 
 /**
  * The axios surface this watcher touches.
@@ -191,6 +192,8 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   private claims: Claim[] = [];
   private readonly claimByConfig = new WeakMap<object, Claim>();
   private faultReported = false;
+  /** Set when OpenTelemetry is there to say a call is its exporter's own. */
+  private readonly tracingSuppressed?: TracingSuppressedReader;
 
   constructor(
     private readonly collector: CollectorService,
@@ -205,6 +208,9 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     const watcherConfig = nestlensConfig.watchers?.httpClient;
     this.config = resolveWatcherConfig(watcherConfig);
     this.maxBodySize = this.config.maxBodySize ?? 64 * 1024; // 64KB default; 0 captures nothing
+    this.tracingSuppressed = this.config.enabled
+      ? resolveTracingSuppressed(nestlensConfig.openTelemetry)
+      : undefined;
   }
 
   onModuleInit() {
@@ -293,6 +299,8 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
 
   private acceptsChannelCall(method: string, url: string): boolean | RedirectListener {
     if (isNestLensApi(url) || this.isIgnoredHost(hostnameOf(url))) return false;
+    // An OpenTelemetry exporter sending its batch: telemetry, not the application's call.
+    if (this.tracingSuppressed?.()) return false;
 
     const comparable = comparableUrl(url);
     const index = this.claims.findIndex(

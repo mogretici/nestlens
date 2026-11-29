@@ -181,11 +181,9 @@ export class LogRecorder {
   }
 
   record(payload: LogEntry['payload']): void {
+    // NestLens's own lines are told apart by the call, never by the context:
+    // an application's `MetricsCollector` is named like one of NestLens's.
     if (!this.accepts(payload.level) || nestLensIsSpeaking()) return;
-
-    // Lines that name NestLens, which the documentation promises are skipped.
-    const { context } = payload;
-    if (context?.includes('NestLens') || context?.includes('Collector')) return;
 
     void this.collector.collect('log', payload);
   }

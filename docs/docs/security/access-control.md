@@ -20,10 +20,11 @@ Access control in NestLens operates on multiple layers:
 `NestLensGuard` evaluates these checks in a fixed order. The first failing check denies access:
 
 1. **Rate limit** - per-IP request limit (checked before anything else; returns `429 Too Many Requests` when exceeded)
-2. **Environment** - current environment must be in `allowedEnvironments`
-3. **IP whitelist** - client IP must match `allowedIps` (only enforced when `allowedIps` is non-empty)
-4. **`canAccess`** - the custom function must not return `false`
-5. **`requiredRoles`** - the user must have all required roles
+2. **Host name over loopback** - a connection that arrived on a loopback address must name a loopback host or one in `allowedHosts` (`403`); see [DNS Rebinding](#dns-rebinding)
+3. **Environment** - current environment must be in `allowedEnvironments`
+4. **IP whitelist** - client IP must match `allowedIps` (only enforced when `allowedIps` is non-empty)
+5. **`canAccess`** - the custom function must not return `false`
+6. **`requiredRoles`** - the user must have all required roles
 
 A route that changes something then also passes `SameOriginGuard`; see
 [Cross-Site Requests](#cross-site-requests).
@@ -56,6 +57,50 @@ A caller that sends neither `Sec-Fetch-Site` nor `Origin` is not a browser —
 `curl`, a script, `nestlens-mcp` — and is answered as `NestLensGuard` decides.
 `GET` routes change nothing and are not checked. No token is needed: the
 dashboard calls its API from its own origin.
+
+## DNS Rebinding
+
+A page on another site can reach a NestLens on your own machine without any
+cross-site request. Its name, say `rebind.attacker.example`, first resolves to
+the attacker's server, which serves the page, and then to `127.0.0.1`. The
+page's requests to its own origin now reach your application at
+`localhost:3000`. The browser sees them as same-origin, so they pass
+`SameOriginGuard`. They come from `127.0.0.1`, so they pass
+`allowedIps: ['127.0.0.1']`. They could read every entry, replay requests and
+delete what was recorded.
+
+What the page cannot change is the `Host` header, which still names the
+attacker. So when a connection arrives on a loopback address, NestLens answers
+only these `Host` names, with any port:
+
+- `localhost` and any `*.localhost` name;
+- `127.0.0.1` and every other `127.x.x.x` address;
+- `[::1]`;
+- the names you list in `authorization.allowedHosts`.
+
+Any other name gets `403`, on every NestLens route, reads included: the API,
+the live stream and the dashboard page. This holds with NestLens mounted on
+your application and on a [listener of its own](./network-isolation.md), on
+Express and on Fastify.
+
+A connection that arrived on any other address, such as a server reached by
+its real hostname, is not checked. A request without a `Host` header is not
+from a browser and is not checked either.
+
+List a name when the application is served under it over loopback. That
+covers a name that `/etc/hosts` maps to `127.0.0.1`, and a reverse proxy on
+the same machine that forwards the public `Host` to `127.0.0.1`:
+
+```typescript
+NestLensModule.forRoot({
+  authorization: {
+    allowedHosts: ['dev.myapp.test', 'monitoring.example.com'],
+  },
+});
+```
+
+Names are matched case-insensitively, without the port. Each is an exact name,
+with no wildcards. A name you list is trusted to point at your own machine.
 
 ## Environment Restrictions
 
@@ -560,19 +605,23 @@ if (process.env.NODE_ENV === 'production') {
    console.log('Allowed ENVs:', config.authorization.allowedEnvironments);
    ```
 
-2. **Check IP**:
+2. **Check the host name**: over a loopback connection, a `403` with
+   `Access denied under this host name` means the `Host` header is not a
+   loopback name. Add it to `allowedHosts` (see [DNS Rebinding](#dns-rebinding)).
+
+3. **Check IP**:
    ```typescript
    console.log('Client IP:', req.ip);
    console.log('Allowed IPs:', config.authorization.allowedIps);
    ```
 
-3. **Test canAccess**:
+4. **Test canAccess**:
    ```typescript
    const result = await config.authorization.canAccess(req);
    console.log('canAccess result:', result);
    ```
 
-4. **Check Roles**:
+5. **Check Roles**:
    ```typescript
    console.log('User roles:', user.roles);
    console.log('Required roles:', config.authorization.requiredRoles);

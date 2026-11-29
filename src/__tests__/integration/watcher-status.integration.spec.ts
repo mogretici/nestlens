@@ -250,6 +250,27 @@ describe('a watcher with nothing handed over', () => {
   });
 });
 
+describe('following connections after startup', () => {
+  /** The service's own timer: the settling poll, then the follow interval. */
+  const followTimer = (app: INestApplication): unknown =>
+    (app.get(WatcherStatusService) as unknown as { timer?: unknown }).timer;
+
+  it('keeps no timer in an application with the redis and job watchers off', async () => {
+    const { app } = await boot({});
+
+    expect(followTimer(app)).toBeUndefined();
+  });
+
+  it('follows a Redis client that was handed over', async () => {
+    const client = { get: vi.fn(), set: vi.fn(), status: 'ready' };
+    const { app } = await boot({ watchers: { redis: true } }, [
+      { provide: NESTLENS_REDIS_CLIENT, useValue: client },
+    ]);
+
+    expect(followTimer(app)).toBeDefined();
+  });
+});
+
 describe('the debug line of a watcher with nothing handed over', () => {
   it('names what the event watcher actually reads, as its status does', async () => {
     // It said "install and configure @nestjs/event-emitter", which does not

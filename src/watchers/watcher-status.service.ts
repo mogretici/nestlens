@@ -152,26 +152,38 @@ export class WatcherStatusService implements OnApplicationBootstrap, OnModuleDes
    * After the report: a connection watcher that starts recording nothing says
    * so once, and once more when it records again. Read on an unref'd timer;
    * a watcher that stays as it is says nothing more.
+   *
+   * Only a connection watcher that is on is followed, and on each tick only
+   * one with a host is asked for its status: the redis and job watchers are
+   * provided in every application, off ones included, and the loop used to
+   * read every watcher's status each second for them.
    */
   private follow(reported: WatcherStatusReport[]): void {
-    const watched = new Set(this.connectionWatchers().map(({ type }) => type));
-    if (watched.size === 0) return;
+    const on = new Set(reported.filter(({ state }) => state !== 'off').map(({ type }) => type));
+    const watched = this.connectionWatchers().filter(({ type }) => on.has(type));
+    if (watched.length === 0) return;
 
     const last = new Map(
-      reported.filter(({ type }) => watched.has(type)).map(({ type, state }) => [type, state]),
+      reported.filter(({ type }) => on.has(type)).map(({ type, state }) => [type, state]),
     );
 
     const check = (): void => {
-      for (const status of this.statuses()) {
-        if (!watched.has(status.type)) continue;
-        const before = last.get(status.type);
-        last.set(status.type, status.state);
+      for (const { type, reporter } of watched) {
+        if (reporter.followsConnection?.() === false) {
+          last.delete(type);
+          continue;
+        }
+
+        const status = reporter.watcherStatus();
+        const option = `watchers.${this.sources[type].option}`;
+        const before = last.get(type);
+        last.set(type, status.state);
         if (before === 'recording' && status.state === 'waiting') {
           this.logger.warn(
-            `${status.option} is recording nothing now: ${status.reason} Fix: ${status.docs}`,
+            `${option} is recording nothing now: ${status.reason} Fix: ${status.docs}`,
           );
         } else if (before === 'waiting' && status.state === 'recording') {
-          this.logger.log(`${status.option} is recording again.`);
+          this.logger.log(`${option} is recording again.`);
         }
       }
     };
