@@ -5,7 +5,8 @@
  * Follows AAA (Arrange-Act-Assert) pattern.
  */
 import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { ConsoleLogger } from '@nestjs/common';
+import { ConsoleLogger, Logger } from '@nestjs/common';
+import { InternalLogger } from '../../core/internal-logger';
 import type { Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
@@ -319,6 +320,7 @@ describe('NestLensLogger', () => {
       };
 
       afterEach(() => {
+        vi.restoreAllMocks();
         if (fatalOf) Object.defineProperty(ConsoleLogger.prototype, 'fatal', fatalOf);
       });
 
@@ -372,37 +374,33 @@ describe('NestLensLogger', () => {
       logger = await createLogger(mockConfig);
     });
 
-    it('should skip logs with NestLens context', async () => {
-      // Arrange & Act
-      logger.log('NestLens internal message', 'NestLens');
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
 
-      // Assert
+    it("skips NestLens's own lines, told apart by the call they come from", async () => {
+      vi.spyOn(Logger.prototype, 'log').mockImplementation((message: unknown, ...rest) =>
+        logger.log(String(message), ...rest),
+      );
+
+      new InternalLogger('PruningService').log('Pruning started');
+
       expect(mockCollector.collect).not.toHaveBeenCalled();
     });
 
-    it('should skip logs with Collector context', async () => {
-      // Arrange & Act
-      logger.log('Collector message', 'Collector');
+    // An application's own classes are named like these; the context says nothing
+    // about whose line it is.
+    it.each(['MetricsCollector', 'Collector', 'CollectorService', 'NestLensBridge'])(
+      'records an application line with the context %s',
+      async (context) => {
+        logger.log('Flushed 12 series', context);
 
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
-
-    it('should skip logs with NestLensLogger context', async () => {
-      // Arrange & Act
-      logger.log('Logger message', 'NestLensLogger');
-
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
-
-    it('should skip logs with CollectorService context', async () => {
-      // Arrange & Act
-      logger.log('Service message', 'CollectorService');
-
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'log',
+          expect.objectContaining({ message: 'Flushed 12 series', context }),
+        );
+      },
+    );
 
     it('should collect logs with regular contexts', async () => {
       // Arrange & Act

@@ -307,15 +307,9 @@ NestLens's own lines — the pruning service starting, a storage write failing �
 are printed by your logger and never recorded: recording them would fill the
 Logs tab with NestLens talking about itself, and record a storage failure into
 the storage that is failing. They are told apart by the call they come from,
-not by their context, so a service of yours named like one of NestLens's is
-recorded as usual.
-
-A line whose context contains `NestLens` or `Collector` is not recorded either:
-
-```typescript
-this.logger.log('NestLens started'); // Context includes 'NestLens'
-this.logger.log('Collector processed entries'); // Context is 'Collector'
-```
+not by their context, so a service of yours named like one of NestLens's —
+`MetricsCollector`, `CollectorService`, `NestLensBridge` — is recorded as
+usual. To leave lines of your own out, use [`filter`](../advanced/filtering-entries.md).
 
 ## Error Logging Best Practices
 
