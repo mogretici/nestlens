@@ -43,8 +43,11 @@ sections below.
    such a value is refused on MySQL, MariaDB and SQLite, as for any masked
    parameter.
 3. A command entry has no `metadata` with `capturePayload: false` or
-   `maxPayloadSize: 0`.
+   `maxPayloadSize: 0`, and no `result` with `capturePayload: false` unless
+   `captureResult: true` is set.
 4. On Redis, check the eviction policy NestLens now warns about at startup.
+   The first start rewrites the indexes once (schema 6) and lets go of every
+   id of an entry that is already gone.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -83,14 +86,25 @@ message, so they are now recorded only when the message is: not with
 either way, which put the user a command named on every entry of a deployment
 that had turned the payload off.
 
+What the handler returned is the application's content too, and a handler
+that returns the id it acted on put it in `result`. `captureResult` now
+defaults to `capturePayload`'s value: with `capturePayload: false` the result
+is left out as well, and `captureResult: true` keeps it. `maxPayloadSize: 0`
+records the result's size only, as it did.
+
 ### Redis: evicted entries, and the eviction policy
 
 Under `maxmemory-policy allkeys-lru` (or any `allkeys-*`) a full instance
 evicts NestLens's entries, and each eviction left the entry's id counted for
 good: `/api/stats` and the badges climbed past `maxEntries` and never came
-back. 0.21.1 takes such an id out of every index the next time the ceiling or
-pruning reaches it, so existing ones go as the store turns over — no action
-needed — and warns at startup when the server evicts keys without an expiry.
+back, and its id stayed in its request's, family's and tags' sets too —
+those are written on every entry, so they are never what LRU takes, and they
+grew with every eviction: a 128 MB staging database held 4,383 keys in about
+118 MB. 0.21.1 records what each entry is filed under in `entries:refs`, takes
+an evicted entry's id out of every structure the next time the ceiling or
+pruning reaches it, and on its first start lets go of every id an earlier
+version left behind — no action needed. It warns at startup when the server
+evicts keys without an expiry.
 If you see the warning, give NestLens an instance with `noeviction` or a
 `volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
 database number of its own does not help, as memory is the instance's. See

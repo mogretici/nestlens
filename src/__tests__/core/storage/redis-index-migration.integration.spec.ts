@@ -224,7 +224,7 @@ describeWithRedis('migrating a Redis store onto the current indexes', () => {
     it('marks the store as current afterwards', async () => {
       storage = await open();
 
-      expect(await raw.get(key('schema'))).toBe('5');
+      expect(await raw.get(key('schema'))).toBe('6');
     });
   });
 
