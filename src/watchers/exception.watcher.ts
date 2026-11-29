@@ -42,6 +42,14 @@ const ORIGIN_DATA_BYTES = 64 * 1024;
 const recordedMessages = new WeakSet<object>();
 
 /**
+ * The exception recorded for each HTTP request, by whichever of the request
+ * watcher and this filter saw it first. The request watcher sees what a
+ * handler or a pipe threw before any filter runs; this filter may then be
+ * handed the same exception, and records it only if it is another one.
+ */
+const recordedForRequest = new WeakMap<object, unknown>();
+
+/**
  * For a transport whose context is not an object — `undefined`, a string —
  * there is no message to key by, so the interceptor leaves the thrown value
  * here and the filter, which Nest runs after it for the same message, takes
@@ -122,6 +130,22 @@ const catchAllReason = ({ name, catches }: { name: string; catches: ExceptionTyp
   return `${name} catches every Error and ${before}, so only a throw that is not an Error reaches it.`;
 };
 
+/**
+ * What is recorded past a filter of the application's that is tried first,
+ * when the request watcher is on: it records what a handler, an interceptor
+ * or a pipe throws before any filter runs. What is thrown before a handler
+ * runs reaches no interceptor.
+ */
+const recordedPastReason = (name: string, taken: string): string =>
+  `${name} takes ${taken} before NestLens's filter. An exception a handler, an interceptor or a pipe throws is recorded by the request watcher; one thrown before a handler runs — by a guard or a middleware, or for a route that does not exist — reaches ${name} alone and is not recorded.`;
+
+const takenBy = (catches: ExceptionType[]): string => {
+  if (catches.length === 0) return 'every exception';
+  if (catches.includes(Object)) return 'every Error and every object thrown';
+  if (catches.includes(Error)) return 'every Error';
+  return catches.map((type) => type.name).join(', ');
+};
+
 @Catch()
 @Injectable()
 export class ExceptionWatcher
@@ -172,6 +196,15 @@ export class ExceptionWatcher
       ({ catches }) => catches.length === 0 || catches.includes(Error) || catches.includes(Object),
     );
 
+    if (ahead.length > 0 && this.requestWatcherRecords()) {
+      const first = catchAll ?? ahead[0];
+      return {
+        state: 'recording',
+        reason: recordedPastReason(first.name, takenBy(first.catches)),
+        docs,
+      };
+    }
+
     if (catchAll) {
       return {
         state: 'waiting',
@@ -200,6 +233,11 @@ export class ExceptionWatcher
 
   onModuleInit(): void {
     this.routedFilters = [...this.globalFilters()];
+  }
+
+  /** Whether the request watcher is on, and records what a handler throws. */
+  private requestWatcherRecords(): boolean {
+    return resolveWatcherConfig(this.nestlensConfig.watchers?.request).enabled;
   }
 
   /**
@@ -249,10 +287,10 @@ export class ExceptionWatcher
 
     if (contextType === 'rpc') {
       this.recordFromRpcHost(exception, host);
-      return this.contextFilter('@nestjs/microservices', 'BaseRpcExceptionFilter').catch(
-        exception,
-        host,
-      );
+      return (
+        this.filterAfter(exception) ??
+        this.contextFilter('@nestjs/microservices', 'BaseRpcExceptionFilter')
+      ).catch(exception, host);
     }
 
     if (contextType === 'ws') {
@@ -277,35 +315,41 @@ export class ExceptionWatcher
       throw exception;
     }
 
-    // Skip if disabled
-    if (!this.config.enabled) {
-      this.sendException(exception, host);
-      return;
-    }
+    this.recordHttp(exception, request);
+
+    return this.answer(exception, host);
+  }
+
+  /**
+   * Records an exception an HTTP request ended in, once per request.
+   *
+   * Called by the request watcher with what a handler or a pipe threw, before
+   * any filter runs, and by this filter with what reaches it. The first is
+   * what records an exception when the application's own filter is tried
+   * ahead of this one and takes it; a guard's or a middleware's exception
+   * reaches no interceptor, and is recorded only when it reaches this filter.
+   */
+  recordHttp(exception: unknown, request: NestLensRequest): void {
+    if (!this.config.enabled) return;
+    if (recordedForRequest.has(request) && recordedForRequest.get(request) === exception) return;
 
     // Skip NestLens's own traffic — dashboard, API and event stream.
-    const requestPath = this.getRequestPath(request);
     if (
       isNestLensRequest(
-        requestPath,
+        this.getRequestPath(request),
         this.nestlensConfig.path,
-        this.applicationConfig.getGlobalPrefix(),
+        this.applicationConfig?.getGlobalPrefix(),
       )
     ) {
-      this.sendException(exception, host);
       return;
     }
 
     // Described before anything is read off it: an application may throw a
     // string, a bare object or `null`, and all three reach here as-is.
     const thrown = describeThrown(exception);
+    if (this.config.ignoreExceptions?.includes(thrown.name)) return;
 
-    // Skip ignored exceptions
-    if (this.config.ignoreExceptions?.includes(thrown.name)) {
-      this.sendException(exception, host);
-      return;
-    }
-
+    recordedForRequest.set(request, exception);
     const requestId = request.nestlensRequestId;
 
     const payload: ExceptionEntry['payload'] = {
@@ -323,9 +367,6 @@ export class ExceptionWatcher
 
     // Use collectImmediate for exceptions (important to save immediately)
     this.collector.collectImmediate('exception', payload, requestId);
-
-    // Send the error response (adapter-agnostic: works on Express and Fastify)
-    this.sendException(exception, host);
   }
 
   /**
@@ -411,14 +452,49 @@ export class ExceptionWatcher
   }
 
   /**
-   * Nest's answer, not ours. See the note on the class.
+   * The application's answer, not ours: the filter Nest would have given the
+   * exception to had NestLens not been installed, or Nest's own default.
+   *
+   * Nest gives an exception to one filter, the first global one whose
+   * `@Catch()` matches, last-registered first. An application's catch-all
+   * provided as `APP_FILTER` in its root module is registered before
+   * NestLens's, so this one was tried first and answered with Nest's default
+   * — measured on a deployment as a 500 where the application's filter
+   * answers 422. Installing a debugging tool must not change what the
+   * application answers.
    *
    * `BaseExceptionFilter` reads its adapter from the `applicationRef` it was
    * constructed with, falling back to its own injected `httpAdapterHost` — and
    * this class supplies that host, so both roads lead to the same adapter.
    */
-  private sendException(exception: unknown, host: ArgumentsHost): void {
+  private answer(exception: unknown, host: ArgumentsHost): Observable<unknown> | void {
+    const next = this.filterAfter(exception);
+    if (next) return next.catch(exception, host) as Observable<unknown> | void;
+
     super.catch(exception, host);
+  }
+
+  /**
+   * The first global filter Nest tries after this one that takes the
+   * exception, by the rule Nest itself applies: no `@Catch()` types, or one
+   * the exception is an instance of. Another NestLens's filter is passed over:
+   * it would record the exception a second time.
+   */
+  private filterAfter(exception: unknown): ExceptionFilter | undefined {
+    const globals = this.routedFilters ?? this.globalFilters();
+    const own = globals.indexOf(this);
+
+    for (let index = own - 1; index >= 0; index -= 1) {
+      const filter = globals[index];
+      if (filter instanceof ExceptionWatcher) continue;
+
+      const catches =
+        (Reflect.getMetadata(FILTER_CATCH_EXCEPTIONS_KEY, filter.constructor) as
+          ExceptionType[] | undefined) ?? [];
+      if (catches.length === 0 || catches.some((type) => exception instanceof type)) return filter;
+    }
+
+    return undefined;
   }
 
   private getExceptionCode(exception: unknown): string | number | undefined {

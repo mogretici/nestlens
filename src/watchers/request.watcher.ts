@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ApplicationConfig, HttpAdapterHost } from '@nestjs/core';
 import { isNestLensRequest } from '../api/route-path';
+import { ExceptionWatcher } from './exception.watcher';
 import type { Request, Response } from 'express';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -88,6 +89,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     private readonly applicationConfig: ApplicationConfig,
     @Optional() private readonly nPlusOne?: NPlusOneDetector,
     @Optional() private readonly replays?: ReplayService,
+    @Optional() private readonly exceptions?: ExceptionWatcher,
   ) {
     const watcherConfig = nestlensConfig.watchers?.request;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -243,6 +245,10 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           this.collector.collect('request', payload, requestId);
         },
         error: async (thrown) => {
+          // Before any filter runs: the application's own may be tried ahead
+          // of NestLens's and take the exception, which then reaches no other.
+          this.exceptions?.recordHttp(thrown, request);
+
           const nPlusOne = this.nPlusOneOf(requestId);
           // Anything can be thrown, including `null`. Reading `.status` off it
           // here used to take the process down from inside an RxJS error

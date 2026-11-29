@@ -365,6 +365,30 @@ watchers: {
 
 `ignoreHosts` leaves out every call to a host; nothing changes for it.
 
+### Your exception filter answers, and the exception is recorded
+
+Nest gives an exception to one global filter, the last registered whose
+`@Catch()` matches. Two arrangements went wrong:
+
+- A catch-all of yours provided as `APP_FILTER` in your root module is
+  registered before NestLens's, so Nest tried NestLens's first, and it
+  answered with Nest's default. Measured on a deployment: a 500 where the
+  application's filter answers 422. NestLens's filter now records the
+  exception and hands it to the filter Nest would have chosen without it,
+  answering as Nest does only when there is none. **What your application
+  answers is what it answered before NestLens was installed.**
+- A catch-all passed to `app.useGlobalFilters()`, or provided in a module
+  imported after `NestLensModule`, is tried first and took every exception,
+  so none was recorded. The request watcher now records what a handler, an
+  interceptor or a pipe throws before any filter runs, once per request, so
+  these are recorded too.
+
+What is thrown before a handler runs — by a guard or a middleware, or for a
+route that does not exist — reaches no interceptor, and is recorded only when
+NestLens's filter is the one Nest hands it to. The exception watcher's status
+says which filter is ahead of it and what that leaves unrecorded; see
+[Exception Filters Integration](../watchers/exception.md#exception-filters-integration).
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:
