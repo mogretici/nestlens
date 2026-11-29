@@ -18,10 +18,11 @@ import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
 
 /**
- * What a failed request records as its response: NestLens's own fields, so a
- * `name` or `error` term — meant for the application's — leaves them readable.
+ * What a failed request records as its response. `name` is the exception's
+ * type, as an exception entry's `name` is; `error` is its message, the
+ * application's text, matched as data.
  */
-const FAILED_RESPONSE = { error: 'owned', name: 'owned' } as const;
+const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
 export const REQUEST_ID_HEADER = 'x-nestlens-request-id';
 

@@ -300,6 +300,36 @@ describe('Documentation consistency with code', () => {
       expect(text).toMatch(/query strings inside urls/i);
     });
 
+    it("states the rule for NestLens's own fields, and the code keeps to it", () => {
+      const text = masking();
+      expect(text).toContain(
+        "a term masks your application's fields by\nsubstring, and a field NestLens defines only when the term is its name.",
+      );
+
+      // The examples the page and the upgrade note give.
+      const mask = (type: keyof typeof ENTRY_PAYLOAD_SHAPES, payload: object, terms: string[]) =>
+        new DataMaskerService({ sensitiveParams: terms }).maskPayload(
+          payload,
+          ENTRY_PAYLOAD_SHAPES[type],
+        ) as Record<string, unknown>;
+      const REDACTED = '***REDACTED***';
+
+      expect(mask('request', { statusCode: 503, body: { code: '1' } }, ['code'])).toEqual({
+        statusCode: 503,
+        body: { code: REDACTED },
+      });
+      expect(mask('request', { statusCode: 503 }, ['statusCode']).statusCode).toBe(REDACTED);
+      expect(mask('log', { message: 'm', level: 'log' }, ['message']).message).toBe(REDACTED);
+      expect(mask('query', { query: 'SELECT 1', duration: 1 }, ['query']).query).toBe(REDACTED);
+      expect(mask('cache', { key: 'session:1', duration: 1 }, ['key']).key).toBe(REDACTED);
+      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe(REDACTED);
+      expect(mask('graphql', { operationName: 'Op', queryHash: 'h' }, ['name', 'query'])).toEqual({
+        operationName: 'Op',
+        queryHash: 'h',
+      });
+      expect(mask('gate', { userId: 42 }, ['id']).userId).toBe(REDACTED);
+    });
+
     it('lists every default user field, and says where they apply', () => {
       const text = masking();
       const listed = text.slice(
@@ -310,7 +340,14 @@ describe('Documentation consistency with code', () => {
       for (const term of ['password', 'passwordHash', 'password_hash', 'hashedPassword']) {
         expect(listed, term).toContain(`- \`${term}\``);
       }
-      for (const where of ['`user`', '`userEmail`', '`userName`', '`userRoles`', 'USER:']) {
+      for (const where of [
+        '`user`',
+        '`userId`',
+        '`userEmail`',
+        '`userName`',
+        '`userRoles`',
+        'USER:',
+      ]) {
         expect(listed, where).toContain(where);
       }
     });

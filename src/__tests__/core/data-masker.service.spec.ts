@@ -112,12 +112,19 @@ describe('DataMaskerService', () => {
   describe('user objects', () => {
     it('keeps who the user is and drops what proves it', () => {
       // Act
-      const masked = masker.maskUserInfo({
-        id: 42,
-        email: 'user@example.com',
-        hashedPassword: 'argon2id$v=19$...',
-        apiKey: 'sk_live_1',
-      });
+      // Through the shape the collector uses: `maskUserInfo` had no caller and
+      // went, and a recorded user is masked as a `user` rule.
+      const { user: masked } = masker.maskPayload(
+        {
+          user: {
+            id: 42,
+            email: 'user@example.com',
+            hashedPassword: 'argon2id$v=19$...',
+            apiKey: 'sk_live_1',
+          },
+        },
+        { user: 'user' },
+      ) as { user: unknown };
 
       // Assert
       expect(masked).toMatchObject({ id: 42, email: 'user@example.com' });

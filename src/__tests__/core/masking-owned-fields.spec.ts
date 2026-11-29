@@ -41,7 +41,8 @@ const WEBHOOK = 'http://alerts.test/hook';
 const COMMON_TERMS = ['code', 'id', 'key', 'status', 'name', 'type', 'time'];
 
 /**
- * Fields NestLens defines, with values that must come back exactly as given.
+ * Fields NestLens defines, with values that must come back exactly as given
+ * under every term that does not name them exactly.
  *
  * Written out here rather than read from the implementation's classification,
  * so a field that classification forgets is caught rather than agreed with.
@@ -65,8 +66,6 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     duration: 3,
     slow: false,
     source: 'typeorm',
-    connection: 'default',
-    error: 'relation "otp" does not exist',
     stack: 'QueryFailedError: relation "otp" does not exist',
   },
   exception: {
@@ -85,7 +84,6 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     status: 'failed',
     attempts: 3,
     duration: 40,
-    error: 'gateway timeout',
   },
   schedule: {
     name: 'rotate-keys',
@@ -94,12 +92,10 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     timeout: 500,
     status: 'failed',
     duration: 9,
-    error: 'boom',
     nextRun: '2026-11-29T10:00:00.000Z',
   },
   mail: {
     status: 'failed',
-    error: 'smtp down',
     duration: 30,
   },
   'http-client': {
@@ -109,14 +105,11 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     path: '/v1/send',
     statusCode: 502,
     duration: 80,
-    error: 'bad gateway',
   },
   redis: {
     command: 'SET',
     duration: 1,
-    keyPattern: 'otp:*',
     status: 'error',
-    error: 'READONLY',
   },
   model: {
     action: 'create',
@@ -124,13 +117,11 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     source: 'prisma',
     duration: 4,
     recordCount: 1,
-    error: 'unique violation',
   },
   notification: {
     type: 'sms',
     status: 'failed',
     duration: 15,
-    error: 'no route',
   },
   view: {
     template: 'otp.hbs',
@@ -140,22 +131,18 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     dataSize: 120,
     outputSize: 900,
     cacheHit: false,
-    error: 'missing partial',
   },
   command: {
     name: 'VerifyOtpCommand',
     handler: 'VerifyOtpHandler',
     status: 'failed',
     duration: 7,
-    error: 'expired',
   },
   gate: {
     gate: 'otp',
     action: 'verify',
     subject: 'OtpCode',
     allowed: false,
-    userId: 42,
-    reason: 'expired',
     duration: 1,
   },
   batch: {
@@ -167,21 +154,17 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     duration: 100,
     batchSize: 5,
     status: 'partial',
-    errors: ['row 3: duplicate key'],
     memory: 4096,
   },
   dump: {
     operation: 'export',
     format: 'json',
-    source: 'otp_codes',
-    destination: 'otp.json',
     recordCount: 10,
     fileSize: 2048,
     duration: 50,
     status: 'failed',
     compressed: true,
     encrypted: false,
-    error: 'disk full',
   },
   graphql: {
     operationName: 'VerifyCode',
@@ -194,12 +177,10 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     executionDuration: 18,
     statusCode: 500,
     hasErrors: true,
-    errors: [{ message: 'expired', path: ['verify', 0], locations: [{ line: 1, column: 40 }] }],
     errorCount: 1,
     resolverCount: 3,
     fieldCount: 2,
     depthReached: 2,
-    potentialN1: [{ field: 'codes', parentType: 'User', count: 12, suggestion: 'DataLoader' }],
     tags: ['otp'],
     batchIndex: 0,
     batchSize: 1,
@@ -208,16 +189,6 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     subscriptionEvent: 'error',
     messageCount: 4,
     subscriptionDuration: 900,
-    fieldTraces: [
-      {
-        path: 'Mutation.verify',
-        parentType: 'Mutation',
-        fieldName: 'verify',
-        returnType: 'Result',
-        startOffset: 10,
-        duration: 5,
-      },
-    ],
   },
 };
 
@@ -240,46 +211,44 @@ const CONTAINERS: Record<EntryType, string[]> = {
     'user',
     'session',
   ],
-  query: ['parameters'],
+  query: ['parameters', 'connection', 'error'],
   exception: [],
   log: ['metadata'],
   cache: ['value'],
   event: ['payload'],
-  job: ['data', 'result'],
-  schedule: [],
-  mail: ['to', 'cc', 'bcc', 'subject', 'html', 'text', 'from'],
-  'http-client': ['requestHeaders', 'requestBody', 'responseHeaders', 'responseBody'],
-  redis: ['args', 'result'],
-  model: ['data', 'where'],
-  notification: ['metadata', 'recipient', 'title', 'message'],
-  view: ['locals'],
-  command: ['payload', 'result', 'metadata'],
-  gate: ['context'],
-  batch: [],
-  dump: [],
+  job: ['data', 'result', 'error'],
+  schedule: ['error'],
+  mail: ['to', 'cc', 'bcc', 'subject', 'html', 'text', 'from', 'error'],
+  'http-client': ['requestHeaders', 'requestBody', 'responseHeaders', 'responseBody', 'error'],
+  redis: ['args', 'keyPattern', 'result', 'error'],
+  model: ['data', 'where', 'error'],
+  notification: ['metadata', 'recipient', 'title', 'message', 'error'],
+  view: ['locals', 'error'],
+  command: ['payload', 'result', 'error', 'metadata'],
+  gate: ['userId', 'reason', 'context'],
+  batch: ['errors'],
+  dump: ['source', 'destination', 'error'],
   graphql: ['variables', 'responseData', 'ip', 'userAgent', 'headers', 'user'],
 };
 
-/** Every key name an object holds, at any depth. */
-const keyNames = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value.flatMap(keyNames);
-  if (value === null || typeof value !== 'object') return [];
-  return Object.entries(value).flatMap(([key, inner]) => [key, ...keyNames(inner)]);
-};
+/** A field name as terms are compared with it. */
+const normalised = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /**
- * A term for every name NestLens uses, and for every common word.
- *
- * The harshest list a reader could write: if no field NestLens defines is
- * masked under it, none is masked under any shorter one.
+ * The terms each field is tried against: the common words, every name the
+ * entry type defines, and each name less its first letter — a term the name
+ * contains without being it.
  */
-const EVERY_NAME = [
-  ...new Set([
-    ...COMMON_TERMS,
-    ...Object.values(KEPT).flatMap(keyNames),
-    ...Object.values(CONTAINERS).flat(),
-  ]),
-];
+const termsFor = (type: EntryType): string[] => {
+  const names = Object.keys(KEPT[type]);
+  return [
+    ...new Set([
+      ...COMMON_TERMS,
+      ...names,
+      ...names.filter((name) => normalised(name).length > 3).map((name) => name.slice(1)),
+    ]),
+  ];
+};
 
 /** What an application put there: an OTP by the deployment's name and another. */
 const userData = (): Record<string, unknown> => ({
@@ -327,19 +296,16 @@ describe('masking terms and the fields NestLens defines', () => {
   });
 
   describe.each([...ENTRY_TYPES])('%s', (type) => {
-    it.each(COMMON_TERMS)('keeps every field it defines under the term %j', async (term) => {
-      const masked = await recorded(type, payloadFor(type), [term]);
+    it('masks a field it defines under a term that names it exactly, and under no other', async () => {
+      // The reported case is the first of these: `code` is in `statusCode`
+      // and is not its name.
+      for (const term of termsFor(type)) {
+        const masked = await recorded(type, payloadFor(type), [term]);
 
-      for (const [field, value] of Object.entries(KEPT[type])) {
-        expect(masked[field], `${type}.${field}`).toEqual(value);
-      }
-    });
-
-    it('keeps every field it defines when every one of their names is a term', async () => {
-      const masked = await recorded(type, payloadFor(type), EVERY_NAME);
-
-      for (const [field, value] of Object.entries(KEPT[type])) {
-        expect(masked[field], `${type}.${field}`).toEqual(value);
+        for (const [field, value] of Object.entries(KEPT[type])) {
+          const expected = normalised(field) === normalised(term) ? REDACTED : value;
+          expect(masked[field], `${type}.${field} under ${JSON.stringify(term)}`).toEqual(expected);
+        }
       }
     });
 
@@ -384,14 +350,15 @@ describe('masking terms and the fields NestLens defines', () => {
     expect(masked.statusCode).toBe(503);
   });
 
-  it("keeps a cache entry's key, and masks what was cached under it", async () => {
+  it("masks a cache entry's key under `key`, which names it, and keeps the rest", async () => {
+    // A reader hiding `session:<sid>` keys names the field, and still can.
     const masked = await recorded(
       'cache',
-      { operation: 'set', key: 'otp:42', value: { key: 'k', code: '123456' }, duration: 1 },
+      { operation: 'set', key: 'session:abc', value: { key: 'k', code: '123456' }, duration: 1 },
       ['key', 'code'],
     );
 
-    expect(masked.key).toBe('otp:42');
+    expect(masked.key).toBe(REDACTED);
     expect(masked.operation).toBe('set');
     expect(masked.value).toEqual({ key: REDACTED, code: REDACTED });
   });
@@ -403,7 +370,7 @@ describe('masking terms and the fields NestLens defines', () => {
         ...KEPT.exception,
         request: { method: 'POST', url: '/auth/otp', body: { code: '123456', note: 'x' } },
       },
-      ['code', 'method', 'url', 'request'],
+      ['ode', 'ethod', 'rl', 'equest'],
     );
 
     expect(masked.code).toBe('E_UPSTREAM');
@@ -412,6 +379,13 @@ describe('masking terms and the fields NestLens defines', () => {
       url: '/auth/otp',
       body: { code: REDACTED, note: 'x' },
     });
+
+    const named = await recorded(
+      'exception',
+      { ...KEPT.exception, request: { method: 'POST', url: '/a', body: {} } },
+      ['method'],
+    );
+    expect(named.request).toEqual({ method: REDACTED, url: '/a', body: {} });
   });
 
   it("masks a GraphQL error's extensions, and keeps the error around them", async () => {
@@ -428,17 +402,88 @@ describe('masking terms and the fields NestLens defines', () => {
           },
         ],
       },
-      ['code', 'message', 'path', 'line', 'errors'],
+      ['code', 'essag', 'line'],
     );
 
     expect(masked.errors).toEqual([
       {
-        message: 'expired',
+        // The resolver's text: matched as data, by substring.
+        message: REDACTED,
         path: ['verify'],
-        locations: [{ line: 1, column: 2 }],
+        // NestLens's: only a term naming it exactly reaches it.
+        locations: [{ line: REDACTED, column: 2 }],
         extensions: { code: REDACTED, otpCode: REDACTED },
       },
     ]);
+  });
+
+  it("keeps a GraphQL operation's N+1 warnings and field traces under the words they contain", async () => {
+    const potentialN1 = [
+      { field: 'codes', parentType: 'User', count: 12, suggestion: 'DataLoader' },
+    ];
+    const fieldTraces = [
+      {
+        path: 'Mutation.verify',
+        parentType: 'Mutation',
+        fieldName: 'verify',
+        returnType: 'Result',
+        startOffset: 10,
+        duration: 5,
+      },
+    ];
+    const masked = await recorded('graphql', { ...KEPT.graphql, potentialN1, fieldTraces }, [
+      'type',
+      'name',
+      'count',
+    ]);
+
+    expect(masked.potentialN1).toEqual([{ ...potentialN1[0], count: REDACTED }]);
+    expect(masked.fieldTraces).toEqual(fieldTraces);
+  });
+
+  it("masks a gate check's userId as the user's, under either term list", async () => {
+    for (const config of [{ sensitiveParams: ['id'] }, { sensitiveUserFields: ['id'] }]) {
+      const saved: Entry[] = [];
+      const collector = new CollectorService(
+        {
+          saveBatch: async (entries: Entry[]) => {
+            saved.push(...entries);
+            return entries;
+          },
+          updateFamilyHash: async () => undefined,
+        } as never,
+        { enabled: true } as NestLensConfig,
+        new DataMaskerService(config),
+      );
+      await collector.collect('gate', { ...KEPT.gate, userId: 42 } as never);
+      await collector.flush();
+      await collector.onModuleDestroy();
+
+      expect((saved[0].payload as Record<string, unknown>).userId, JSON.stringify(config)).toBe(
+        REDACTED,
+      );
+    }
+  });
+
+  it('masks an entry of a type it does not know, whatever the type is called', async () => {
+    // `constructor` is on every object's prototype: read without an own-key
+    // check, it handed the masker `Object` as a shape, and `name`, `length`
+    // and `keys` came out as NestLens's own fields.
+    const masked = await recorded(
+      'constructor' as EntryType,
+      { name: 'Ada', keys: 'k', length: 3, prototype: 'p', password: 'hunter2' },
+      // `prototyp` is contained in `prototype`: as data it is masked; read as
+      // `Object.prototype`, a nested shape, it was NestLens's and was not.
+      ['name', 'keys', 'length', 'prototyp'],
+    );
+
+    expect(masked).toEqual({
+      name: REDACTED,
+      keys: REDACTED,
+      length: REDACTED,
+      prototype: REDACTED,
+      password: REDACTED,
+    });
   });
 
   it('masks user data nested under a field NestLens defines', async () => {
@@ -558,7 +603,7 @@ describe('guarantees that hold under the change', () => {
           message: 'boom',
           stack: 'Error: boom\n    at handler (/srv/app/dist/main.js:1:2)',
         },
-        new DataMaskerService({ sensitiveParams: ['stack'] }),
+        new DataMaskerService({ sensitiveParams: ['tack'] }),
       );
 
       expect(masked.stack).toBe('Error: boom\n    at handler (...)');
@@ -730,7 +775,7 @@ describe('sensitiveUserFields, on the user objects an entry records', () => {
 });
 
 describe('structure a watcher builds inside a container', () => {
-  it("keeps a dropped value's size under a `size` term", async () => {
+  it("keeps a dropped value's size under a term it only contains", async () => {
     const { capturePayload } = await import('../../watchers/capture-payload');
     const value = { note: 'x'.repeat(100) };
     const data = capturePayload(value, 10);
@@ -744,7 +789,7 @@ describe('structure a watcher builds inside a container', () => {
         updateFamilyHash: async () => undefined,
       } as never,
       { enabled: true } as NestLensConfig,
-      new DataMaskerService({ sensitiveParams: ['size', 'truncated'] }),
+      new DataMaskerService({ sensitiveParams: ['siz', 'truncat'] }),
     );
 
     await collector.collect('job', { ...KEPT.job, data, result: { size: 3 } } as never);

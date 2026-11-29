@@ -204,8 +204,9 @@ unambiguous:
   `connectionUri` and `dsn`.
 
 Where a watcher in the table above would record something you cannot store,
-turn it off, narrow it with `filter`, or add the field name to
-`sensitiveParams` if it has one.
+turn it off, narrow it with `filter`, or add the field's exact name to
+`sensitiveParams` — `query`, `message`, `key` — which masks the whole value:
+see [What a Term Is Compared With](#what-a-term-is-compared-with).
 
 The same applies to [alerting webhooks](../configuration/alerting): they are
 sent the entry **after** masking, so a redacted field is redacted there too —
@@ -290,19 +291,23 @@ readable.
 
 ### What a Term Is Compared With
 
-A term is compared with the names **your application** chose — the fields of a
-body, a query string, headers, route parameters, a session, the authenticated
-user, a job's data and result, an event's payload, a cached value, a model's
-data and `where`, a command's payload, a log line's metadata, a gate's context,
-a view's locals, a notification's metadata, GraphQL variables, responses and
-error `extensions` — at any depth.
+The rule, in one line: **a term masks your application's fields by
+substring, and a field NestLens defines only when the term is its name.**
 
-It is never compared with the fields **NestLens** defines to describe an entry:
-`statusCode`, `duration`, `method`, `path`, `url`, `name`, `status`, `type`,
-`level`, a cache entry's `key`, an exception's `code`, and the rest of what
-each entry type records about the thing it watched. Those keep their values
-whatever the list says, so the dashboard, tags, stats, filters and alerting go
-on reading them:
+Your application's fields — those of a body, a query string, headers, route
+parameters, a session, the signed-in user, a job's data and result, an event's
+payload, a cached value, a model's data and `where`, a command's payload, a log
+line's metadata, a gate's context, a view's locals, a notification's metadata,
+GraphQL variables, responses and error `extensions` — are matched as described
+above, at any depth: `password` masks `confirmPassword`.
+
+The fields NestLens defines to describe an entry — `statusCode`, `duration`,
+`method`, `path`, `url`, `name`, `status`, `type`, `level`, `message`,
+`query`, a cache entry's `key`, an exception's `code`, and the rest of what
+tags, stats, filters, grouping and alerting read — are masked only by a term
+that names them exactly, compared the same way (case, underscores and dashes
+ignored). So a word that happens to be inside one of them does not reach it,
+and a term you wrote to hide one still does:
 
 ```typescript
 security: {
@@ -313,9 +318,12 @@ security: {
 
 // POST /auth/otp  { "phone": "+15550100", "code": "123456" }  ->  503
 {
-  statusCode: 503,                                       // NestLens's field: kept
+  statusCode: 503,                                       // `code` is in it, not its name: kept
   body: { phone: '+15550100', code: '***REDACTED***' },  // yours: masked
 }
+
+// sensitiveParams: ['message', 'query', 'key']
+// a log line's message, a query's SQL and a cache key are masked whole
 ```
 
 What an entry carries on your application's behalf is matched by name as any
@@ -324,21 +332,24 @@ other field, its own name included:
 | Entry | Containers |
 | --- | --- |
 | Request | `query`, `params`, `headers`, `body`, `ip`, `userAgent`, `responseBody`, `responseHeaders`, `user`, `session` |
-| HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody` |
-| GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `extensions` |
-| Query | `parameters` |
+| HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody`, `error` |
+| GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `message` and `extensions` |
+| Query | `parameters`, `connection`, `error` |
 | Exception | the `body` of its `request` |
 | Log | `metadata` |
 | Cache | `value` |
 | Event | `payload` |
-| Job | `data`, `result` |
-| Mail | `to`, `cc`, `bcc`, `from`, `subject`, `text`, `html` |
-| Redis | `args`, `result` |
-| Model | `data`, `where` |
-| Notification | `recipient`, `title`, `message`, `metadata` |
-| View | `locals` |
-| Command | `payload`, `result`, `metadata` |
-| Gate | `context` |
+| Job | `data`, `result`, `error` |
+| Schedule | `error` |
+| Mail | `to`, `cc`, `bcc`, `from`, `subject`, `text`, `html`, `error` |
+| Redis | `args`, `keyPattern`, `result`, `error` |
+| Model | `data`, `where`, `error` |
+| Notification | `recipient`, `title`, `message`, `metadata`, `error` |
+| View | `locals`, `error` |
+| Command | `payload`, `result`, `metadata`, `error` |
+| Gate | `userId`, `reason`, `context` |
+| Batch | `errors` |
+| Dump | `source`, `destination`, `error` |
 
 So a term such as `data` still masks a job's data whole, and
 `headers.authorization` and `body.password` are masked as before.
@@ -348,11 +359,13 @@ string and its credentials masked (`url`, `path`), and an object found where
 NestLens records a string is masked as data. A top-level key no entry type
 defines — one a custom integration passed to `collect()` — is treated as data.
 
-What NestLens writes inside a container is its own as well, and keeps its
-values: a failed request's `responseBody: { error, name }`, and the
+What NestLens writes inside a container follows the same rule: a failed
+request's `responseBody.name` (the exception's type) and the
 `{ _truncated, _size }` (or `_reason`) that stands in for a value too large or
-too deep to record. The same names in what your application sent are yours, and
-masked as any other.
+too deep to record are masked only by a term that names them; the failed
+request's `responseBody.error`, the exception's message, is matched as data.
+The same names in what your application sent are yours, and matched by
+substring as any other.
 
 ### Default Masked Body/Query Parameters
 
@@ -382,8 +395,8 @@ A field is masked when its name contains any of these:
 ### Default Masked User Fields
 
 `sensitiveUserFields` applies to the signed-in user as NestLens records it — a
-request's and a GraphQL operation's `user`, and the `userEmail`, `userName` and
-`userRoles` a gate check puts in its `context` — at any depth, on top of the
+request's and a GraphQL operation's `user`, a gate check's `userId`, and the
+`userEmail`, `userName` and `userRoles` it puts in its `context` — at any depth, on top of the
 body and query terms. A field there is masked when its name contains any of
 these, or any term you add:
 

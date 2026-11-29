@@ -70,7 +70,9 @@ class OtpController {
       watchers: { request: { maxBodySize: 40 }, gate: true },
       security: {
         dataMasking: {
-          sensitiveParams: ['name', 'error', 'size'],
+          // Contained in `name` and `_size` without naming them: the substring
+          // rule reaches the application's fields and not NestLens's.
+          sensitiveParams: ['nam', 'siz'],
           sensitiveUserFields: ['email', 'phone'],
         },
       },

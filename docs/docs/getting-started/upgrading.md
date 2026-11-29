@@ -31,33 +31,39 @@ sections below.
 
 ## 0.20.x → 0.20.3
 
-Nothing to edit. A masking term no longer reaches the fields NestLens defines
-for an entry.
+Nothing to edit. A masking term reaches a field NestLens defines for an entry
+only when the term is that field's name, and `sensitiveUserFields` is applied.
 
-### Masking terms apply to your data, not to NestLens's fields
+### A term reaches NestLens's own fields only by their exact name
 
 A term in `security.dataMasking.sensitiveParams` matches any field name that
-contains it, and it used to be compared with every name in an entry —
+contains it, and it used to be compared that way with every name in an entry —
 NestLens's own included. A deployment that added `code` to hide one-time
 passwords had every request stored with `statusCode: '***REDACTED***'`, so its
 `events: 'failures'` webhook never fired for a 5xx and the dashboard's status,
 ERROR and SUCCESS tags, stats and filters had nothing to read. `id`, `key`,
 `status`, `name`, `type` and `time` did the same to other entry types.
 
-Terms are now compared only with the names your application chose and with
-the containers that hold its data, as described in
-[What a Term Is Compared With](../security/data-masking.md#what-a-term-is-compared-with).
-Entries recorded after the upgrade show the fields NestLens defines to describe
-an entry — `statusCode`, `duration`, `method`, `path`, a cache entry's `key`,
-an exception's `code`, and the rest — where a term used to put the mask, and
-are tagged and announced by them. Nothing your application supplied is newly
-unmasked: bodies, headers, query strings, job data, mail fields, the caller's
-address and every other container are matched by name exactly as before, their
-own names included. Entries already stored keep what they were stored with.
+Your application's fields are matched exactly as before. A field NestLens
+defines — listed in
+[What a Term Is Compared With](../security/data-masking.md#what-a-term-is-compared-with)
+— is now masked only by a term that **is** its name, compared without case,
+underscores or dashes:
 
-What NestLens writes inside a container keeps its values too: a failed
-request's `responseBody.error` and `responseBody.name`, and the `_size` of a
-value too large to record.
+| Term | Before | Now |
+| --- | --- | --- |
+| `code` | `statusCode`, an exception's `code`, `body.code` | an exception's `code`, `body.code` |
+| `id` | `userId`, `subscriptionId`, `batchId`, `user.id`, `body.id` | `user.id`, a gate's `userId`, `body.id` |
+| `name` | `operationName`, `fieldName`, every `name` | every `name` |
+| `type` | `operationType`, `parentType`, every `type` | every `type` |
+| `message`, `query`, `key` | those fields, and every longer name containing them | those fields, and every data field containing them — `keyPattern` included — but not `messageCount` or `queryHash` |
+
+What a substring term no longer reaches is a NestLens field whose name merely
+contains it — `statusCode` under `code`, `operationName` under `name`,
+`queryHash` under `query`. If you relied on that to hide one, name it exactly:
+`sensitiveParams: ['statusCode']` still masks it. Every field your application
+supplied, and every NestLens field you named exactly, is masked as before.
+Entries already stored keep what they were stored with.
 
 ### `sensitiveUserFields` is applied
 

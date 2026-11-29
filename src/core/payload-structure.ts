@@ -7,8 +7,10 @@ import type { PayloadShape } from './entry-payload-shapes';
  * what NestLens writes sits one level down, in a container that otherwise holds
  * the application's data — a failed request's `responseBody: { error, name }`,
  * a payload too large to record replaced by `{ _truncated, _size }` — and a
- * container is matched by name, so a `name` term hid which exception failed
- * the request and a `size` term hid how much was dropped.
+ * container is matched by substring, so a term inside `name` or `_size` hid
+ * which exception failed the request or how much was dropped. Marked, they
+ * follow the rule for NestLens's own fields: only a term that names them
+ * exactly reaches them.
  *
  * Marked by identity at the one place each is built, as `markSanitized` marks
  * what the GraphQL watcher cleaned: a key the application chose cannot pick up

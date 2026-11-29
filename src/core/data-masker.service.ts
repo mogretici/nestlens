@@ -297,6 +297,20 @@ export const createTermMatcher = (terms: readonly string[]): ((fieldName: string
 };
 
 /**
+ * Whether a field name is one of the terms, normalised the same way.
+ *
+ * What a term is compared with when the field is NestLens's own. Substring
+ * matching is right for the application's names — `confirmPassword` — and
+ * wrong for NestLens's: `code`, written to hide one-time passwords, is in
+ * `statusCode`. Equality keeps the other half of the promise: a term that
+ * names a field exactly — `message`, `query`, `key` — still hides it.
+ */
+const createExactTermMatcher = (terms: readonly string[]): ((fieldName: string) => boolean) => {
+  const names = new Set(terms.map(normalizeFieldName).filter((term) => term.length > 0));
+  return (fieldName: string): boolean => names.has(normalizeFieldName(fieldName));
+};
+
+/**
  * Replaces `(/absolute/path/to/file.js:1:2)` with `(...)`.
  *
  * Scanned rather than matched. The regex this replaces —
@@ -375,6 +389,8 @@ export class DataMaskerService {
   private readonly matchesHeader: (fieldName: string) => boolean;
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
+  private readonly namesParam: (fieldName: string) => boolean;
+  private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
   private readonly sanitizeStackTraces: boolean;
   private readonly stackTraceSanitization: StackTraceSanitization;
@@ -397,6 +413,8 @@ export class DataMaskerService {
     this.matchesHeader = createTermMatcher(this.sensitiveHeaders);
     this.matchesParam = createTermMatcher(this.sensitiveParams);
     this.matchesUserField = createTermMatcher(this.sensitiveUserFields);
+    this.namesParam = createExactTermMatcher(this.sensitiveParams);
+    this.namesUserField = createExactTermMatcher(this.sensitiveUserFields);
     this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
     this.sanitizeStackTraces = config?.sanitizeStackTraces ?? true;
     this.stackTraceSanitization =
@@ -435,14 +453,16 @@ export class DataMaskerService {
   /**
    * Masks an entry's payload, matching terms only against the application's names.
    *
-   * A key `shape` marks as NestLens's own is never compared with a term:
-   * `sensitiveParams: ['code']` is about the application's `code`, and matched
-   * `statusCode` too when the whole payload was walked as a body. Its value is
-   * still masked with every rule — a URL still has its query string masked, an
-   * exception's `request.body` is still walked. A key marked `content`, or not
-   * listed at all, is masked as data, its own name included. A key marked
-   * `user` is the authenticated user: it and every key under it are matched by
-   * the user-field terms as well.
+   * A key `shape` marks as NestLens's own — `owned`, or a nested shape — is
+   * masked only by a term that names it exactly: `sensitiveParams: ['code']`
+   * is about the application's `code`, and matched `statusCode` too when the
+   * whole payload was walked as a body, while `['message']` still hides a log
+   * line's `message`. Its value is still masked with every rule — a URL still
+   * has its query string masked, an exception's `request.body` is still
+   * walked. Every other key — `content`, `user`, one not listed — is data,
+   * matched by substring as it always was. A key marked `user` is the
+   * authenticated user: it and every key under it are matched by the
+   * user-field terms as well.
    */
   maskPayload(payload: unknown, shape: PayloadShape): unknown {
     return this.maskValue(payload, 0, newWalk(), true, shape);
@@ -744,10 +764,16 @@ export class DataMaskerService {
       // `toString` is not one the shape defines.
       const rule =
         shape && Object.prototype.hasOwnProperty.call(shape, key) ? shape[key] : undefined;
-      const named = rule === undefined || rule === 'content' || rule === 'user';
+      // NestLens's own only when the shape says so; any other rule, or a
+      // value that is not one, is data.
+      const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
+      const nestlens = rule === 'owned' || nested !== undefined;
       const ofUser = userData || rule === 'user';
+      const masks = nestlens
+        ? this.namesParam(key) || (ofUser && this.namesUserField(key))
+        : this.matchesParam(key) || (ofUser && this.matchesUserField(key));
 
-      if (named && (this.matchesParam(key) || (ofUser && this.matchesUserField(key)))) {
+      if (masks) {
         assignKey(masked, key, this.maskReplacement);
       } else if (URL_FIELDS.has(key) && typeof value === 'string') {
         assignKey(masked, key, this.maskUrl(value));
@@ -760,32 +786,7 @@ export class DataMaskerService {
         // qualifies, so the rest of the payload is masked as it always was.
         assignKey(masked, key, value);
       } else {
-        const inner = typeof rule === 'object' ? rule : undefined;
-        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, inner, ofUser));
-      }
-    }
-
-    return masked;
-  }
-
-  /**
-   * Mask sensitive user information.
-   */
-  maskUserInfo(user: unknown): Record<string, unknown> | null {
-    if (!user || typeof user !== 'object') {
-      return null;
-    }
-
-    const masked: Record<string, unknown> = {};
-    const userObj = user as Record<string, unknown>;
-
-    for (const [key, value] of Object.entries(userObj)) {
-      if (this.matchesUserField(key)) {
-        assignKey(masked, key, this.maskReplacement);
-      } else if (value !== null && typeof value === 'object') {
-        assignKey(masked, key, this.maskUserInfo(value));
-      } else {
-        assignKey(masked, key, value);
+        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, nested, ofUser));
       }
     }
 

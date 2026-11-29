@@ -4,10 +4,12 @@ import { Entry, EntryType } from '../types';
  * What a payload key NestLens defines holds, and so how a masking term treats it.
  *
  * - `owned`: a field that describes the entry — its status, duration, method,
- *   path, name, key. No term is compared with its name, because the name is
- *   NestLens's and the dashboard, tags, stats, filters and alerting read it.
+ *   path, name, key — and that tags, stats, filters, grouping or alerting
+ *   read. Masked only by a term that is its name exactly: `code` is in
+ *   `statusCode` and is not its name, `message` is a log line's.
  * - `content`: what the application or its caller handed over — a body,
- *   headers, a job's data, a mail's recipients, a client's address. Masked by
+ *   headers, a job's data, a mail's recipients, a client's address, an error's
+ *   text, a value nothing in NestLens reads. Masked by
  *   name exactly as any other field, the container's own name included, so a
  *   term that used to hide all of a job's `data` still does.
  * - `user`: the authenticated user, as NestLens recorded it. Masked as
@@ -15,7 +17,7 @@ import { Entry, EntryType } from '../types';
  *   under it.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
- *   describes each item, and its own name is not compared with any term.
+ *   describes each item, and its own name is masked only by its exact name.
  *
  * Every value is walked with every masking rule whatever its label:
  * `headers.authorization` and `body.password` are masked, a URL keeps its
@@ -56,8 +58,9 @@ type PayloadOf<T extends EntryType> = Extract<Entry, { type: T }>['payload'];
  * NestLens's own: `sensitiveParams: ['code']` — added to hide one-time
  * passwords — stored every request's `statusCode` as the mask, and with it went
  * the failures webhook, the ERROR tag, the dashboard's status and its filters.
- * The collector compares no term with a key marked `owned` here, or with a
- * nested shape's name; everything else is matched as before.
+ * The collector masks a key marked `owned` here, or a nested shape's name,
+ * only under a term that is that name; everything else is matched by
+ * substring, as before.
  */
 export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadOf<T>> } = {
   request: {
@@ -91,8 +94,8 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
     slow: 'owned',
     source: 'owned',
-    connection: 'owned',
-    error: 'owned',
+    connection: 'content',
+    error: 'content',
     stack: 'owned',
   },
   exception: {
@@ -131,7 +134,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     status: 'owned',
     attempts: 'owned',
     duration: 'owned',
-    error: 'owned',
+    error: 'content',
     result: 'content',
   },
   schedule: {
@@ -141,7 +144,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     timeout: 'owned',
     status: 'owned',
     duration: 'owned',
-    error: 'owned',
+    error: 'content',
     nextRun: 'owned',
   },
   mail: {
@@ -153,7 +156,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     text: 'content',
     from: 'content',
     status: 'owned',
-    error: 'owned',
+    error: 'content',
     duration: 'owned',
   },
   'http-client': {
@@ -167,16 +170,16 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     responseHeaders: 'content',
     responseBody: 'content',
     duration: 'owned',
-    error: 'owned',
+    error: 'content',
   },
   redis: {
     command: 'owned',
     args: 'content',
     duration: 'owned',
-    keyPattern: 'owned',
+    keyPattern: 'content',
     status: 'owned',
     result: 'content',
-    error: 'owned',
+    error: 'content',
   },
   model: {
     action: 'owned',
@@ -186,7 +189,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     recordCount: 'owned',
     data: 'content',
     where: 'content',
-    error: 'owned',
+    error: 'content',
   },
   notification: {
     type: 'owned',
@@ -196,7 +199,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     metadata: 'content',
     status: 'owned',
     duration: 'owned',
-    error: 'owned',
+    error: 'content',
   },
   view: {
     template: 'owned',
@@ -207,7 +210,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     outputSize: 'owned',
     locals: 'content',
     cacheHit: 'owned',
-    error: 'owned',
+    error: 'content',
   },
   command: {
     name: 'owned',
@@ -216,7 +219,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
     payload: 'content',
     result: 'content',
-    error: 'owned',
+    error: 'content',
     metadata: 'content',
   },
   gate: {
@@ -224,8 +227,8 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     action: 'owned',
     subject: 'owned',
     allowed: 'owned',
-    userId: 'owned',
-    reason: 'owned',
+    userId: 'user',
+    reason: 'content',
     duration: 'owned',
     context: 'content',
   },
@@ -238,21 +241,21 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
     batchSize: 'owned',
     status: 'owned',
-    errors: 'owned',
+    errors: 'content',
     memory: 'owned',
   },
   dump: {
     operation: 'owned',
     format: 'owned',
-    source: 'owned',
-    destination: 'owned',
+    source: 'content',
+    destination: 'content',
     recordCount: 'owned',
     fileSize: 'owned',
     duration: 'owned',
     status: 'owned',
     compressed: 'owned',
     encrypted: 'owned',
-    error: 'owned',
+    error: 'content',
   },
   graphql: {
     operationName: 'owned',
@@ -267,7 +270,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     statusCode: 'owned',
     hasErrors: 'owned',
     errors: {
-      message: 'owned',
+      message: 'content',
       path: 'owned',
       locations: { line: 'owned', column: 'owned' },
       // Whatever a resolver attached to the error.

@@ -372,12 +372,14 @@ export class CollectorService implements OnModuleDestroy {
       return entry;
     }
 
-    // By the entry type's shape, so a term is compared with the application's
-    // names and never with NestLens's own — `code` used to take `statusCode`.
-    const masked = this.dataMasker.maskPayload(
-      entry.payload,
-      ENTRY_PAYLOAD_SHAPES[entry.type] ?? {},
-    ) as Record<string, unknown>;
+    // By the entry type's shape, so a term reaches NestLens's own fields only
+    // by their exact name — `code` used to take `statusCode`.
+    // An own key only: `constructor` is on every object's prototype, and read
+    // through it a payload of that type was shaped by `Object`.
+    const shape = Object.prototype.hasOwnProperty.call(ENTRY_PAYLOAD_SHAPES, entry.type)
+      ? ENTRY_PAYLOAD_SHAPES[entry.type]
+      : {};
+    const masked = this.dataMasker.maskPayload(entry.payload, shape) as Record<string, unknown>;
 
     // An exception's stack is part of its payload and is the one field the
     // masker treats by shape rather than by name.

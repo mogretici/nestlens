@@ -174,12 +174,12 @@ describe('masking an HTTP client body', () => {
 });
 
 describe('the marker for a body nested too deep to record', () => {
-  it('keeps its reason under a `reason` term, which still masks the application’s own', async () => {
+  it('keeps its reason under a term it only contains, which still masks the application’s own', async () => {
     let deep: Record<string, unknown> = { reason: 'mine' };
     for (let level = 0; level < 12; level += 1) deep = { level: deep };
 
     const recorded = await record({}, { reason: 'mine', deep });
-    const masked = new DataMaskerService({ sensitiveParams: ['reason'] }).maskPayload(
+    const masked = new DataMaskerService({ sensitiveParams: ['easo'] }).maskPayload(
       recorded,
       ENTRY_PAYLOAD_SHAPES['http-client'],
     ) as { requestBody: { reason: string; deep: unknown } };
