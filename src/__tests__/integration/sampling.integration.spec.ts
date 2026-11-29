@@ -70,4 +70,16 @@ describe('sampling, end to end', () => {
   it('records everything at a rate of one', async () => {
     expect(await recordedEntries({ sampling: { rate: 1 } })).toBe(2);
   });
+
+  describe('beside the failures-only preset', () => {
+    it('records no request that worked on its own', async () => {
+      expect(await recordedEntries({ preset: 'failures-only' })).toBe(0);
+    });
+
+    // The rate is the application's, and it keeps what it picks: the preset
+    // adds the failures to it rather than narrowing it to them.
+    it('records every request a rate of one picks, though none failed', async () => {
+      expect(await recordedEntries({ preset: 'failures-only', sampling: { rate: 1 } })).toBe(2);
+    });
+  });
 });
