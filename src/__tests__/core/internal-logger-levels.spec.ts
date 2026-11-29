@@ -12,6 +12,13 @@ import { Logger } from '@nestjs/common';
 import { InternalLogger, nestLensIsSpeaking } from '../../core/internal-logger';
 
 const LEVELS = ['log', 'error', 'warn', 'debug', 'verbose', 'fatal'] as const;
+type Level = (typeof LEVELS)[number];
+
+// NestJS 9's Logger has no `fatal`; the suite runs against 9 to 12.
+const hasFatal = typeof (Logger.prototype as Partial<Pick<Logger, 'fatal'>>).fatal === 'function';
+const NEST_LEVELS: readonly Level[] = hasFatal
+  ? LEVELS
+  : LEVELS.filter((level) => level !== 'fatal');
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,17 +34,30 @@ describe('InternalLogger', () => {
     });
     const overridden = Object.getOwnPropertyNames(InternalLogger.prototype);
 
-    expect(loggerLevels).toEqual(expect.arrayContaining([...LEVELS]));
+    expect(loggerLevels).toEqual(expect.arrayContaining([...NEST_LEVELS]));
     expect(loggerLevels.filter((level) => !overridden.includes(level))).toEqual([]);
+    expect(overridden).toEqual(expect.arrayContaining([...LEVELS]));
   });
 
-  it.each(LEVELS)('marks a %s line as its own while Nest prints it', (level) => {
+  it.each(NEST_LEVELS)('marks a %s line as its own while Nest prints it', (level) => {
     let marked: boolean | undefined;
     vi.spyOn(Logger.prototype, level).mockImplementation(() => {
       marked = nestLensIsSpeaking();
     });
 
     new InternalLogger('NestLensTest')[level]('a line');
+
+    expect(marked).toBe(true);
+    expect(nestLensIsSpeaking()).toBe(false);
+  });
+
+  it.skipIf(hasFatal)('prints a fatal line as an error on NestJS 9, still as its own', () => {
+    let marked: boolean | undefined;
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {
+      marked = nestLensIsSpeaking();
+    });
+
+    new InternalLogger('NestLensTest').fatal('a line');
 
     expect(marked).toBe(true);
     expect(nestLensIsSpeaking()).toBe(false);
