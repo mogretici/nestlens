@@ -85,6 +85,20 @@ export interface AuthorizationConfig {
   allowedIps?: string[];
 
   /**
+   * Names, besides the loopback ones, that NestLens answers under when the
+   * connection arrived on a loopback address, e.g. `['dev.myapp.test']`.
+   *
+   * Over loopback, NestLens answers only a `Host` of `localhost`,
+   * `*.localhost`, `127.x.x.x` or `[::1]`, with any port, so a page that
+   * rebinds its own name to `127.0.0.1` cannot read or change anything. A name
+   * mapped to `127.0.0.1` in `/etc/hosts`, or a reverse proxy on the same host
+   * that forwards the public `Host`, has to be listed here. Matched without
+   * the port, case-insensitively. Connections on any other address are not
+   * affected.
+   */
+  allowedHosts?: string[];
+
+  /**
    * Custom authorization function.
    * Return true/false for simple auth, or AuthUser object for user context.
    */
