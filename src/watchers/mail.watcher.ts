@@ -30,8 +30,34 @@ interface MailOptionsLike {
   subject?: string;
   html?: string;
   text?: string;
-  from?: string;
+  /** A string, or nodemailer's `{ name, address }`. */
+  from?: unknown;
 }
+
+/**
+ * The sender a mail without `from` is sent from, where the mailer keeps it:
+ * nodemailer's transporter on `_defaults`, the second argument of
+ * `createTransport()`; `@nestjs-modules/mailer`'s `MailerService` on
+ * `mailerOptions.defaults`, which it hands to the same place.
+ */
+const defaultSenderOf = (mailer: unknown): unknown => {
+  const holder = mailer as {
+    _defaults?: { from?: unknown };
+    mailerOptions?: { defaults?: { from?: unknown } };
+  } | null;
+  return holder?._defaults?.from ?? holder?.mailerOptions?.defaults?.from;
+};
+
+/** A sender as a header writes it: `"Shop" <shop@example.com>`. */
+const senderText = (from: unknown): string | undefined => {
+  if (typeof from === 'string') return from || undefined;
+  if (from && typeof from === 'object') {
+    const { name, address } = from as { name?: unknown; address?: unknown };
+    if (typeof address !== 'string') return undefined;
+    return typeof name === 'string' && name !== '' ? `"${name}" <${address}>` : address;
+  }
+  return undefined;
+};
 
 type SendMail = (mailOptions: MailOptionsLike) => Promise<unknown>;
 
@@ -199,11 +225,16 @@ export class MailWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
    */
   private trackSendMail(mailer: { sendMail: SendMail }): WrappedMethods {
     const wrapped = new WrappedMethods(mailer as unknown as Record<string, unknown>);
-    const recordSend = this.recordSend.bind(this);
+    const recordSend = (options: MailOptionsLike, error: unknown, duration: number): void =>
+      this.recordSend(
+        { ...options, from: options?.from ?? defaultSenderOf(mailer) },
+        error,
+        duration,
+      );
 
     wrapped.replace('sendMail', (original) => {
       const throughPromise = wrapMethodPreservingShape(original, ({ args, error, durationMs }) => {
-        this.recordSend(args[0] as MailOptionsLike, error, durationMs);
+        recordSend(args[0] as MailOptionsLike, error, durationMs);
       });
 
       return function sendMail(this: unknown, ...args: unknown[]): unknown {
@@ -258,7 +289,7 @@ export class MailWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
       subject: mailOptions.subject || '',
       html: this.captureContent(mailOptions.html),
       text: this.captureContent(mailOptions.text),
-      from: mailOptions.from,
+      from: senderText(mailOptions.from),
       status,
       error,
       duration,
