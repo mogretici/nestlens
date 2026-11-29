@@ -243,15 +243,21 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // sends — and the first chance for an unreachable Redis to throw. NestLens
     // is a debugging tool: it does not get to stop the application it is
     // watching from starting. The rescore is retried on the next boot.
+    let reachable = false;
     try {
       await this.migrateIndexScores();
+      reachable = true;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Could not prepare the entry indexes: ${reason}`);
     }
 
-    // And again, because the await above is the long one: a five-second command
-    // timeout is five seconds in which a shutdown can arrive.
+    // Asked only of a server that answered: one that did not would spend
+    // another command timeout of the application's startup saying nothing.
+    if (reachable) await this.warnAboutEviction(client);
+
+    // And again, because the awaits above are the long ones: a five-second
+    // command timeout is five seconds in which a shutdown can arrive.
     if (this.closed) {
       client.disconnect();
       this.client = null;
@@ -259,6 +265,44 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     }
 
     this.logger.log('Redis storage initialized');
+  }
+
+  /**
+   * Says so when the server evicts keys that have no expiry.
+   *
+   * Under an `allkeys-*` policy an instance over `maxmemory` evicts whatever
+   * the policy picks, and NestLens's keys carry no TTL: an entry's hash is
+   * read once, when it is listed, which makes it the first thing LRU takes.
+   * The dashboard then lists less than it counts, and `storage.maxEntries`
+   * stops being what bounds the store — the memory limit is, silently. Seen
+   * on a 128 MB `allkeys-lru` instance holding `maxEntries: 100_000` of
+   * entries measured at 3.7 to 6.2 KB, which is five hundred megabytes.
+   *
+   * `volatile-*` policies evict only keys with a TTL, so they never touch an
+   * entry; under them, as under `noeviction`, a full instance refuses the
+   * write instead, and the collector says so. `CONFIG` is disabled on many
+   * managed services, and then there is nothing to say.
+   */
+  private async warnAboutEviction(client: Pick<Redis, 'config'>): Promise<void> {
+    let policy: string | undefined;
+    let maxmemory = 0;
+    try {
+      [, policy] = (await client.config('GET', 'maxmemory-policy')) as string[];
+      maxmemory = Number(((await client.config('GET', 'maxmemory')) as string[])[1] ?? 0);
+    } catch {
+      return;
+    }
+
+    if (!policy?.startsWith('allkeys-')) return;
+
+    const limit = maxmemory > 0 ? ` at ${Math.round(maxmemory / 1024 / 1024)} MB` : '';
+    this.logger.warn(
+      `This Redis evicts keys without an expiry when it is full (maxmemory-policy ${policy}${limit}), ` +
+        "and NestLens's entries are such keys: evicted ones vanish from the dashboard and " +
+        'storage.maxEntries no longer bounds what is kept — the memory limit does. Give NestLens ' +
+        'an instance with maxmemory-policy noeviction or a volatile-* policy, or keep ' +
+        'storage.maxEntries small enough to fit in maxmemory.',
+    );
   }
 
   /**
@@ -1446,19 +1490,28 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
         const [tagError, tagValue] = read[index * 2 + 1] ?? [];
 
         const hash = hashError ? undefined : (hashValue as Record<string, string> | undefined);
-        if (!hash?.type) return;
+        // A hash that is gone was evicted — `allkeys-lru` takes the least
+        // recently read keys, and an entry's hash is read once — or removed
+        // by another worker. Its id is taken out of the indexes all the same:
+        // skipped, it stayed in every sorted set for good, each one counted
+        // as an entry and chosen again by the ceiling as the oldest, so the
+        // count grew past `maxEntries` with every eviction. Which type index
+        // held it is not known any more, so it goes from every one. A request
+        // or family set it was in keeps the id, which a read of that set skips
+        // as an entry that is not there.
+        const types = hash?.type ? [hash.type] : ENTRY_TYPES;
 
         writer.del(this.key('entries', id));
         writer.zrem(this.key('entries', 'all'), id);
-        writer.zrem(this.key('entries', 'type', hash.type), id);
+        for (const type of types) writer.zrem(this.key('entries', 'type', type), id);
         writer.zrem(this.key('entries', 'createdAt'), id);
         writer.zrem(this.key('entries', 'type', 'request', 'rest'), id);
 
-        if (hash.requestId) {
+        if (hash?.requestId) {
           writer.srem(this.key('entries', 'request', hash.requestId), id);
         }
 
-        if (hash.familyHash) {
+        if (hash?.familyHash) {
           writer.srem(this.key('family', hash.familyHash), id);
         }
 

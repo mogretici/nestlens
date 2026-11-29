@@ -192,6 +192,34 @@ NestLensModule.forRoot({
 })
 ```
 
+## Query Parameters
+
+A statement's parameters are positional — `["ada@example.com", "$2b$10$…"]` —
+so no field name marks them. The statement does, beside each placeholder, and
+the query watcher masks a value bound to a column that a
+[body and query term](#default-masked-bodyquery-parameters) — built in, or from
+`sensitiveParams` — covers, before the entry is stored:
+
+```text
+INSERT INTO "user" ("email", "password") VALUES ($1, $2)
+parameters  ["ada@example.com", "***REDACTED***"]
+```
+
+The column is read where an ORM writes it: a comparison either way round
+(`=`, `<>`, `<`, `LIKE`, `ILIKE`, `NOT LIKE` …), `IN (…)`, `= ANY(…)`,
+`BETWEEN … AND …`, `SET column = …` and an `INSERT`'s column list against its
+`VALUES` rows, with a qualified name (`"public"."User"."email"`) read as its
+last part and a cast (`$1::text`) allowed after the placeholder. A placeholder
+anywhere else names nothing; a statement mixing placeholder styles, using named
+ones (`:name`, `@name`) or not closing a quote names nothing at all. A
+MongoDB command document and the arguments Prisma's middleware recorded have
+field names of their own, which are masked like any other.
+
+Where a value must never be stored, do not rely on the column being readable:
+parameters are recorded only in `development`, `local` and `test` by default,
+and `watchers.query.captureParameters: false` stops them there as well. See
+[Query Watcher: parameters](../watchers/query.md#parameters).
+
 ## What Masking Cannot Reach
 
 Masking works from field names. Where a value carries no name of its own,
@@ -199,7 +227,7 @@ nothing here can decide about it, and these watchers record what they are shown:
 
 | Watcher | Field | Why it cannot be masked |
 | --- | --- | --- |
-| Query | `query` | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field. Parameterised queries keep values in `parameters`, which is also unnamed: masking it would blank every value a slow query is read for. |
+| Query | `query`, and some `parameters` | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field. A parameter is masked by the column the statement binds it to — see [Query parameters](#query-parameters) — and one the statement names no column for (`lower("email") = lower($1)`, `"data"->>'token' = $1`) is recorded as it was sent. |
 | Command | positional arguments | `seed hunter2` marks nothing. Values passed to a **named flag** *are* masked: `--password hunter2` and `--token=abc` both lose their value and keep the flag. |
 | Redis | command arguments | `SET session:1 <value>` is positional in the same way. |
 | Cache | `value` | Seeing what was cached is the reason the watcher exists. |

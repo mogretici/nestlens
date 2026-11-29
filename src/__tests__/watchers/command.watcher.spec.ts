@@ -10,6 +10,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { CommandWatcher, NESTLENS_COMMAND_BUS } from '../../watchers/command.watcher';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 
 describe('CommandWatcher', () => {
   let watcher: CommandWatcher;
@@ -606,6 +608,58 @@ describe('CommandWatcher', () => {
         (c) => (c[1] as any).status === 'completed',
       );
       expect((call?.[1] as any).payload).toBeUndefined();
+    });
+
+    /**
+     * `metadata` is copied out of the message, so it is the payload: with the
+     * payload switched off, the user a command names was still recorded
+     * under `metadata.userId` (measured on CekuApp, 0.21.0).
+     */
+    it.each([
+      ['capturePayload is false', { capturePayload: false }],
+      ['maxPayloadSize is zero', { maxPayloadSize: 0 }],
+    ])('records no metadata when %s', async (_name, settings) => {
+      // Arrange
+      mockConfig.watchers = { command: { enabled: true, ...settings } };
+      class FollowUserCommand {
+        userId = 'user-8f3a';
+        correlationId = 'corr-1';
+        timestamp = 1764460800000;
+        version = 2;
+      }
+      const bus = createCommandBus();
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute(new FollowUserCommand());
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).metadata).toBeUndefined();
+      expect(JSON.stringify(mockCollector.collect.mock.calls)).not.toContain('user-8f3a');
+    });
+
+    it('masks the metadata by the terms that mask the payload', async () => {
+      // Arrange
+      class FollowUserCommand {
+        userId = 'user-8f3a';
+        correlationId = 'corr-1';
+      }
+      const bus = createCommandBus();
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+      const masker = new DataMaskerService({ sensitiveParams: ['userId'] });
+
+      // Act
+      await bus.execute(new FollowUserCommand());
+      const [, recorded] = mockCollector.collect.mock.calls[0] ?? [];
+      const stored = masker.maskPayload(recorded, ENTRY_PAYLOAD_SHAPES.command) as any;
+
+      // Assert
+      expect(stored.metadata).toEqual({ userId: '***REDACTED***', correlationId: 'corr-1' });
+      expect(stored.payload.userId).toBe('***REDACTED***');
+      expect(JSON.stringify(stored)).not.toContain('user-8f3a');
     });
 
     it('should not capture result when captureResult is false', async () => {

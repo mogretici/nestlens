@@ -36,6 +36,11 @@ import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
 import { InternalLogger } from '../../core/internal-logger';
+import { environmentGate } from '../../core/environment-gate';
+import { resolveSensitiveParams } from '../../core/data-masker.service';
+import { maskReplacementOf } from '../../core/mask-replacement';
+import { createTermMatcher } from '../../core/term-matcher';
+import { cachedParameterColumns } from './parameter-columns';
 
 export interface QueryData {
   query: string;
@@ -208,6 +213,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   /** What it handed the explain service, taken back when it closes. */
   private readonly explainable: (() => void)[] = [];
   private readonly mongo = new MongoCommandMonitor((data) => this.handleQuery(data), this.logger);
+  /** `captureParameters`, or by default whether this is an environment a plan may be asked in. */
+  private readonly recordsParameters: boolean;
+  /** Whether a column's name is one a body or query parameter would be masked under. */
+  private readonly isSensitiveColumn: (column: string) => boolean;
+  private readonly maskReplacement: string;
 
   constructor(
     private readonly collector: CollectorService,
@@ -221,6 +231,12 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const watcherConfig = nestlensConfig.watchers?.query;
     this.config = resolveWatcherConfig(watcherConfig, { slowThreshold: 100 });
     this.releaseStartupReport = statusService?.holdStartupReport() ?? (() => undefined);
+
+    const masking = nestlensConfig.security?.dataMasking;
+    this.recordsParameters =
+      this.config.captureParameters ?? environmentGate(nestlensConfig, undefined).allowed;
+    this.isSensitiveColumn = createTermMatcher(resolveSensitiveParams(masking?.sensitiveParams));
+    this.maskReplacement = maskReplacementOf(masking?.maskReplacement);
   }
 
   watcherStatus(): WatcherStatus {
@@ -814,7 +830,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     const payload: QueryEntry['payload'] = {
       query: this.formatQuery(data.query),
-      parameters: data.parameters,
+      ...(this.recordsParameters ? { parameters: this.parametersOf(data) } : {}),
       duration: data.duration,
       slow: isSlow,
       source: data.source,
@@ -851,6 +867,31 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     }
 
     return this.nPlusOne.observe(requestId, fingerprint, data.duration);
+  }
+
+  /**
+   * The parameters as they are recorded: each value bound to a column whose
+   * name a masking term covers is masked.
+   *
+   * Parameters are positional, so the collector's masking, which goes by
+   * name, could not reach any of them — `INSERT INTO "user" ("email",
+   * "password") VALUES ($1, $2)` stored the hash beside the address. The
+   * statement names the column, and that is the name matched. A MongoDB
+   * command document and a Prisma middleware's arguments have their own
+   * names, which the collector masks.
+   */
+  private parametersOf(data: QueryData): unknown[] | undefined {
+    const { parameters } = data;
+    if (data.source === 'mongodb' || !Array.isArray(parameters) || parameters.length === 0) {
+      return parameters;
+    }
+
+    const columns = cachedParameterColumns(data.query);
+    if (columns.size === 0) return parameters;
+
+    return parameters.map((value, index) =>
+      columns.get(index)?.some(this.isSensitiveColumn) ? this.maskReplacement : value,
+    );
   }
 
   private formatQuery(query: string): string {

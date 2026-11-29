@@ -162,7 +162,7 @@ const REFUSALS: Record<ExplainRefusal, string> = {
   'unprepared-statement':
     'On the client engine Prisma sends a raw statement without parameters unprepared, and Postgres runs every statement in it; a plan is asked only for a statement with parameters, where Postgres refuses a second one.',
   'missing-parameters':
-    'The statement has placeholders and no parameters were recorded for them, and this database has no generic plan.',
+    'The statement has placeholders and no parameters were recorded for them, and this database has no generic plan. Parameters are recorded where watchers.query.captureParameters is on: by default in development, local and test.',
 };
 
 const refused = (reason: ExplainRefusal, message = REFUSALS[reason]): ExplainError =>

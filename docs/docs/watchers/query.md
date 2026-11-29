@@ -9,7 +9,8 @@ The Query Watcher monitors database queries executed by your application, suppor
 ## What Gets Captured
 
 - SQL query, operation name, or MongoDB command with its values left out
-- Query parameters, or the MongoDB command document
+- Query parameters, or the MongoDB command document — by default only in
+  `development`, `local` and `test`; see [Parameters](#parameters)
 - Execution duration (milliseconds)
 - Slow query flag (configurable threshold)
 - Source (TypeORM, Prisma or MongoDB)
@@ -42,11 +43,51 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable query tracking |
 | `slowThreshold` | number | `100` | Threshold in ms to mark queries as slow |
 | `ignorePatterns` | RegExp[] | `[]` | Patterns to exclude from tracking |
+| `captureParameters` | boolean | on in `development`, `local`, `test` | Record each statement's [parameters](#parameters), or a MongoDB command's document; `true` everywhere, `false` nowhere |
 | `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
 | `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
 | `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
 | `explain` | boolean \| object | on in `development`, `local`, `test` | [Query plans](#query-plans-explain) on request; `false` turns it off |
 | `explain.allowedEnvironments` | string[] \| null | `['development', 'local', 'test']` | Where plans may be asked for, as `replay.allowedEnvironments`; `null` everywhere |
+
+## Parameters
+
+The values a statement ran with are user data: an email in a lookup, a password
+hash in an `INSERT`, a token in a session query. They are recorded where a plan
+may be asked for by default — `development`, `local` and `test`, read from the
+variable `authorization.environmentVariable` names (`NODE_ENV` by default, and
+`development` when it is unset) — and left out everywhere else. The statement is
+recorded either way, with its placeholders:
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: {
+      // Staging, where the data is not real: record them there too.
+      captureParameters: process.env.APP_ENV === 'staging',
+    },
+  },
+})
+```
+
+This is the default [OpenTelemetry's database conventions](https://opentelemetry.io/docs/specs/semconv/database/database-spans/)
+set: a parameterised statement is recorded, and its parameter values
+(`db.query.parameter.<key>`) are opt-in, "since values may contain PII or
+sensitive details". Sentry's SDKs leave SQL bindings out unless asked
+(`sql_bindings: false` in sentry-laravel). Laravel Telescope, a development
+tool, records them — which is what the default does in development.
+
+Where they are recorded, a value bound to a column a masking term covers is
+masked — `"password" = $1`, `INSERT INTO "user" ("email", "password") VALUES
+($1, $2)` — as [Data Masking](../security/data-masking.md#query-parameters)
+describes, with what it can and cannot read. A MongoDB command's document holds
+its values, so it follows the same setting; the command's shape, values taken
+out, is always recorded.
+
+Without parameters a [plan](#query-plans-explain) of a statement with
+placeholders can only be the generic one, which Postgres 12 and later make;
+MySQL, MariaDB and SQLite refuse it with `missing-parameters`. Turn
+`captureParameters` on where you ask for plans there.
 
 ## Payload Structure
 
@@ -55,7 +96,7 @@ interface QueryEntry {
   type: 'query';
   payload: {
     query: string;              // SQL query or operation name
-    parameters?: unknown[];     // Query parameters
+    parameters?: unknown[];     // Query parameters, when captureParameters is on
     duration: number;           // Execution time (ms)
     slow: boolean;              // True if duration > slowThreshold
     source?: string;            // 'typeorm', 'prisma' or 'mongodb'
@@ -77,7 +118,7 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 - A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
 - A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
 - Each execution is recorded once, whichever of its reports arrive: the broadcast, `logQuerySlow` past `maxQueryExecutionTime`, `logQueryError` on a failure. Drivers report in different orders — better-sqlite3, CockroachDB and sql.js log a slow query before the broadcast; MySQL and SQLite log it as slow before they look at its error, so a slow failure (on MySQL, every timeout) reports slow, error, failed broadcast; PostgreSQL, Oracle, SAP, SQL Server, Spanner and the mobile drivers broadcast first — and the watcher reads each DataSource's reports in its driver's order. Two executions, even of the same SQL with the same parameters run concurrently, are two records, and one never takes the other's failure. TypeORM broadcasts a failure without an execution time, so a failed query's duration is the slow report's when there is one, else 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`. TypeORM 0.3's SQL Server driver broadcasts a failed query as a success and logs its error after an `await`, so there it is recorded as both — every `afterQuery` subscriber sees the same two events; TypeORM 1.x broadcasts success only once the query has succeeded, so upgrading removes it; so is a SAP 0.3 INSERT whose `CURRENT_IDENTITY_VALUE()` follow-up fails. On Expo, which awaits between the broadcast and `logQuerySlow`, a slow query can be recorded twice when another query reports in between.
-- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
+- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can still quote a value (MySQL's `Duplicate entry '…' for key`), which no masking term reaches, whether or not [parameters](#parameters) are recorded. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).
