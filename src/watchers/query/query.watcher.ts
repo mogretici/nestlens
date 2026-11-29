@@ -68,7 +68,7 @@ const MAX_ERROR_LENGTH = 500;
 
 /**
  * What a failed query's entry says went wrong: the first line of the error's
- * message, at most 500 characters, and for Prisma its code first.
+ * message, at most 500 characters (code points), and for Prisma its code first.
  *
  * Not the whole message. Prisma's `PrismaClientValidationError` prints the
  * call it rejected, argument values included — a password in a `create()`
@@ -89,8 +89,11 @@ const errorSummary = (error: unknown, source: string | undefined): string => {
       ? `${code}: ${firstLine}`
       : firstLine;
 
-  return summary.length > MAX_ERROR_LENGTH
-    ? `${summary.slice(0, MAX_ERROR_LENGTH)}… (truncated)`
+  // Cut on code points: a UTF-16 cut can split a surrogate pair and leave half
+  // an emoji or CJK extension character at the end.
+  const points = Array.from(summary);
+  return points.length > MAX_ERROR_LENGTH
+    ? `${points.slice(0, MAX_ERROR_LENGTH).join('')}… (truncated)`
     : summary;
 };
 

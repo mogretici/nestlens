@@ -180,4 +180,65 @@ describe('TypeORM queries', () => {
       expect.objectContaining({ duration: 1200, slow: true }),
     ]);
   });
+
+  describe('when a slow query fails, as TypeORM 0.3 reports it on MySQL and SQLite', () => {
+    // MysqlQueryRunner and SqliteQueryRunner call logQuerySlow before they look
+    // at the error, then logQueryError, then broadcast the failure — and on
+    // MySQL maxQueryExecutionTime is also the timeout, so every timed-out query
+    // is slow and failed. Each order is driven through the DataSource's own
+    // logger and subscribers.
+    const runOrder = async (
+      steps: ('slow' | 'error' | 'broadcastFailed' | 'broadcastOk')[],
+    ): Promise<QueryEntry['payload'][]> => {
+      const booted = await boot();
+      moduleRef = booted.moduleRef;
+      const { dataSource } = booted;
+      const runner = dataSource.createQueryRunner();
+      const query = 'SELECT SLEEP(5) /* timed out */';
+      const failure = new Error('Query inactivity timeout');
+      const broadcast = (success: boolean): void => {
+        for (const subscriber of dataSource.subscribers) {
+          subscriber.afterQuery?.({
+            query,
+            parameters: [],
+            success,
+            error: success ? undefined : failure,
+            executionTime: success ? 1500 : undefined,
+            queryRunner: runner,
+            connection: dataSource,
+            manager: dataSource.manager,
+          } as never);
+        }
+      };
+      for (const step of steps) {
+        if (step === 'slow') dataSource.logger.logQuerySlow(1500, query, [], runner);
+        if (step === 'error') dataSource.logger.logQueryError(failure, query, [], runner);
+        if (step === 'broadcastFailed') broadcast(false);
+        if (step === 'broadcastOk') broadcast(true);
+      }
+      await runner.release();
+      return recorded(moduleRef, 'SELECT SLEEP(5)');
+    };
+
+    it('records it once, as failed, when the failure is broadcast too', async () => {
+      expect(await runOrder(['slow', 'error', 'broadcastFailed'])).toEqual([
+        expect.objectContaining({ error: 'Query inactivity timeout' }),
+      ]);
+    });
+
+    it('records it once, as failed and as long as it took, when nothing is broadcast', async () => {
+      expect(await runOrder(['slow', 'error'])).toEqual([
+        expect.objectContaining({ error: 'Query inactivity timeout', duration: 1500 }),
+      ]);
+    });
+
+    it('records a slow success once whichever comes first', async () => {
+      expect(await runOrder(['broadcastOk', 'slow'])).toHaveLength(1);
+      await moduleRef?.close();
+      moduleRef = undefined;
+      expect(await runOrder(['slow', 'broadcastOk'])).toEqual([
+        expect.objectContaining({ duration: 1500, slow: true }),
+      ]);
+    });
+  });
 });

@@ -78,4 +78,13 @@ describe('a failed query’s error', () => {
   it('says the query failed when the driver gave no message', () => {
     expect(errorOf('typeorm', undefined)).toBe('The query failed');
   });
+
+  it('is cut between characters, never inside one', () => {
+    const error = errorOf('typeorm', new Error(`${'x'.repeat(499)}😀😀 and more`)) as string;
+
+    expect(error).toBe(`${'x'.repeat(499)}😀… (truncated)`);
+    expect(error).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+  });
 });
