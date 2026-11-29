@@ -179,7 +179,7 @@ describe('the marker for a body nested too deep to record', () => {
     for (let level = 0; level < 12; level += 1) deep = { level: deep };
 
     const recorded = await record({}, { reason: 'mine', deep });
-    const masked = new DataMaskerService({ sensitiveParams: ['easo'] }).maskPayload(
+    const masked = new DataMaskerService({ sensitiveParams: ['ason'] }).maskPayload(
       recorded,
       ENTRY_PAYLOAD_SHAPES['http-client'],
     ) as { requestBody: { reason: string; deep: unknown } };

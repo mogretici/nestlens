@@ -4,6 +4,7 @@ import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
 import { PayloadShape } from './entry-payload-shapes';
 import { structureOf } from './payload-structure';
+import { createTermMatcher } from './term-matcher';
 
 /**
  * Configuration for data masking behavior.
@@ -255,81 +256,6 @@ const compilePathPattern = (pattern: RegExp): RegExp =>
 const normalizeFieldName = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /**
- * Whether a field name contains any of the terms.
- *
- * Containment rather than equality: the list held `password`, and payloads hold
- * `confirmPassword`, `currentPassword`, `passwordConfirmation`. Every one of
- * those went to storage and to the dashboard in the clear, as did
- * `accessToken`, `refreshToken`, `clientSecret` and `stripeSecretKey` — the
- * names real payloads actually use.
- *
- * It masks more than it strictly must — `tokenCount` goes too — which is the
- * right direction for something recording production traffic. A field that
- * should be readable can be kept by narrowing the configured list.
- */
-/**
- * How many distinct field names one matcher will remember.
- *
- * A payload's key names come from a schema, a header set and a query string —
- * a few dozen names repeated across every entry — so the memo answers nearly
- * every lookup after the first entry. A body assembled by whoever is calling
- * has no such bound, which is why there is a cap; past it the answers stay
- * correct and are recomputed.
- */
-const MEMO_LIMIT = 1024;
-
-/**
- * One term list, with its answers remembered.
- *
- * Deciding a single field name normalises it — a `toLowerCase` and a regex
- * replace, both allocating — and then scans every configured term for a
- * substring. That is twenty-odd comparisons per key, on every key of every
- * entry, for an answer that never changes for a given name. The GraphQL
- * sanitiser memoised this in 0.10.0 and measured the difference; the collector
- * masker, which runs on *every* entry rather than on GraphQL ones, kept
- * recomputing it and was the largest single cost in the masker under load.
- *
- * The term list belongs to the masker and never changes after construction, so
- * the memo lives as long as the masker and needs nothing to invalidate it.
- *
- * Exported because the HTTP client watcher masks its own bodies before the
- * collector sees them, and had its own rule: a plain `toLowerCase().includes()`,
- * which compares a term to a field name without normalising either. So a term
- * only matched the spelling it was written in —
- *
- *     term "internal_ref"  field "internalRef"   ->  not masked
- *     term "internalRef"   field "internal_ref"  ->  not masked
- *
- * — while the same two terms here match both. A reader configuring
- * `sensitiveRequestParams` had no reason to expect a different answer from a
- * different place in the same product.
- */
-export const createTermMatcher = (terms: readonly string[]): ((fieldName: string) => boolean) => {
-  // Both sides, here. The field name was normalised and the terms were not, so
-  // a caller had to remember to do it — and the one caller added later did
-  // not, which is how `sensitiveRequestParams: ['internal_ref']` stopped
-  // matching anything at all. A comparison owns both of its sides.
-  const meaningful = terms.map(normalizeFieldName).filter((term) => term.length > 0);
-  const memo = new Map<string, boolean>();
-
-  return (fieldName: string): boolean => {
-    const remembered = memo.get(fieldName);
-    if (remembered !== undefined) {
-      return remembered;
-    }
-
-    const normalized = normalizeFieldName(fieldName);
-    const result = meaningful.some((term) => normalized.includes(term));
-
-    if (memo.size < MEMO_LIMIT) {
-      memo.set(fieldName, result);
-    }
-
-    return result;
-  };
-};
-
-/**
  * Whether a field name is one of the terms, normalised the same way.
  *
  * What a term is compared with when the field is NestLens's own. Substring
@@ -416,9 +342,6 @@ function replaceBarePaths(line: string): string {
 
 @Injectable()
 export class DataMaskerService {
-  private readonly sensitiveHeaders: readonly string[];
-  private readonly sensitiveParams: readonly string[];
-  private readonly sensitiveUserFields: readonly string[];
   private readonly matchesHeader: (fieldName: string) => boolean;
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
@@ -438,17 +361,11 @@ export class DataMaskerService {
       config?.sensitiveUserFields,
     );
 
-    // Kept normalised for `isSensitiveKey`'s own use; the matcher normalises
-    // whatever it is given either way.
-    this.sensitiveHeaders = headers.map(normalizeFieldName);
-    this.sensitiveParams = params.map(normalizeFieldName);
-    this.sensitiveUserFields = userFields.map(normalizeFieldName);
-
-    this.matchesHeader = createTermMatcher(this.sensitiveHeaders);
-    this.matchesParam = createTermMatcher(this.sensitiveParams);
-    this.matchesUserField = createTermMatcher(this.sensitiveUserFields);
-    this.namesParam = createExactTermMatcher(this.sensitiveParams);
-    this.namesUserField = createExactTermMatcher(this.sensitiveUserFields);
+    this.matchesHeader = createTermMatcher(headers);
+    this.matchesParam = createTermMatcher(params);
+    this.matchesUserField = createTermMatcher(userFields);
+    this.namesParam = createExactTermMatcher(params);
+    this.namesUserField = createExactTermMatcher(userFields);
     this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
     this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
       compilePathPattern,

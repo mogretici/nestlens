@@ -264,6 +264,42 @@ A GraphQL subscription that failed after it started was always recorded with
 nothing, so `failures-only` and the failures webhook no longer count a refusal
 as a server failure.
 
+### A masking term covers the words a name ends with, everywhere
+
+A term in `security.dataMasking`, in the HTTP client watcher's
+`sensitiveRequestParams` and `sensitiveResponseParams`, and in the GraphQL
+watcher's `sensitiveVariables` now answers by one rule: it covers a name when
+it ends a word of it and only a derivative (`hash`, `key`, `number`, a digit, …)
+follows. See
+[How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched).
+
+The collector and the HTTP client watcher used to match by substring, so the
+default `token` masked Typesense's `token_separators` in every search an
+application sent and every response that echoed it back.
+
+**Stop being masked**, in the collector and the HTTP client tab, are names a
+term was only inside:
+
+| Term | Now readable |
+| --- | --- |
+| `token` (default) | `token_separators`, `tokenizer`, `tokenCount`, `token_count`, `drop_tokens_threshold` |
+| `password` (default) | `passwordless`, `passwordPolicy` |
+| `secret` (default) | `secretary`, `secretariat` |
+| `key` | `keyPattern` on a Redis entry, `keyCount` |
+| a word cut short — `nam`, `req`, `siz` | `name`, `request`, `size`; it covers a name it ends (`ame` covers `userName`) |
+
+Everything still masked is a name the old rule masked too: `accessToken`,
+`x-auth-token`, `refresh_token`, `apiTokens`, `passwordHash`, `newpassword`,
+`stripeSecretKey`, `creditCardNumber`. To mask a name the rule now leaves,
+write it out (`sensitiveParams: ['keyPattern']`), or end a term with `*` to
+match every name that starts with it (`req*`).
+
+**Start being masked**, in the GraphQL tab only, are names written as one word
+that end in a term: `newpassword`, `accesstoken`, `clientsecret`. GraphQL
+matched whole words before, and left them readable.
+
+Entries already stored keep what they were stored with.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleInit, Optional, OnModuleDestroy } from '@ne
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
-import { createTermMatcher } from '../core/data-masker.service';
+import { createTermMatcher } from '../core/term-matcher';
 import { markStructure, OMITTED_VALUE, structureOf } from '../core/payload-structure';
 import {
   HttpClientWatcherConfig,

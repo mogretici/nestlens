@@ -434,8 +434,16 @@ by the singular terms in the list, because a schema names a collection for what
 it holds. So is a name carrying an index or a revision — `token2`, `password1`,
 `apiKeyV2` — whether or not a separator marks it off.
 
+A name written as one word is read the same way from the end: `newpassword`
+and `accesstoken` are masked, because a term may end a word without starting
+it, while `passwordless` and `tokenizer` are not, because what follows the term
+is not a derivative.
+
 A term ending in `*` keeps the loose prefix match it has always had —
 `secret*` matches any name starting with those letters.
+
+This is the rule every masking term in NestLens follows, described in full
+under [How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched).
 
 ### Which Terms Apply
 

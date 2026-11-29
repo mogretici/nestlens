@@ -6,80 +6,9 @@
 
 import { markSanitized } from '../../../core/sanitized-payload';
 import { assignKey } from '../../../core/safe-assign';
+import { createTermMatcher } from '../../../core/term-matcher';
 
 const MASKED_VALUE = '***';
-
-/**
- * How many distinct key names one matcher will remember.
- *
- * A schema has a finite field set — a 20-item feed carries a couple of thousand
- * key occurrences over about fifty names — so the memo answers nearly every
- * lookup. A payload assembled by whoever is calling has no such bound, which is
- * why there is a cap. Past it the answers stay correct and are simply
- * recomputed.
- */
-const MEMO_LIMIT = 1024;
-
-/**
- * Words that name something *made from* a sensitive field rather than something
- * that merely counts or describes it.
- *
- * `passwordHash` is as sensitive as the password, `stripeSecretKey` as the
- * secret and `creditCardNumber` as the card, so a term matched in the middle of
- * a name still masks when only these follow it. `tokenCount` is a number of
- * tokens and stays readable.
- */
-const DERIVATIVE_SEGMENTS = new Set([
-  'hash',
-  'hashed',
-  'key',
-  'keys',
-  'value',
-  'values',
-  'code',
-  'codes',
-  'number',
-  'numbers',
-  'num',
-  'no',
-  'confirm',
-  'confirmation',
-  'plain',
-  'raw',
-  'encrypted',
-  'digest',
-]);
-
-/**
- * A field name split into its words, lower case.
- *
- * `apiToken`, `api_token` and `API-TOKEN` are one field written three ways, and
- * a payload uses whichever the schema author preferred, so the pattern list
- * does not have to enumerate them.
- *
- * Splitting is also what stops the matcher lying. The list holds `pin`, and
- * `shipping`, `shoppingCart`, `spinner`, `topping` and `isPinned` all contain
- * those three letters — every one of them used to reach the dashboard as `***`,
- * which made it describe a response the API never sent.
- */
-function splitSegments(name: string): string[] {
-  const segments: string[] = [];
-
-  const spaced = name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    // `token2` is `token_2` written without the separator, and a name should
-    // not mask or not mask depending on which the author preferred.
-    .replace(/([a-zA-Z])(\d)/g, '$1 $2');
-
-  for (const part of spaced.split(/[^a-zA-Z0-9]+/)) {
-    if (part.length > 0) {
-      segments.push(part.toLowerCase());
-    }
-  }
-
-  return segments;
-}
 
 /** A pattern list compiled once, with its answers remembered. */
 interface KeyMatcher {
@@ -95,6 +24,9 @@ interface KeyMatcher {
  * treated as immutable, which is how the rest of the resolved config is treated
  * — mutating one in place would leave the memo describing the old list.
  *
+ * What a pattern covers is the collector's rule (`core/term-matcher.ts`): the
+ * same term answers the same way in every tab.
+ *
  * `WeakMap` keeps nothing alive that the configuration does not.
  */
 const matchers = new WeakMap<string[], KeyMatcher>();
@@ -105,131 +37,10 @@ function matcherFor(sensitivePatterns: string[]): KeyMatcher {
     return existing;
   }
 
-  const compiled = compileMatcher(sensitivePatterns);
+  const compiled = { isSensitive: createTermMatcher(sensitivePatterns) };
   matchers.set(sensitivePatterns, compiled);
 
   return compiled;
-}
-
-function compileMatcher(sensitivePatterns: string[]): KeyMatcher {
-  const terms = new Set<string>();
-  const prefixes: string[] = [];
-
-  for (const pattern of sensitivePatterns) {
-    // Wildcards are an explicit opt-in to breadth, so they keep the loose
-    // prefix match they have always had.
-    if (pattern.endsWith('*')) {
-      const prefix = splitSegments(pattern.slice(0, -1)).join('');
-      if (prefix.length > 0) {
-        prefixes.push(prefix);
-      }
-      continue;
-    }
-
-    const term = splitSegments(pattern).join('');
-    if (term.length > 0) {
-      for (const form of pluralForms(term)) {
-        terms.add(form);
-      }
-    }
-  }
-
-  const memo = new Map<string, boolean>();
-
-  return {
-    isSensitive(key: string): boolean {
-      const remembered = memo.get(key);
-      if (remembered !== undefined) {
-        return remembered;
-      }
-
-      const result = matchesTerm(key, terms, prefixes);
-      if (memo.size < MEMO_LIMIT) {
-        memo.set(key, result);
-      }
-
-      return result;
-    },
-  };
-}
-
-/**
- * Whether a term covers this field name.
- *
- * A term has to line up with whole words: `token` matches `apiToken` and
- * `access_token`, not `tokenCount`. Multi-word terms match a run of words, so
- * `credit_card` still catches `creditCardNumber`.
- */
-function matchesTerm(key: string, terms: Set<string>, prefixes: string[]): boolean {
-  const segments = splitSegments(key);
-  if (segments.length === 0) {
-    return false;
-  }
-
-  if (prefixes.length > 0) {
-    const joined = segments.join('');
-    for (const prefix of prefixes) {
-      if (joined.startsWith(prefix)) {
-        return true;
-      }
-    }
-  }
-
-  for (let start = 0; start < segments.length; start += 1) {
-    let run = '';
-
-    for (let end = start; end < segments.length; end += 1) {
-      run += segments[end];
-
-      if (terms.has(run) && tailIsDerivative(segments, end + 1)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-}
-
-function tailIsDerivative(segments: string[], from: number): boolean {
-  for (let index = from; index < segments.length; index += 1) {
-    const segment = segments[index];
-
-    // A number or a version marker is an index or a revision — `token_2`,
-    // `apiKeyV2` — and names the same kind of thing, not a fact about it.
-    if (DIGITS.test(segment) || VERSION.test(segment) || DERIVATIVE_SEGMENTS.has(segment)) {
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
-}
-
-const DIGITS = /^\d+$/;
-
-/** A version marker: the `v` of `apiKeyV2`, which the digit split leaves alone. */
-const VERSION = /^v$/;
-
-/**
- * A term and the plural of it.
- *
- * A schema names a collection for what it holds — `tokens`, `apiKeys`,
- * `creditCards` — and the singular term is what anybody writes in the pattern
- * list. Matching whole words without this would have left every one of those
- * collections in the clear, which is worse than the over-matching that whole
- * words were introduced to stop.
- */
-function pluralForms(term: string): string[] {
-  if (term.endsWith('s')) {
-    return [term];
-  }
-
-  if (/[^aeiou]y$/.test(term)) {
-    return [term, `${term.slice(0, -1)}ies`];
-  }
-
-  return [term, `${term}s`];
 }
 
 /**

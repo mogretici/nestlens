@@ -423,12 +423,12 @@ describe('masking terms and the fields NestLens defines', () => {
           },
         ],
       },
-      ['code', 'essag', 'line'],
+      ['code', 'sage', 'line'],
     );
 
     expect(masked.errors).toEqual([
       {
-        // The resolver's text: matched as data, by substring.
+        // The resolver's text, matched as data: `sage` ends `message`.
         message: REDACTED,
         path: ['verify'],
         // NestLens's: only a term naming it exactly reaches it.
@@ -440,6 +440,7 @@ describe('masking terms and the fields NestLens defines', () => {
 
   describe('a term inside the name of a structure NestLens builds', () => {
     // Before shapes, `error` masked all of `errors` and `req` all of an
+    // exception's `request` (`quest` ends it, as `req` was once contained in it),
     // exception's `request`, so what a resolver or a client put beneath them
     // was hidden. It still is; only NestLens's own fields beneath come back.
     const errors = [
@@ -464,11 +465,11 @@ describe('masking terms and the fields NestLens defines', () => {
       ]);
     });
 
-    it("hides an exception's request body under `req`, and keeps its method and url", async () => {
+    it("hides an exception's request body under `quest`, and keeps its method and url", async () => {
       const masked = await recorded(
         'exception',
         { ...KEPT.exception, request: { method: 'POST', url: '/pay', body: { card: '4242' } } },
-        ['req'],
+        ['quest'],
       );
 
       expect(masked.request).toEqual({ method: 'POST', url: '/pay', body: REDACTED });
@@ -478,7 +479,7 @@ describe('masking terms and the fields NestLens defines', () => {
       const masked = await recorded(
         'exception',
         { ...KEPT.exception, request: { method: 'POST', url: '/pay', headers: { a: 'b' } } },
-        ['req'],
+        ['quest'],
       );
 
       expect(masked.request).toEqual({ method: 'POST', url: '/pay', headers: REDACTED });
@@ -546,9 +547,9 @@ describe('masking terms and the fields NestLens defines', () => {
     const masked = await recorded(
       'constructor' as EntryType,
       { name: 'Ada', keys: 'k', length: 3, prototype: 'p', password: 'hunter2' },
-      // `prototyp` is contained in `prototype`: as data it is masked; read as
+      // `type` ends `prototype`: as data it is masked; read as
       // `Object.prototype`, a nested shape, it was NestLens's and was not.
-      ['name', 'keys', 'length', 'prototyp'],
+      ['name', 'keys', 'length', 'type'],
     );
 
     expect(masked).toEqual({
@@ -863,7 +864,7 @@ describe('structure a watcher builds inside a container', () => {
         updateFamilyHash: async () => undefined,
       } as never,
       { enabled: true } as NestLensConfig,
-      new DataMaskerService({ sensitiveParams: ['siz', 'truncat'] }),
+      new DataMaskerService({ sensitiveParams: ['ize', 'cated'] }),
     );
 
     await collector.collect('job', { ...KEPT.job, data, result: { size: 3 } } as never);

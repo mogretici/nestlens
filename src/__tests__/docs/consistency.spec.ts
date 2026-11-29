@@ -316,7 +316,7 @@ describe('Documentation consistency with code', () => {
     it("states the rule for NestLens's own fields, and the code keeps to it", () => {
       const text = masking();
       expect(text).toContain(
-        "a term masks your application's fields by\nsubstring, and a field NestLens defines only when the term is its name.",
+        "a term masks your application's fields by the\nwords it ends, and a field NestLens defines only when the term is its name.",
       );
 
       // The examples the page and the upgrade note give.
@@ -335,7 +335,9 @@ describe('Documentation consistency with code', () => {
       expect(mask('log', { message: 'm', level: 'log' }, ['message']).message).toBe(REDACTED);
       expect(mask('query', { query: 'SELECT 1', duration: 1 }, ['query']).query).toBe(REDACTED);
       expect(mask('cache', { key: 'session:1', duration: 1 }, ['key']).key).toBe(REDACTED);
-      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe(REDACTED);
+      // A pattern of keys is not a key: since 0.21.0 it takes its own name.
+      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe('session:*');
+      expect(mask('redis', { keyPattern: 'session:*' }, ['keyPattern']).keyPattern).toBe(REDACTED);
       expect(mask('graphql', { operationName: 'Op', queryHash: 'h' }, ['name', 'query'])).toEqual({
         operationName: 'Op',
         queryHash: 'h',
@@ -360,10 +362,12 @@ describe('Documentation consistency with code', () => {
         },
       ]);
       expect(
-        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req']).request,
+        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req*']).request,
       ).toEqual({ method: 'POST', url: '/a', body: REDACTED });
       expect(mask('graphql', { errors: [] }, ['errors']).errors).toBe(REDACTED);
-      expect(text).toContain('A term its name only\ncontains still hides what is inside it');
+      expect(text).toContain(
+        'A term that covers its\nname without being it still hides what is inside it',
+      );
     });
 
     it('lists every default user field, and says where they apply', () => {

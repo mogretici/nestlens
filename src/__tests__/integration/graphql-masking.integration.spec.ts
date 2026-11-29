@@ -194,7 +194,7 @@ describe('GraphQL entries from watcher to storage', () => {
     expect(stored.variables).toBe(original.variables);
   });
 
-  it('masks an unsanitized payload from any other watcher as before', async () => {
+  it('masks an unsanitized payload from any other watcher by the same rule', async () => {
     await collector.collectImmediate(
       'request',
       {
@@ -215,8 +215,9 @@ describe('GraphQL entries from watcher to storage', () => {
     const body = (saved[0].payload as { body: Record<string, unknown> }).body;
 
     expect(body.password).toBe(REDACTED);
-    // Still broad here, deliberately — see the comment on `matchesSensitiveTerm`.
-    expect(body.tokenCount).toBe(REDACTED);
+    // A count of tokens is not a token: the collector and the GraphQL watcher
+    // share one rule (`core/term-matcher.ts`).
+    expect(body.tokenCount).toBe(3);
     expect(body.username).toBe('wearer');
   });
 });

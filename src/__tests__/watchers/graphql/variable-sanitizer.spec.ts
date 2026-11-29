@@ -391,7 +391,7 @@ describe('GraphQL variable sanitizer', () => {
       expect(masked.responseData).toBe(responseData);
     });
 
-    it('masks an unsanitized payload exactly as it always did', () => {
+    it('masks an unsanitized payload by the rule every masker shares', () => {
       const masker = new DataMaskerService();
 
       const masked = masker.maskBody({
@@ -399,9 +399,9 @@ describe('GraphQL variable sanitizer', () => {
       }) as { nested: Record<string, unknown> };
 
       expect(masked.nested.apiKey).toBe('***REDACTED***');
-      // Deliberately broad in the collector-wide masker — see the comment on
-      // `matchesSensitiveTerm`. Only the GraphQL watcher narrowed.
-      expect(masked.nested.tokenCount).toBe('***REDACTED***');
+      // A count of tokens is not a token, here as in the GraphQL watcher: one
+      // rule for both (`core/term-matcher.ts`).
+      expect(masked.nested.tokenCount).toBe(3);
       expect(masked.nested.harmless).toBe('kept');
     });
   });
