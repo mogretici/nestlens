@@ -115,6 +115,10 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
   /** Whether the client has ever said it is ready. */
   private everReady = false;
 
+  followsConnection(): boolean {
+    return this.config.enabled === true && this.redisClient !== undefined;
+  }
+
   connectionState(): 'settling' | 'settled' {
     if (this.hostStatus().state !== 'recording' || this.lost || this.everReady) return 'settled';
     const { status } = (this.redisClient ?? {}) as { status?: unknown };
