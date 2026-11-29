@@ -13,11 +13,15 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 
 @ApiTags('status')
 @Controller('status')
 export class StatusController {
   private readonly logger = new Logger(StatusController.name);
+
+  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
   @Post('created')
   @ApiOperation({ summary: 'Returns 201 Created' })
@@ -96,6 +100,21 @@ export class StatusController {
   internalError(): void {
     this.logger.error('500 Internal Server Error');
     throw new Error('Internal server error occurred');
+  }
+
+  @Get('slow-query')
+  @ApiOperation({
+    summary: 'Runs a SQL query slow enough to pass the 100 ms threshold',
+  })
+  async slowQuery(): Promise<{ rows: number }> {
+    const [{ rows }] = await this.dataSource.query<{ rows: number }[]>(
+      `WITH RECURSIVE series(n) AS (
+         SELECT 1 UNION ALL SELECT n + 1 FROM series WHERE n < ?
+       )
+       SELECT COUNT(*) AS rows FROM series WHERE n % 7 = 0`,
+      [3_000_000],
+    );
+    return { rows };
   }
 
   @Get('slow')

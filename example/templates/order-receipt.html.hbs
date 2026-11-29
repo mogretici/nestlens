@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Receipt for order #{{order.id}}</title>
+  </head>
+  <body>
+    <h1>Receipt for order #{{order.id}}</h1>
+    <p>Status: {{order.status}}</p>
+    <table>
+      <thead>
+        <tr><th>Product</th><th>Quantity</th><th>Price</th></tr>
+      </thead>
+      <tbody>
+        {{#each lines}}
+          <tr><td>{{name}}</td><td>{{quantity}}</td><td>{{price}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+    <p>Total: {{total}}</p>
+  </body>
+</html>

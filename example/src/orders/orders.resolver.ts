@@ -1,82 +1,91 @@
+import { Logger } from '@nestjs/common';
+import { CommandBus } from '@nestjs/cqrs';
 import {
-  Resolver,
-  Query,
-  Mutation,
   Args,
   ID,
-  Subscription,
-  ResolveField,
+  Mutation,
   Parent,
+  Query,
+  ResolveField,
+  Resolver,
+  Subscription,
 } from '@nestjs/graphql';
-import { Order } from './entities/order.entity';
-import { OrderItem } from './entities/order-item.entity';
-import { Product } from '../products/entities/product.entity';
-import { DatabaseService } from '../database/database.service';
-import { Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Product } from '../products/product.entity';
+import { AppPubSub } from '../pub-sub/pub-sub.module';
+import { PlaceOrderCommand } from './commands/place-order.command';
+import { OrderItem } from './order-item.entity';
+import { Order } from './order.entity';
+import { OrdersService } from './orders.service';
 
 @Resolver(() => Order)
 export class OrdersResolver {
   private readonly logger = new Logger(OrdersResolver.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly commands: CommandBus,
+    private readonly pubSub: AppPubSub,
+  ) {}
 
   @Query(() => [Order], { name: 'orders' })
-  findAll(@Args('userId', { type: () => ID, nullable: true }) userId?: string) {
+  findAll(
+    @Args('userId', { type: () => ID, nullable: true }) userId?: string,
+  ): Promise<Order[]> {
     this.logger.log(`Fetching orders for user ${userId}`);
-    return this.db.orders.map((order) => ({
-      ...order,
-      items: [
-        { id: '1', quantity: 2, productId: '1' },
-        { id: '2', quantity: 1, productId: '2' },
-      ],
-    }));
+    return this.orders.findAll(
+      userId === undefined ? undefined : Number(userId),
+    );
   }
 
   @Mutation(() => Boolean)
-  deleteOrder(@Args('id', { type: () => ID }) id: string) {
+  deleteOrder(@Args('id', { type: () => ID }) id: string): Promise<boolean> {
     this.logger.log(`Deleting order ${id}`);
-    const index = this.db.orders.findIndex((o) => o.id === id);
-    if (index === -1) return false;
-    this.db.orders.splice(index, 1);
-    return true;
+    return this.orders.remove(Number(id));
   }
 
   @Mutation(() => Order)
-  async placeOrder(
+  placeOrder(
     @Args('items', { type: () => [ID] }) items: string[],
+    @Args('userId', { type: () => ID, nullable: true }) userId?: string,
   ): Promise<Order> {
     this.logger.log(`Placing order with items: ${items.join(', ')}`);
-    const newOrder: Order = {
-      id: String(this.db.orders.length + 1),
-      total: items.length * 29.99,
-      status: 'pending',
-      items: items.map((itemId, i) => ({
-        id: String(i + 1),
-        quantity: 1,
-        productId: itemId,
-      })),
-    };
-    this.db.orders.push(newOrder);
-    await this.db.pubSub.publish('orderCreated', { orderCreated: newOrder });
-    return newOrder;
+    return this.commands.execute(
+      new PlaceOrderCommand(
+        items.map(Number),
+        userId === undefined ? null : Number(userId),
+      ),
+    );
   }
 
   @Subscription(() => Order, {
     resolve: (value: { orderCreated: Order }) => value.orderCreated,
   })
-  orderCreated() {
-    return this.db.pubSub.asyncIterableIterator('orderCreated');
+  orderCreated(): AsyncIterableIterator<{ orderCreated: Order }> {
+    return this.pubSub.asyncIterableIterator('orderCreated');
+  }
+
+  @Subscription(() => Order, {
+    resolve: (value: { orderStatusChanged: Order }) => value.orderStatusChanged,
+  })
+  orderStatusChanged(): AsyncIterableIterator<{ orderStatusChanged: Order }> {
+    return this.pubSub.asyncIterableIterator('orderStatusChanged');
   }
 }
 
 @Resolver(() => OrderItem)
 export class OrderItemsResolver {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    @InjectRepository(Product) private readonly products: Repository<Product>,
+  ) {}
 
+  /**
+   * One SELECT per item, on purpose: `orders { items { product } }` repeats the
+   * same statement with a different id, which is what N+1 detection is for.
+   */
   @ResolveField('product', () => Product, { nullable: true })
-  getProduct(@Parent() orderItem: OrderItem & { productId?: string }) {
-    const pid = orderItem.productId;
-    if (!pid) return this.db.products[0];
-    return this.db.products.find((p) => p.id === pid) || this.db.products[0];
+  product(@Parent() item: OrderItem): Promise<Product | null> {
+    return this.products.findOneBy({ id: item.productId });
   }
 }

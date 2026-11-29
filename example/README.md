@@ -1,98 +1,73 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# NestLens example application
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A small shop — users, posts, products, orders — with every NestLens watcher
+switched on. It is what the Playwright suite drives and what the documentation's
+screenshots show, so each watcher records through the integration its
+documentation tells you to wire. Nothing here writes an entry itself
+(`src/__tests__/example-records-through-integrations.spec.ts` at the repository
+root fails if anything does).
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
-
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+## Running it
 
 ```bash
-$ npm install
+# At the repository root: the example installs dist/, not src/
+npm run build
+
+cd example
+rm -rf node_modules/nestlens && npm install   # after every rebuild
+npm start                                     # http://localhost:3000/nestlens
+
+./test-requests.sh                            # in a second terminal: traffic for every tab
 ```
 
-## Compile and run the project
+Without Redis the job and redis watchers have nothing to record. The app says so
+at startup, NestLens's own warning names them, and the dashboard marks their
+tabs as recording nothing. To record them too:
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+REDIS_URL=redis://127.0.0.1:6379 npm start
 ```
 
-## Run tests
+Its keys are prefixed `nestlens-example:` (BullMQ's `nestlens-example`), so a
+Redis holding other data is safe to use. A database number in the URL
+(`redis://127.0.0.1:6379/14`) keeps them apart entirely.
+
+`PORT` changes the port. The database is SQLite in memory, seeded at every
+start: three users (Alice is an admin, Bob a member, Charlie a member without a
+phone number), three posts, four products and four orders.
+
+## What records what
+
+| Watcher | Integration | Driven by |
+|---|---|---|
+| request, exception | global interceptor and filter | every route; `/status/*` for each status code |
+| log | `NestLensLogger` as the app logger (`main.ts`) | everything |
+| query | TypeORM 1.x on better-sqlite3, found by itself | every repository call; `/status/slow-query` |
+| model | `ModelEventsSubscriber` under `NESTLENS_MODEL_SUBSCRIBER` | every entity loaded, inserted, updated or removed |
+| cache | `@nestjs/cache-manager`, in memory | `GET /users/:id`, `GET /products/:id`, `DELETE /admin/cache` |
+| event | `EventEmitter2` under `NESTLENS_EVENT_EMITTER` | `user.created`, `order.created`, `order.shipped`, `order.cancelled`, `product.viewed` |
+| http-client | `HttpService` under `NESTLENS_HTTP_CLIENT` | `GET /products/:id/stock` calls the app's own `/warehouse` API; webhooks |
+| mail | a nodemailer `jsonTransport` under `NESTLENS_MAILER_SERVICE` | welcome, order confirmation and invoice mail; nothing leaves the machine |
+| notification | `NotificationService` under `NESTLENS_NOTIFICATION_SERVICE` | shipping or cancelling an order: email, SMS (logged), GraphQL subscription, webhook |
+| command | `CommandBus` under `NESTLENS_COMMAND_BUS` | `POST /orders`, `POST /orders/:id/ship`, `POST /orders/:id/cancel`, `placeOrder` |
+| gate | `AuthorizationService` under `NESTLENS_GATE_SERVICE` | routes that need an admin; send `x-user-id: 1` (admin) or `2` (member) |
+| batch | `ProductImportService` under `NESTLENS_BATCH_PROCESSOR` | `POST /products/import` |
+| dump | `ExportService` under `NESTLENS_DUMP_SERVICE` | `GET /reports/exports/:table`, `POST /reports/backup` |
+| view | `ViewService` (Handlebars, `templates/`) under `NESTLENS_VIEW_ENGINE` | `GET /orders/:id/receipt?format=html\|xml` |
+| schedule | `@nestjs/schedule`, found by itself | a timeout at startup, a 30-second interval, a one-minute cron, and an hourly `sales-report` job run now by `POST /reports/sales/run` (`{"failOnPurpose":true}` makes it fail) |
+| graphql | Apollo, the plugin registered by itself | `POST /graphql`; `orders { items { product } }` is an N+1 |
+| job | BullMQ `invoices` queue, `JobWatcher.setupBullMQQueue()` | every order queues three jobs. **Needs `REDIS_URL`**. On BullMQ 6 nothing is recorded yet: `setupBullMQQueue()` does not find the queue's connection or prefix (the `.fails` test in `test/app.e2e-spec.ts`) |
+| redis | an ioredis client under `NESTLENS_REDIS_CLIENT` | product view counters, `GET /products/views/*`. **Needs `REDIS_URL`** |
+
+Swagger lists every route at http://localhost:3000/api.
+
+## Tests
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm run lint
+npm test            # unit specs next to the code (src/**/*.spec.ts)
+npm run test:e2e    # boots AppModule on a free port and drives it (test/)
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+The e2e project checks that every watcher is `recording` and has entries after
+the traffic it sends. Run it with `REDIS_URL` set to cover jobs and Redis too.

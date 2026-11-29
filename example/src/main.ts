@@ -1,14 +1,15 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NestLensLogger } from 'nestlens';
+import { AppModule } from './app.module';
+import { redisUrl } from './redis/redis-url';
 
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+const PORT = Number(process.env.PORT ?? 3000);
 
-async function bootstrap() {
+async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
 
-  // Swagger Configuration
   const config = new DocumentBuilder()
     .setTitle('NestLens Example API')
     .setDescription('The NestLens example API description')
@@ -19,13 +20,19 @@ async function bootstrap() {
   SwaggerModule.setup('api', app, document);
 
   // Use NestLensLogger to capture all logs
-  const nestLensLogger = app.get(NestLensLogger);
-  app.useLogger(nestLensLogger);
+  app.useLogger(app.get(NestLensLogger));
+  app.enableShutdownHooks();
 
-  await app.listen(3000);
-  console.log('Application running on http://localhost:3000');
-  console.log('Swagger documentation: http://localhost:3000/api');
-  console.log('NestLens dashboard: http://localhost:3000/nestlens');
+  await app.listen(PORT);
+  console.log(`Application running on http://localhost:${PORT}`);
+  console.log(`Swagger documentation: http://localhost:${PORT}/api`);
+  console.log(`NestLens dashboard: http://localhost:${PORT}/nestlens`);
+  console.log(
+    redisUrl()
+      ? 'Redis: REDIS_URL is set, so BullMQ jobs and Redis commands are recorded.'
+      : 'Redis: REDIS_URL is not set, so the job and redis watchers stay waiting. ' +
+          'Start Redis and run with REDIS_URL=redis://127.0.0.1:6379 to record them.',
+  );
 }
 
 bootstrap().catch((error: unknown) => {

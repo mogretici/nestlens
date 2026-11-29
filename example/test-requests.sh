@@ -1,7 +1,20 @@
 #!/bin/bash
 
-# NestLens Comprehensive Test Data Generator
-# Generates test data for ALL 19 entry types with multiple cases
+# NestLens test data generator.
+#
+# Drives the example's real endpoints, so every entry it produces is recorded by
+# the watcher a user's application would have: TypeORM queries, cache-manager
+# hits, EventEmitter2 events, HttpService calls, nodemailer mail, CQRS
+# commands, the gate, batch, dump, view and notification services, and
+# @nestjs/schedule tasks. Nothing here writes an entry itself.
+#
+# Jobs (BullMQ) and Redis commands need Redis: start the app with REDIS_URL set
+# and they are filled too; without it they are skipped, and the summary says so.
+#
+# Usage: ./test-requests.sh [base URL] [NestLens mount path]
+# Needs curl and python3, and the example app running.
+
+set -u
 
 BASE_URL="${1:-http://localhost:3000}"
 
@@ -11,15 +24,14 @@ BASE_URL="${1:-http://localhost:3000}"
 # other, so `data.get(...)` found nothing and the run finished by printing a
 # table of zeros. It had been doing that for every release since.
 NESTLENS_PATH="${2:-/nestlens}"
+API="$BASE_URL$NESTLENS_PATH/__nestlens__/api"
 
-echo "========================================"
-echo "NestLens Test Data Generator"
-echo "========================================"
-echo "Base URL: $BASE_URL"
-echo "NestLens: $BASE_URL$NESTLENS_PATH"
-echo ""
+# Seeded users: Alice is an admin, Bob a member, Charlie a member without a
+# phone number (so an SMS to him fails).
+ADMIN=1
+MEMBER=2
+NO_PHONE=3
 
-# Colors
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
@@ -28,372 +40,198 @@ CYAN='\033[0;36m'
 MAGENTA='\033[0;35m'
 NC='\033[0m'
 
+# req METHOD PATH [JSON body] [x-user-id] — the response body is discarded.
 req() {
-  local method=$1
-  local path=$2
-  local data=$3
-  if [ -n "$data" ]; then
-    curl -s -X "$method" "$BASE_URL$path" -H "Content-Type: application/json" -d "$data" > /dev/null 2>&1
-  else
-    curl -s -X "$method" "$BASE_URL$path" > /dev/null 2>&1
-  fi
+  call "$@" > /dev/null
 }
 
+# call METHOD PATH [JSON body] [x-user-id] — prints the response body.
+call() {
+  local method=$1 path=$2 data=${3:-} user=${4:-}
+  local args=(-s -X "$method" "$BASE_URL$path")
+  [ -n "$data" ] && args+=(-H "Content-Type: application/json" -d "$data")
+  [ -n "$user" ] && args+=(-H "x-user-id: $user")
+  curl "${args[@]}" 2> /dev/null
+}
+
+# The `id` of the JSON object on stdin, or nothing.
+id_of() {
+  python3 -c "import json,sys
+try: print(json.load(sys.stdin)['id'])
+except Exception: pass"
+}
+
+gql() {
+  req POST "/graphql" "$1"
+}
+
+watcher_state() {
+  curl -s "$API/watchers" | python3 -c "import json,sys
+try: print(next(w['state'] for w in json.load(sys.stdin)['data'] if w['type'] == '$1'))
+except Exception: print('unknown')"
+}
+
+RUN="$(date +%s)-$$"
+
+echo "========================================"
+echo "NestLens Test Data Generator"
+echo "========================================"
+echo "Base URL: $BASE_URL"
+echo "NestLens: $BASE_URL$NESTLENS_PATH"
+echo ""
+
 # ==========================================
-# 1. REQUESTS - HTTP Status Code Variety
+# Requests and exceptions: status codes
 # ==========================================
-echo -e "${GREEN}[1/19] REQUESTS${NC}"
-
-echo -n "  200 OK: "
-req GET "/" && req GET "/users" && req GET "/users/1" && echo "3 sent"
-
-echo -n "  201 Created: "
-req POST "/status/created" && req POST "/status/created" && echo "2 sent"
-
-echo -n "  204 No Content: "
-req GET "/status/no-content" && req GET "/status/no-content" && echo "2 sent"
-
-echo -n "  301/302 Redirect: "
-req GET "/status/redirect-permanent" && req GET "/status/redirect" && echo "2 sent"
-
-echo -n "  304 Not Modified: "
-req GET "/status/not-modified" && req GET "/status/not-modified" && echo "2 sent"
-
-echo -n "  400 Bad Request: "
-req GET "/status/bad-request" && req GET "/status/bad-request" && req POST "/status/validation-error" '{"email":"invalid"}' && echo "3 sent"
-
-echo -n "  401 Unauthorized: "
-req GET "/status/unauthorized" && req GET "/status/unauthorized" && req GET "/status/unauthorized" && echo "3 sent"
-
-echo -n "  403 Forbidden: "
-req GET "/status/forbidden" && req GET "/status/forbidden" && echo "2 sent"
-
-echo -n "  404 Not Found: "
-req GET "/status/not-found" && req GET "/status/not-found" && req GET "/nonexistent" && echo "3 sent"
-
-echo -n "  500 Internal Error: "
-req GET "/status/internal-error" && req GET "/error" && req GET "/status/internal-error" && echo "3 sent"
-
-echo -n "  Slow Requests: "
+echo -e "${GREEN}[requests] HTTP status variety${NC}"
+req GET "/"
+req GET "/users"
+req GET "/users/1"
+req POST "/status/created"
+req GET "/status/no-content"
+req GET "/status/redirect"
+req GET "/status/redirect-permanent"
+req GET "/status/not-modified"
+req GET "/status/bad-request"
+req POST "/status/validation-error" '{"email":"invalid"}'
+req GET "/status/unauthorized"
+req GET "/status/forbidden"
+req GET "/status/not-found"
+req GET "/nonexistent"
+req GET "/status/internal-error"
+req GET "/error"
 req GET "/status/slow" &
 req GET "/status/slow" &
 wait
-echo "2 sent"
-
-echo -n "  Various Methods: "
-req POST "/users" '{"name":"Test"}' && req PUT "/users/1" '{"name":"Updated"}' && req PATCH "/users/1" '{"name":"Patched"}' && req DELETE "/users/1" && echo "4 sent"
+echo "  2xx, 3xx, 4xx, 5xx and two slow requests sent"
 
 # ==========================================
-# 2. QUERIES - SQL Types & Performance
+# Users: queries, cache, events, mail, gate
 # ==========================================
 echo ""
-echo -e "${BLUE}[2/19] QUERIES${NC}"
-
-echo -n "  SELECT queries: "
-req POST "/test/query" '{"type":"select"}' && req POST "/test/query" '{"type":"select"}' && req POST "/test/query" '{"type":"select"}' && echo "3 sent"
-
-echo -n "  INSERT queries: "
-req POST "/test/query" '{"type":"insert"}' && req POST "/test/query" '{"type":"insert"}' && echo "2 sent"
-
-echo -n "  UPDATE queries: "
-req POST "/test/query" '{"type":"update"}' && req POST "/test/query" '{"type":"update"}' && echo "2 sent"
-
-echo -n "  DELETE queries: "
-req POST "/test/query" '{"type":"delete"}' && req POST "/test/query" '{"type":"delete"}' && echo "2 sent"
-
-echo -n "  SLOW queries (>100ms): "
-req POST "/test/query" '{"type":"slow"}' && req POST "/test/query" '{"type":"slow"}' && req POST "/test/query" '{"type":"slow"}' && echo "3 sent"
-
-# ==========================================
-# 3. GRAPHQL - Operations & Errors
-# ==========================================
-echo ""
-echo -e "${MAGENTA}[3/19] GRAPHQL${NC}"
-
-echo -n "  Named Queries: "
-req POST "/graphql" '{"query":"query GetUsers { users { id name email } }","operationName":"GetUsers"}'
-req POST "/graphql" '{"query":"query GetUser($id: ID!) { user(id: $id) { id name } }","operationName":"GetUser","variables":{"id":"1"}}'
-req POST "/graphql" '{"query":"query GetProducts { products { id name price } }","operationName":"GetProducts"}'
-echo "3 sent"
-
-echo -n "  Anonymous Queries: "
-req POST "/graphql" '{"query":"{ users { id } }"}'
-req POST "/graphql" '{"query":"{ products { id price } }"}'
-echo "2 sent"
-
-echo -n "  Mutations: "
-req POST "/graphql" '{"query":"mutation CreateUser($input: CreateUserInput!) { createUser(input: $input) { id name } }","operationName":"CreateUser","variables":{"input":{"name":"Test","email":"test@test.com"}}}'
-req POST "/graphql" '{"query":"mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) { updateProduct(id: $id, input: $input) { id } }","operationName":"UpdateProduct","variables":{"id":"1","input":{"price":99.99}}}'
-req POST "/graphql" '{"query":"mutation { placeOrder(items: [\"1\", \"2\"]) { id total } }"}'
-echo "3 sent"
-
-echo -n "  N+1 Detection: "
-req POST "/graphql" '{"query":"query Deep { users { id posts { id title author { name } } } }","operationName":"Deep"}'
-req POST "/graphql" '{"query":"query OrdersDeep { orders { id items { product { name } } } }","operationName":"OrdersDeep"}'
-echo "2 sent"
-
-echo -n "  Errors: "
-req POST "/graphql" '{"query":"{ users { invalidField } }"}'
-req POST "/graphql" '{"query":"query Bad($id: ID!) { user(id: $id) { name } }","operationName":"Bad"}'
-req POST "/graphql" '{"query":"{ syntax error }"}'
-echo "3 sent"
+echo -e "${BLUE}[users] create, read through the cache, update, delete${NC}"
+USER_ID=$(call POST "/users" "{\"name\":\"Script $RUN\",\"email\":\"script-$RUN@example.com\"}" | id_of)
+echo "  created user ${USER_ID:-?} (INSERT, user.created event, welcome mail)"
+req GET "/users/$USER_ID"
+req GET "/users/$USER_ID"
+echo "  read it twice (cache miss, then hit)"
+req PUT "/users/$USER_ID" '{"name":"Updated"}'
+req PATCH "/users/$USER_ID" '{"name":"Patched"}'
+echo "  updated it twice (UPDATE, cache del)"
+req POST "/users" '{"name":"Taken","email":"alice@example.com"}'
+echo "  registered a taken email (failed INSERT, 409)"
+req POST "/users" '{"name":"No email"}'
+echo "  sent an invalid body (400)"
+req DELETE "/users/$USER_ID" "" "$MEMBER"
+echo "  a member tried to delete it (gate denied, 403)"
+req DELETE "/users/$USER_ID" "" "$ADMIN"
+echo "  an admin deleted it (gate allowed, DELETE)"
+req DELETE "/admin/cache" "" "$MEMBER"
+req DELETE "/admin/cache" "" "$ADMIN"
+echo "  cleared the cache as a member (denied), then as an admin"
 
 # ==========================================
-# 4. EXCEPTIONS - Error Types
+# Products: cache, events, HTTP client, batch
 # ==========================================
 echo ""
-echo -e "${RED}[4/19] EXCEPTIONS${NC}"
-echo "  (Generated from request errors above)"
+echo -e "${CYAN}[products] views, warehouse stock, imports${NC}"
+req GET "/products"
+req GET "/products/1"
+req GET "/products/2"
+req GET "/products/1"
+echo "  viewed products (cache, product.viewed events)"
+req GET "/products/1/stock"
+req GET "/products/2/stock"
+req GET "/products/999/stock"
+echo "  asked the warehouse for stock over HTTP (200, 200, 404)"
+req POST "/products/import" "{\"rows\":[{\"name\":\"Sprocket $RUN\",\"price\":4.5,\"stock\":40},{\"name\":\"Flange $RUN\",\"price\":7.25,\"stock\":12,\"category\":\"tools\"}]}"
+req POST "/products/import" "{\"rows\":[{\"name\":\"Bracket $RUN\",\"price\":3,\"stock\":5},{\"name\":\"\",\"price\":1,\"stock\":1},{\"name\":\"Widget\",\"price\":2,\"stock\":2}]}"
+req POST "/products/import" '{"rows":[{"name":"Free","price":0,"stock":1},{"name":"Negative","price":1,"stock":-1}]}'
+echo "  imported three batches (all valid, partly valid, none valid)"
 
 # ==========================================
-# 5. LOGS - Log Levels
-# ==========================================
-echo ""
-echo -e "${GREEN}[5/19] LOGS${NC}"
-echo "  (Generated automatically from all requests)"
-
-# ==========================================
-# 6. JOBS - Queue Statuses
-# ==========================================
-echo ""
-echo -e "${YELLOW}[6/19] JOBS${NC}"
-
-echo -n "  Completed jobs: "
-req POST "/test/job" '{"status":"completed"}' && req POST "/test/job" '{"status":"completed"}' && req POST "/test/job" '{"status":"completed"}' && echo "3 sent"
-
-echo -n "  Waiting jobs: "
-req POST "/test/job" '{"status":"waiting"}' && req POST "/test/job" '{"status":"waiting"}' && echo "2 sent"
-
-echo -n "  Active jobs: "
-req POST "/test/job" '{"status":"active"}' && req POST "/test/job" '{"status":"active"}' && echo "2 sent"
-
-echo -n "  Failed jobs: "
-req POST "/test/job" '{"status":"failed"}' && req POST "/test/job" '{"status":"failed"}' && req POST "/test/job" '{"status":"failed"}' && echo "3 sent"
-
-echo -n "  Delayed jobs: "
-req POST "/test/job" '{"status":"delayed"}' && req POST "/test/job" '{"status":"delayed"}' && echo "2 sent"
-
-# ==========================================
-# 7. SCHEDULE - Task Statuses
+# Orders: commands, events, notifications, views
 # ==========================================
 echo ""
-echo -e "${BLUE}[7/19] SCHEDULE${NC}"
-
-echo -n "  Completed tasks: "
-req POST "/test/schedule" '{"status":"completed"}' && req POST "/test/schedule" '{"status":"completed"}' && req POST "/test/schedule" '{"status":"completed"}' && echo "3 sent"
-
-echo -n "  Started tasks: "
-req POST "/test/schedule" '{"status":"started"}' && req POST "/test/schedule" '{"status":"started"}' && echo "2 sent"
-
-echo -n "  Failed tasks: "
-req POST "/test/schedule" '{"status":"failed"}' && req POST "/test/schedule" '{"status":"failed"}' && echo "2 sent"
-
-# ==========================================
-# 8. BATCH - Batch Statuses
-# ==========================================
-echo ""
-echo -e "${MAGENTA}[8/19] BATCH${NC}"
-
-echo -n "  Completed batches: "
-req POST "/test/batch" '{"status":"completed"}' && req POST "/test/batch" '{"status":"completed"}' && req POST "/test/batch" '{"status":"completed"}' && echo "3 sent"
-
-echo -n "  Partial batches: "
-req POST "/test/batch" '{"status":"partial"}' && req POST "/test/batch" '{"status":"partial"}' && echo "2 sent"
-
-echo -n "  Failed batches: "
-req POST "/test/batch" '{"status":"failed"}' && req POST "/test/batch" '{"status":"failed"}' && echo "2 sent"
+echo -e "${MAGENTA}[orders] commands, notifications, receipts${NC}"
+SHIPPED=$(call POST "/orders" '{"productIds":[1,2]}' "$MEMBER" | id_of)
+echo "  Bob placed order ${SHIPPED:-?} (PlaceOrderCommand, order.created, confirmation mail)"
+req POST "/orders/$SHIPPED/ship" "" "$MEMBER"
+echo "  Bob tried to ship it (gate denied)"
+req POST "/orders/$SHIPPED/ship" "" "$ADMIN"
+echo "  Alice shipped it (ShipOrderCommand; email, SMS, socket and webhook notifications)"
+req POST "/orders/$SHIPPED/ship" "" "$ADMIN"
+echo "  Alice shipped it again (the command fails: it is not pending)"
+CANCELLED=$(call POST "/orders" '{"productIds":[3]}' "$NO_PHONE" | id_of)
+req POST "/orders/$CANCELLED/cancel" "" "$MEMBER"
+echo "  Bob tried to cancel Charlie's order ${CANCELLED:-?} (gate denied)"
+req POST "/orders/$CANCELLED/cancel" "" "$NO_PHONE"
+echo "  Charlie cancelled it (CancelOrderCommand; the SMS fails, he has no phone)"
+req POST "/orders" '{"productIds":[999]}'
+echo "  ordered a product that does not exist (the command fails)"
+req GET "/orders"
+req GET "/orders/1/receipt"
+req GET "/orders/1/receipt?format=xml"
+req GET "/orders/1/receipt?format=pdf"
+echo "  rendered receipts (html, xml, and a pdf there is no template for)"
 
 # ==========================================
-# 9. COMMAND - CLI Statuses
+# Reports: dumps, the scheduler, a slow query
 # ==========================================
 echo ""
-echo -e "${WHITE}[9/19] COMMAND${NC}"
-
-echo -n "  Completed commands: "
-req POST "/test/command" '{"status":"completed"}' && req POST "/test/command" '{"status":"completed"}' && req POST "/test/command" '{"status":"completed"}' && echo "3 sent"
-
-echo -n "  Running commands: "
-req POST "/test/command" '{"status":"running"}' && req POST "/test/command" '{"status":"running"}' && echo "2 sent"
-
-echo -n "  Failed commands: "
-req POST "/test/command" '{"status":"failed"}' && req POST "/test/command" '{"status":"failed"}' && echo "2 sent"
-
-# ==========================================
-# 10. CACHE - Operations & Hit/Miss
-# ==========================================
-echo ""
-echo -e "${CYAN}[10/19] CACHE${NC}"
-
-echo -n "  GET (hit): "
-req POST "/test/cache" '{"operation":"get","hit":true}' && req POST "/test/cache" '{"operation":"get","hit":true}' && req POST "/test/cache" '{"operation":"get","hit":true}' && echo "3 sent"
-
-echo -n "  GET (miss): "
-req POST "/test/cache" '{"operation":"get","hit":false}' && req POST "/test/cache" '{"operation":"get","hit":false}' && echo "2 sent"
-
-echo -n "  SET: "
-req POST "/test/cache" '{"operation":"set"}' && req POST "/test/cache" '{"operation":"set"}' && req POST "/test/cache" '{"operation":"set"}' && echo "3 sent"
-
-echo -n "  DEL: "
-req POST "/test/cache" '{"operation":"del"}' && req POST "/test/cache" '{"operation":"del"}' && echo "2 sent"
-
-echo -n "  CLEAR: "
-req POST "/test/cache" '{"operation":"clear"}' && echo "1 sent"
+echo -e "${YELLOW}[reports] exports, a backup, the sales report${NC}"
+req GET "/reports/exports/users" "" "$ADMIN"
+req GET "/reports/exports/products?format=csv" "" "$ADMIN"
+req GET "/reports/exports/orders?format=json" "" "$ADMIN"
+req GET "/reports/exports/secrets" "" "$ADMIN"
+req POST "/reports/backup" "" "$ADMIN"
+req GET "/reports/exports/users" "" "$MEMBER"
+echo "  exported three tables, one that is not exportable, backed up, and was refused once"
+req POST "/reports/sales/run" '{}' "$ADMIN"
+req POST "/reports/sales/run" '{"failOnPurpose":true}' "$ADMIN"
+echo "  ran the sales report cron job now (completed, then failed on purpose)"
+req GET "/status/slow-query"
+echo "  ran a slow SQL query"
 
 # ==========================================
-# 11. REDIS - Command Types
+# GraphQL: operations, N+1, errors
 # ==========================================
 echo ""
-echo -e "${RED}[11/19] REDIS${NC}"
-
-echo -n "  String (GET/SET): "
-req POST "/test/redis" '{"command":"GET"}' && req POST "/test/redis" '{"command":"SET"}' && req POST "/test/redis" '{"command":"INCR"}' && echo "3 sent"
-
-echo -n "  Hash (HGET/HSET): "
-req POST "/test/redis" '{"command":"HGET"}' && req POST "/test/redis" '{"command":"HSET"}' && req POST "/test/redis" '{"command":"HGETALL"}' && echo "3 sent"
-
-echo -n "  List (LPUSH/RPOP): "
-req POST "/test/redis" '{"command":"LPUSH"}' && req POST "/test/redis" '{"command":"RPOP"}' && req POST "/test/redis" '{"command":"LRANGE"}' && echo "3 sent"
-
-echo -n "  Set (SADD/SMEMBERS): "
-req POST "/test/redis" '{"command":"SADD"}' && req POST "/test/redis" '{"command":"SMEMBERS"}' && echo "2 sent"
-
-echo -n "  Key (DEL/EXPIRE): "
-req POST "/test/redis" '{"command":"DEL"}' && req POST "/test/redis" '{"command":"EXPIRE"}' && req POST "/test/redis" '{"command":"TTL"}' && echo "3 sent"
-
-# ==========================================
-# 12. MODEL - CRUD Actions
-# ==========================================
-echo ""
-echo -e "${GREEN}[12/19] MODEL${NC}"
-
-echo -n "  Create: "
-req POST "/test/model" '{"action":"create"}' && req POST "/test/model" '{"action":"create"}' && req POST "/test/model" '{"action":"create"}' && echo "3 sent"
-
-echo -n "  Find: "
-req POST "/test/model" '{"action":"find"}' && req POST "/test/model" '{"action":"find"}' && echo "2 sent"
-
-echo -n "  Update: "
-req POST "/test/model" '{"action":"update"}' && req POST "/test/model" '{"action":"update"}' && echo "2 sent"
-
-echo -n "  Delete: "
-req POST "/test/model" '{"action":"delete"}' && req POST "/test/model" '{"action":"delete"}' && echo "2 sent"
-
-echo -n "  Save: "
-req POST "/test/model" '{"action":"save"}' && req POST "/test/model" '{"action":"save"}' && echo "2 sent"
+echo -e "${MAGENTA}[graphql] operations, N+1, errors${NC}"
+gql '{"query":"query GetUsers { users { id name email } }","operationName":"GetUsers"}'
+gql '{"query":"query GetUser($id: ID!) { user(id: $id) { id name } }","operationName":"GetUser","variables":{"id":"1"}}'
+gql '{"query":"query GetProducts { products { id name price } }","operationName":"GetProducts"}'
+gql '{"query":"{ users { id } }"}'
+gql '{"query":"{ products(limit: 2) { id price } }"}'
+gql '{"query":"query Search { search(term: \"graphql\") { id title } }","operationName":"Search"}'
+gql "{\"query\":\"mutation CreateUser(\$input: CreateUserInput!) { createUser(createUserInput: \$input) { id name } }\",\"operationName\":\"CreateUser\",\"variables\":{\"input\":{\"name\":\"GraphQL $RUN\",\"email\":\"graphql-$RUN@example.com\"}}}"
+gql '{"query":"mutation UpdateProduct($id: ID!, $input: UpdateProductInput!) { updateProduct(id: $id, input: $input) { id } }","operationName":"UpdateProduct","variables":{"id":"1","input":{"price":31.99}}}'
+gql '{"query":"mutation { placeOrder(items: [\"1\", \"3\"], userId: \"1\") { id total } }"}'
+gql '{"query":"query Deep { users { id posts { id title author { name } comments { text } } } }","operationName":"Deep"}'
+gql '{"query":"query OrdersDeep { orders { id items { quantity product { name } } } }","operationName":"OrdersDeep"}'
+gql '{"query":"{ users { invalidField } }"}'
+gql '{"query":"query Bad($id: ID!) { user(id: $id) { name } }","operationName":"Bad"}'
+gql '{"query":"{ user(id: \"999\") { name } }"}'
+gql '{"query":"{ syntax error }"}'
+echo "  queries, mutations, two N+1 shapes and four errors sent"
 
 # ==========================================
-# 13. HTTP CLIENT - Success & Errors
+# Redis: jobs and commands, when the app has it
 # ==========================================
 echo ""
-echo -e "${CYAN}[13/19] HTTP CLIENT${NC}"
-
-echo -n "  Success (2xx): "
-req POST "/test/http-client" '{}' && req POST "/test/http-client" '{}' && req POST "/test/http-client" '{}' && echo "3 sent"
-
-echo -n "  Errors (4xx/5xx): "
-req POST "/test/http-client" '{"status":"error"}' && req POST "/test/http-client" '{"status":"error"}' && req POST "/test/http-client" '{"status":"error"}' && echo "3 sent"
-
-# ==========================================
-# 14. MAIL - Sent & Failed
-# ==========================================
-echo ""
-echo -e "${MAGENTA}[14/19] MAIL${NC}"
-
-echo -n "  Sent: "
-req POST "/test/mail" '{"status":"sent"}' && req POST "/test/mail" '{"status":"sent"}' && req POST "/test/mail" '{"status":"sent"}' && echo "3 sent"
-
-echo -n "  Failed: "
-req POST "/test/mail" '{"status":"failed"}' && req POST "/test/mail" '{"status":"failed"}' && echo "2 sent"
+echo -e "${RED}[redis] BullMQ jobs and Redis commands${NC}"
+if [ "$(watcher_state redis)" = "recording" ]; then
+  req GET "/products/views/recent"
+  req GET "/products/views/counts"
+  echo "  read the view counters (the orders above queued invoice, ERP and reminder jobs)"
+  # The ERP sync fails once and is retried after 500 ms; give the worker time.
+  sleep 2
+else
+  echo "  skipped: the app runs without REDIS_URL, so jobs and Redis stay waiting"
+fi
 
 # ==========================================
-# 15. NOTIFICATION - Channels & Status
-# ==========================================
-echo ""
-echo -e "${ORANGE}[15/19] NOTIFICATION${NC}"
-
-echo -n "  Email: "
-req POST "/test/notification" '{"type":"email"}' && req POST "/test/notification" '{"type":"email"}' && echo "2 sent"
-
-echo -n "  SMS: "
-req POST "/test/notification" '{"type":"sms"}' && req POST "/test/notification" '{"type":"sms"}' && echo "2 sent"
-
-echo -n "  Push: "
-req POST "/test/notification" '{"type":"push"}' && req POST "/test/notification" '{"type":"push"}' && echo "2 sent"
-
-echo -n "  Webhook: "
-req POST "/test/notification" '{"type":"webhook"}' && req POST "/test/notification" '{"type":"webhook"}' && echo "2 sent"
-
-echo -n "  Socket: "
-req POST "/test/notification" '{"type":"socket"}' && echo "1 sent"
-
-# ==========================================
-# 16. EVENT - Event Types
-# ==========================================
-echo ""
-echo -e "${MAGENTA}[16/19] EVENT${NC}"
-
-echo -n "  User events: "
-req POST "/test/event" '{"name":"user.created"}' && req POST "/test/event" '{"name":"user.updated"}' && req POST "/test/event" '{"name":"user.deleted"}' && echo "3 sent"
-
-echo -n "  Order events: "
-req POST "/test/event" '{"name":"order.placed"}' && req POST "/test/event" '{"name":"order.shipped"}' && echo "2 sent"
-
-echo -n "  Auth events: "
-req POST "/test/event" '{"name":"auth.login"}' && req POST "/test/event" '{"name":"auth.logout"}' && echo "2 sent"
-
-echo -n "  Payment events: "
-req POST "/test/event" '{"name":"payment.received"}' && req POST "/test/event" '{"name":"payment.refunded"}' && echo "2 sent"
-
-# ==========================================
-# 17. VIEW - Formats & Templates
-# ==========================================
-echo ""
-echo -e "${BLUE}[17/19] VIEW${NC}"
-
-echo -n "  HTML views: "
-req POST "/test/view" '{"format":"html"}' && req POST "/test/view" '{"format":"html"}' && req POST "/test/view" '{"format":"html"}' && echo "3 sent"
-
-echo -n "  JSON views: "
-req POST "/test/view" '{"format":"json"}' && req POST "/test/view" '{"format":"json"}' && echo "2 sent"
-
-echo -n "  PDF views: "
-req POST "/test/view" '{"format":"pdf"}' && req POST "/test/view" '{"format":"pdf"}' && echo "2 sent"
-
-echo -n "  XML views: "
-req POST "/test/view" '{"format":"xml"}' && req POST "/test/view" '{"format":"xml"}' && echo "2 sent"
-
-# ==========================================
-# 18. GATE - Allowed & Denied
-# ==========================================
-echo ""
-echo -e "${YELLOW}[18/19] GATE${NC}"
-
-echo -n "  Allowed: "
-req POST "/test/gate" '{"result":"allowed"}' && req POST "/test/gate" '{"result":"allowed"}' && req POST "/test/gate" '{"result":"allowed"}' && echo "3 sent"
-
-echo -n "  Denied: "
-req POST "/test/gate" '{"result":"denied"}' && req POST "/test/gate" '{"result":"denied"}' && req POST "/test/gate" '{"result":"denied"}' && echo "3 sent"
-
-# ==========================================
-# 19. DUMP - Operations
-# ==========================================
-echo ""
-echo -e "${CYAN}[19/19] DUMP${NC}"
-
-echo -n "  Export: "
-req POST "/test/dump" '{"operation":"export"}' && req POST "/test/dump" '{"operation":"export"}' && echo "2 sent"
-
-echo -n "  Import: "
-req POST "/test/dump" '{"operation":"import"}' && req POST "/test/dump" '{"operation":"import"}' && echo "2 sent"
-
-echo -n "  Backup: "
-req POST "/test/dump" '{"operation":"backup"}' && req POST "/test/dump" '{"operation":"backup"}' && echo "2 sent"
-
-echo -n "  Failed: "
-req POST "/test/dump" '{"status":"failed"}' && req POST "/test/dump" '{"status":"failed"}' && echo "2 sent"
-
-# ==========================================
-# Done - Fetch Stats
+# Done - fetch stats
 # ==========================================
 echo ""
 echo "========================================"
@@ -401,7 +239,7 @@ echo "Done! Fetching stats..."
 echo "========================================"
 sleep 1
 
-curl -s "$BASE_URL$NESTLENS_PATH/__nestlens__/api/stats" | python3 -c "
+curl -s "$API/stats" | python3 -c "
 import json, sys
 try:
     body = json.load(sys.stdin)
