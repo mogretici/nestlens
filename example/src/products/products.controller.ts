@@ -9,7 +9,11 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InventoryClient } from '../warehouse/inventory.client';
-import type { StockLevel } from '../warehouse/warehouse.controller';
+import { ShippingClient } from '../warehouse/shipping.client';
+import type {
+  ShippingQuote,
+  StockLevel,
+} from '../warehouse/warehouse.controller';
 import { ImportProductsInput } from './dto/import-products.input';
 import { ImportResult, ProductImportService } from './product-import.service';
 import { Product } from './product.entity';
@@ -22,6 +26,7 @@ export class ProductsController {
     private readonly products: ProductsService,
     private readonly importer: ProductImportService,
     private readonly inventory: InventoryClient,
+    private readonly shipping: ShippingClient,
   ) {}
 
   @Get()
@@ -40,6 +45,12 @@ export class ProductsController {
   @ApiOperation({ summary: "The warehouse's stock, asked over HTTP" })
   stock(@Param('id', ParseIntPipe) id: number): Promise<StockLevel> {
     return this.inventory.stockOf(id);
+  }
+
+  @Get(':id/shipping')
+  @ApiOperation({ summary: 'A shipping quote, asked with the global fetch' })
+  shippingQuote(@Param('id', ParseIntPipe) id: number): Promise<ShippingQuote> {
+    return this.shipping.quoteFor(id);
   }
 
   @Post('import')

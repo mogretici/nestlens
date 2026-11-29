@@ -144,6 +144,7 @@ describe('the example application', () => {
     await http().get('/products/1').expect(200);
     await http().get('/products/1/stock').expect(200);
     await http().get('/products/999/stock').expect(404);
+    await http().get('/products/1/shipping').expect(200);
     await http()
       .post('/products/import')
       .send({
@@ -263,6 +264,23 @@ describe('the example application', () => {
     expect(user1.map(({ payload }) => payload.hit)).toEqual(
       expect.arrayContaining([true, false]),
     );
+  });
+
+  it('records a global fetch with nothing handed over, and an HttpService call once', async () => {
+    const calls = await eventually<{ path?: string; statusCode?: number }>(
+      'http-client',
+      (e) => e.payload.path === '/warehouse/shipping/1',
+    );
+    const at = (path: string): { path?: string; statusCode?: number }[] =>
+      calls.map((e) => e.payload).filter((p) => p.path === path);
+
+    expect(at('/warehouse/shipping/1')).toEqual([
+      expect.objectContaining({ statusCode: 200 }),
+    ]);
+    // Through HttpService's interceptors and node:http's channel both: one entry.
+    expect(at('/warehouse/stock/999')).toEqual([
+      expect.objectContaining({ statusCode: 404 }),
+    ]);
   });
 
   it('records each outcome where the application produced one', async () => {
