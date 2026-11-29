@@ -212,3 +212,83 @@ describe("events: 'failures', for an HTTP request that failed", () => {
     expect(bodies).toHaveLength(2);
   });
 });
+
+/**
+ * A GraphQL operation is answered 200 whatever its resolvers did, and each
+ * error a resolver threw is an `exception` entry beside the operation's
+ * `graphql` entry, under the same request id.
+ */
+describe("events: 'failures', for a GraphQL operation", () => {
+  const resolverError = (requestId: string, id: number, message: string, status: number): Entry =>
+    ({
+      id,
+      type: 'exception',
+      requestId,
+      payload: { name: 'Error', message, status, context: `GraphQL query Orders ${message}` },
+    }) as unknown as Entry;
+  const failedOperation = (requestId: string, id: number): Entry =>
+    ({
+      id,
+      type: 'graphql',
+      requestId,
+      payload: { operationName: 'Orders', hasErrors: true, statusCode: 500 },
+    }) as unknown as Entry;
+
+  const posted = async (entries: Entry[]): Promise<string[]> => {
+    const bodies: string[] = [];
+    const original = global.fetch;
+    global.fetch = (async (_url: string, init: { body: string }) => {
+      bodies.push(init.body);
+      return { ok: true, status: 200 } as Response;
+    }) as unknown as typeof fetch;
+
+    const stream = new Subject<Entry>();
+    const service = new AlertingService(
+      { entryStream$: stream.asObservable() } as unknown as CollectorService,
+      {
+        alerting: {
+          enabled: true,
+          webhooks: [{ url: WEBHOOK, events: 'failures', throttleMs: 0 }],
+        },
+      } as unknown as NestLensConfig,
+    );
+
+    service.onModuleInit();
+    for (const candidate of entries) stream.next(candidate);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    service.onModuleDestroy();
+    global.fetch = original;
+
+    return bodies;
+  };
+
+  it('is announced once when two of its resolvers failed', async () => {
+    const bodies = await posted([
+      resolverError('r1', 1, 'first', 500),
+      resolverError('r1', 2, 'second', 500),
+    ]);
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('first');
+  });
+
+  it('is announced once with an operation entry that failed as well', async () => {
+    expect(
+      await posted([resolverError('r1', 1, 'first', 500), failedOperation('r1', 2)]),
+    ).toHaveLength(1);
+  });
+
+  it('is announced by its failure, a refusal beside it not counting', async () => {
+    const bodies = await posted([
+      resolverError('r1', 1, 'refused', 401),
+      resolverError('r1', 2, 'failed', 500),
+    ]);
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('failed');
+  });
+
+  it('is not announced for a refusal alone', async () => {
+    expect(await posted([resolverError('r1', 1, 'refused', 403)])).toEqual([]);
+  });
+});

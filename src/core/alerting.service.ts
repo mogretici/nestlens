@@ -57,10 +57,11 @@ const announces = (events: AlertingEvents, entry: Entry): boolean => {
 const isFailure = (entry: Entry): boolean => {
   switch (entry.type) {
     case 'exception':
-      // What the request it ended was answered with, when it ended one: an
-      // exception the application answered as the caller's mistake — a
-      // `BadRequestException`, or a missing record its own filter mapped to a
-      // 404 — is a 4xx like any other.
+      // What the HTTP request it ended was answered with, or what a GraphQL
+      // error stands for: an exception answered as the caller's mistake — a
+      // `BadRequestException`, a resolver's `UnauthorizedException`, a missing
+      // record the application's filter mapped to a 404 — is a 4xx like any
+      // other.
       return (entry.payload.status ?? 500) >= 500;
     case 'graphql':
       return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
@@ -79,20 +80,21 @@ const isFailure = (entry: Entry): boolean => {
 };
 
 /**
- * The HTTP request a failure belongs to, for the two entries that record one:
- * the `request` and the `exception` it ended in, which share its id.
+ * The request a failure belongs to, for the entries that record one: an HTTP
+ * route's `request` and the `exception` it ended in, and a GraphQL
+ * operation's `graphql` entry and an `exception` per error its resolvers
+ * threw. They share the request's id.
  */
-const failedRequestOf = (entry: Entry): string | undefined => {
-  if (entry.requestId === undefined) return undefined;
-  if (entry.type === 'request') return entry.requestId;
-  if (entry.type === 'exception' && entry.payload.request) return entry.requestId;
-  return undefined;
-};
+const RECORDS_A_REQUEST: ReadonlySet<EntryType> = new Set(['request', 'graphql', 'exception']);
+
+const failedRequestOf = (entry: Entry): string | undefined =>
+  RECORDS_A_REQUEST.has(entry.type) ? entry.requestId : undefined;
 
 /**
- * How long a failed request is remembered as announced. Its two entries are
- * written a moment apart — the exception when the request ends, the request
- * when the buffer is next flushed — so this only has to outlast that.
+ * How long a failed request is remembered as announced. Its entries are
+ * written a moment apart — an exception when it happens, a request or an
+ * operation when the buffer is next flushed — so this only has to outlast
+ * that.
  */
 const FAILED_REQUEST_MEMORY_MS = 60_000;
 
@@ -180,12 +182,13 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Whether `'failures'` has already announced the HTTP request this entry
+   * Whether `'failures'` has already announced the request this entry
    * records: one failed request is one failure, though its `request` and its
-   * `exception` are both failures. Whichever arrives first is the one sent;
-   * the exception usually does, and carries the message. Remembered before the
-   * throttle is asked, so a request whose exception the throttle held back is
-   * not sent in its place.
+   * `exception` are both failures, and so is an operation two of whose
+   * resolvers failed. Whichever arrives first is the one sent; an exception
+   * usually does, and carries the message. Remembered before the throttle is
+   * asked, so a request whose first failure the throttle held back is not
+   * sent for its second.
    *
    * A list of types is left as written: one that names both asked for both.
    */

@@ -174,6 +174,9 @@ is one alert:
 A list of types is taken as written: `['exception', 'request']` announces both
 entries of a failed request.
 
+The same holds on a GraphQL API: a failed operation's exceptions, one per error
+a resolver threw, and its `graphql` entry share the request's id and page once.
+
 For finer control — say, only exceptions from a specific route — use the
 [entry filter](/docs/advanced/filtering-entries) to drop entries before they
 reach the collector. Anything filtered out never triggers an alert.
@@ -184,6 +187,15 @@ records what a resolver threw as an `exception` entry beside the operation, so
 this webhook fires for it. A malformed query is not among them — nobody threw,
 the caller made the mistake, and a webhook anyone with curl can trigger is a
 pager anyone with curl can ring.
+
+`'failures'` reads the `status` that entry carries — what the error stands for,
+since a GraphQL response is a 200 however its fields failed: the error's
+`extensions.http.status`, an `HttpException`'s status, Apollo's
+`extensions.code` (`BAD_USER_INPUT` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`
+403, `NOT_FOUND` 404), else 500. A resolver's `UnauthorizedException`,
+`ForbiddenException`, `NotFoundException` or `BAD_USER_INPUT` does not page; a
+`TypeError` does. One request pages once however many of its resolvers fail —
+the first failure is sent, with its message.
 
 Adding `'graphql'` alerts on *every* operation rather than the failed ones;
 narrow it with a filter if that is what you want:
