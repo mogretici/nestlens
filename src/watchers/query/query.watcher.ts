@@ -28,7 +28,7 @@ import {
   ExplainPrismaClient,
   QueryExplainService,
 } from './explain/query-explain.service';
-import { sqlFingerprint } from './sql-fingerprint';
+import { cachedSqlFingerprint } from './sql-fingerprint';
 import { currentRequestId } from '../../core/request-context';
 import { isUnrecorded } from '../../core/unrecorded-calls';
 import { MongoCommandMonitor } from './mongodb';
@@ -841,7 +841,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     // A MongoDB command is recorded as its shape, values already taken out:
     // that shape is its fingerprint, and the SQL reading would misread a
     // field name such as `a--b` as a comment.
-    const fingerprint = data.source === 'mongodb' ? data.query : sqlFingerprint(data.query);
+    const fingerprint = data.source === 'mongodb' ? data.query : cachedSqlFingerprint(data.query);
     if (
       data.source === 'mongodb'
         ? NOT_A_MONGODB_QUERY.test(fingerprint)

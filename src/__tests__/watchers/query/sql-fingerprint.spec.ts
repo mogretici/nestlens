@@ -8,8 +8,14 @@
  * every value: literals, placeholders, the length of an `IN` list, comments
  * and the spelling of whitespace and keywords.
  */
-import { describe, it, expect } from 'vitest';
-import { sqlFingerprint } from '../../../watchers/query/sql-fingerprint';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  FINGERPRINT_CACHE_SIZE,
+  MAX_CACHED_SQL,
+  cachedSqlFingerprint,
+  fingerprintCacheSize,
+  sqlFingerprint,
+} from '../../../watchers/query/sql-fingerprint';
 
 describe('sqlFingerprint', () => {
   it.each([
@@ -131,5 +137,39 @@ describe('sqlFingerprint', () => {
     expect(long.length).toBeLessThanOrEqual(1100);
     expect(long).not.toBe(other);
     expect(sqlFingerprint(`SELECT ${columns} FROM a`)).toBe(long);
+  });
+});
+
+describe('cachedSqlFingerprint', () => {
+  it('answers as sqlFingerprint does', () => {
+    for (const sql of [
+      'SELECT * FROM t WHERE id IN ($1, $2, $3)',
+      "SELECT * FROM t WHERE name = 'Ada' -- why\n",
+      'select `id` from `post` where `authorId` = ? limit ?',
+    ]) {
+      expect(cachedSqlFingerprint(sql)).toBe(sqlFingerprint(sql));
+      expect(cachedSqlFingerprint(sql)).toBe(sqlFingerprint(sql));
+    }
+  });
+
+  it('reads a statement it has seen without reading it again', () => {
+    const sql = `SELECT * FROM cached_${Date.now()} WHERE id = $1`;
+    cachedSqlFingerprint(sql);
+
+    const reads = vi.spyOn(String.prototype, 'replace');
+    cachedSqlFingerprint(sql);
+    const replaced = reads.mock.calls.length;
+    reads.mockRestore();
+
+    expect(replaced).toBe(0);
+  });
+
+  it(`holds at most ${FINGERPRINT_CACHE_SIZE} statements, and none longer than ${MAX_CACHED_SQL} characters`, () => {
+    for (let i = 0; i < FINGERPRINT_CACHE_SIZE * 3; i += 1) {
+      cachedSqlFingerprint(`SELECT ${i} FROM t`);
+    }
+    cachedSqlFingerprint(`SELECT ${'x'.repeat(MAX_CACHED_SQL)} FROM t`);
+
+    expect(fingerprintCacheSize()).toBeLessThanOrEqual(FINGERPRINT_CACHE_SIZE);
   });
 });

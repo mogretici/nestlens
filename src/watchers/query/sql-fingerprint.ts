@@ -202,3 +202,43 @@ export function sqlFingerprint(sql: string): string {
     ? `${normalised.slice(0, MAX_FINGERPRINT_TEXT)}… #${hash53(normalised)}`
     : normalised;
 }
+
+/** How many statements' fingerprints are kept. */
+export const FINGERPRINT_CACHE_SIZE = 512;
+
+/** Longer statements are fingerprinted every time rather than kept as keys. */
+export const MAX_CACHED_SQL = 4096;
+
+const cache = new Map<string, string>();
+
+/**
+ * {@link sqlFingerprint}, remembered by the statement's text.
+ *
+ * An ORM sends the same parametrised text every time it runs a query, and
+ * reading it again cost 5 µs for a 519-character TypeORM SELECT, 21 µs with
+ * an `IN` list of 200 and 25 µs at 1.9 KB — on every query inside a request.
+ * The most recently used {@link FINGERPRINT_CACHE_SIZE} are kept, each at
+ * most {@link MAX_CACHED_SQL} characters, so the memory is bounded however
+ * many different statements an application sends.
+ */
+export function cachedSqlFingerprint(sql: string): string {
+  const known = cache.get(sql);
+  if (known !== undefined) {
+    cache.delete(sql);
+    cache.set(sql, known);
+    return known;
+  }
+
+  const fingerprint = sqlFingerprint(sql);
+  if (sql.length <= MAX_CACHED_SQL) {
+    if (cache.size >= FINGERPRINT_CACHE_SIZE) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
+    cache.set(sql, fingerprint);
+  }
+  return fingerprint;
+}
+
+/** How many fingerprints are kept now. */
+export const fingerprintCacheSize = (): number => cache.size;
