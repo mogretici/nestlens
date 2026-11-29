@@ -25,7 +25,37 @@ Access control in NestLens operates on multiple layers:
 4. **`canAccess`** - the custom function must not return `false`
 5. **`requiredRoles`** - the user must have all required roles
 
+A route that changes something then also passes `SameOriginGuard`; see
+[Cross-Site Requests](#cross-site-requests).
+
 > **Important:** `requiredRoles` is **only** enforced when `canAccess` returns an `AuthUser` **object**. If `canAccess` returns a boolean `true` (or is not defined), the attached user is `undefined` and the role check is skipped entirely. To use role-based access, your `canAccess` function must return an `AuthUser` object, not just `true`.
+
+## Cross-Site Requests
+
+`NestLensGuard` decides *who* may use the API, and it often lets a browser in
+on its own: an IP whitelist that includes the developer's machine, a
+`canAccess` that reads a session cookie. That browser can then be made to send
+requests by any page it opens. A `<form method="post">` on another site needs
+no script and no preflight, and with `app.enableCors()` a cross-site `fetch`
+reaches `DELETE` and `PATCH` routes as well.
+
+So every route that changes something — pausing and resuming recording,
+running pruning, deleting entries, resolving them, adding and removing tags
+and monitored tags, replaying a request — also passes `SameOriginGuard`, and
+refuses:
+
+- a request a browser marks `Sec-Fetch-Site: cross-site` or `same-site`
+  (`403`); `same-origin` and `none` pass;
+- from a browser without `Sec-Fetch-Site`, an `Origin` that is not the host
+  the request came to, and the opaque `Origin: null` (`403`);
+- a body that is not `application/json`, and a type other than JSON on a
+  request without one — the form encodings and `text/plain` a page can send
+  without asking (`415`).
+
+A caller that sends neither `Sec-Fetch-Site` nor `Origin` is not a browser —
+`curl`, a script, `nestlens-mcp` — and is answered as `NestLensGuard` decides.
+`GET` routes change nothing and are not checked. No token is needed: the
+dashboard calls its API from its own origin.
 
 ## Environment Restrictions
 

@@ -17,6 +17,7 @@ import { TagService } from '../core/tag.service';
 import { NESTLENS_API_PREFIX } from '../nestlens.config';
 import { DEFAULT_LIMIT, EntryTagsDto, MonitoredTagDto, TagEntriesQueryDto } from './dto';
 import { NestLensGuard } from './api.guard';
+import { SameOriginGuard } from './same-origin.guard';
 import { NestLensApiExceptionFilter } from './filters/api-exception.filter';
 import { NestLensApiResponseInterceptor } from './interceptors/api-response.interceptor';
 import { NestLensTool } from './tools';
@@ -30,7 +31,7 @@ import { NestLensValidationPipe } from './pipes';
  */
 @Controller(`${NESTLENS_API_PREFIX}/api/tags`)
 @UsePipes(new NestLensValidationPipe())
-@UseGuards(NestLensGuard)
+@UseGuards(NestLensGuard, SameOriginGuard)
 @UseFilters(NestLensApiExceptionFilter)
 @UseInterceptors(NestLensApiResponseInterceptor)
 export class TagController {

@@ -23,6 +23,7 @@ import { CollectorService } from '@/core';
 import { NestLensConfig, NESTLENS_API_PREFIX, NESTLENS_CONFIG } from '@/nestlens.config';
 import { EntryType, CursorPaginatedResponse, CursorPaginationParams, Entry } from '@/types';
 import { NestLensGuard } from './api.guard';
+import { SameOriginGuard } from './same-origin.guard';
 import { ErrorCode } from './constants/error-codes';
 import { ExplainError, QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import {
@@ -63,7 +64,7 @@ const CONTEXT_OWNERS: ReadonlySet<EntryType> = new Set(['request', 'message', 'w
  * envelope shape lives in one place — the interceptor.
  */
 @Controller(`${NESTLENS_API_PREFIX}/api`)
-@UseGuards(NestLensGuard)
+@UseGuards(NestLensGuard, SameOriginGuard)
 @UseFilters(NestLensApiExceptionFilter)
 @UseInterceptors(NestLensApiResponseInterceptor)
 @UsePipes(new NestLensValidationPipe())

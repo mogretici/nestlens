@@ -206,6 +206,20 @@ A replay is handed to the application's HTTP server in process, so it never
 leaves the process and needs a plain HTTP server; an application serving
 HTTPS or HTTP/2 itself answers `503 ERR_REPLAY_UNAVAILABLE`.
 
+### Changing something takes a same-origin request
+
+The routes that change something — `POST recording/pause`, `recording/resume`,
+`pruning/run`, `DELETE entries`, `PATCH entries/:id/resolve` and `unresolve`,
+the tag and monitored-tag `POST`s and `DELETE`s — relied on `NestLensGuard`
+alone, so a page on another site could make a browser the guard lets in send
+them. They now refuse what a cross-site page sends; see
+[Cross-Site Requests](../security/access-control.md#cross-site-requests).
+
+Nothing changes for the dashboard, `curl`, scripts or `nestlens-mcp`. A tool
+that calls these routes from a browser page on another origin is refused with
+`403`; call them from the server side, or from the dashboard's own origin. A
+body sent as anything but `application/json` is refused with `415`.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry
