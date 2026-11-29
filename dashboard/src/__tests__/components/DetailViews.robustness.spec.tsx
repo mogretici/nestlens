@@ -32,6 +32,8 @@ import GateDetailView from '../../components/GateDetailView';
 import BatchDetailView from '../../components/BatchDetailView';
 import DumpDetailView from '../../components/DumpDetailView';
 import GraphQLDetailView from '../../components/GraphQLDetailView';
+import MessageDetailView from '../../components/MessageDetailView';
+import WebSocketDetailView from '../../components/WebSocketDetailView';
 import { Entry } from '../../types';
 
 vi.mock('react-hot-toast', () => ({
@@ -61,6 +63,8 @@ const VIEWS: [string, View][] = [
   ['batch', BatchDetailView as View],
   ['dump', DumpDetailView as View],
   ['graphql', GraphQLDetailView as View],
+  ['message', MessageDetailView as View],
+  ['websocket', WebSocketDetailView as View],
 ];
 
 /** The smallest payload each type declares as valid. */
@@ -99,6 +103,8 @@ const REQUIRED: Record<string, Record<string, unknown>> = {
     statusCode: 200,
     hasErrors: false,
   },
+  message: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'completed', duration: 1 },
+  websocket: { event: 'chat', gateway: 'ChatGateway', status: 'completed', duration: 1 },
 };
 
 const entryOf = (type: string, payload: Record<string, unknown>): Entry =>

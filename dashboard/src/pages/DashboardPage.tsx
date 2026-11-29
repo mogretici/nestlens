@@ -31,6 +31,8 @@ import {
   GitBranch,
   Trash2,
   RefreshCw,
+  Send,
+  Plug,
 } from 'lucide-react';
 import { getEntriesWithCursor, getStorageStats, getPruningStatus, runPruning } from '../api';
 import { Entry, StorageStats, PruningStatus } from '../types';
@@ -70,6 +72,8 @@ const entryTypeCategories = [
     name: 'Communication',
     types: [
       { key: 'http-client', name: 'HTTP Client', icon: Globe, color: 'indigo', route: '/http-client' },
+      { key: 'message', name: 'Messages', icon: Send, color: 'sky', route: '/messages' },
+      { key: 'websocket', name: 'WebSockets', icon: Plug, color: 'zinc', route: '/websockets' },
       { key: 'mail', name: 'Mail', icon: Mail, color: 'pink', route: '/mail' },
       { key: 'notification', name: 'Notifications', icon: Bell, color: 'orange', route: '/notifications' },
       { key: 'event', name: 'Events', icon: Radio, color: 'emerald', route: '/events' },
@@ -108,6 +112,8 @@ const typeIconColors: Record<string, string> = {
   gate: 'text-amber-500',
   batch: 'text-lime-500',
   dump: 'text-stone-500',
+  message: 'text-sky-500',
+  websocket: 'text-zinc-500',
 };
 
 const typeBgColors: Record<string, string> = {
@@ -130,6 +136,8 @@ const typeBgColors: Record<string, string> = {
   gate: 'bg-amber-50 dark:bg-amber-900/20',
   batch: 'bg-lime-50 dark:bg-lime-900/20',
   dump: 'bg-stone-50 dark:bg-stone-700/30',
+  message: 'bg-sky-50 dark:bg-sky-900/20',
+  websocket: 'bg-zinc-50 dark:bg-zinc-700/30',
 };
 
 function formatBytes(bytes: number): string {

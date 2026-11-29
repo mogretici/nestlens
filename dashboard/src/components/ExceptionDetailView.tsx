@@ -16,13 +16,17 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
   const { payload, createdAt } = entry;
   const requestBodyToolbar = useJsonToolbar();
 
-  const requestBodyTabs = payload.request?.body ? [
+  const origin = payload.origin;
+  // What the failing handler was given: a request's body, or a message's data.
+  const handedData = payload.request?.body ?? origin?.data;
+
+  const requestBodyTabs = handedData ? [
     {
       id: 'request-body',
-      label: 'Request Body',
+      label: payload.request ? 'Request Body' : origin?.type === 'websocket' ? 'Event Data' : 'Message Data',
       content: (
         <ControlledInlineJson
-          data={payload.request.body as JsonValue}
+          data={handedData as JsonValue}
           toolbarState={requestBodyToolbar.state}
           searchBar={requestBodyToolbar.SearchBar}
           maxHeight={400}
@@ -120,12 +124,51 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
         </div>
       )}
 
-      {/* Request Body */}
+      {/* The message or gateway event that threw (outside HTTP) */}
+      {origin && (
+        <div className="card" data-testid="exception-origin">
+          <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+              {origin.type === 'websocket' ? 'WebSocket Context' : 'Message Context'}
+            </h2>
+          </div>
+          <div className="p-4">
+            <dl className="*:not-first:border-y-0">
+              <DetailRow
+                label={origin.type === 'websocket' ? 'Event' : 'Pattern'}
+                value={
+                  origin.type === 'websocket' ? (
+                    <ClickableBadge listType="websockets" filterType="events" filterValue={origin.pattern} className="font-mono">
+                      {origin.pattern}
+                    </ClickableBadge>
+                  ) : (
+                    <ClickableBadge listType="messages" filterType="patterns" filterValue={origin.pattern} className="font-mono">
+                      {origin.pattern}
+                    </ClickableBadge>
+                  )
+                }
+              />
+              {origin.transport && (
+                <DetailRow
+                  label="Transport"
+                  value={
+                    <ClickableBadge listType="messages" filterType="transports" filterValue={origin.transport}>
+                      {origin.transport.toUpperCase()}
+                    </ClickableBadge>
+                  }
+                />
+              )}
+            </dl>
+          </div>
+        </div>
+      )}
+
+      {/* Request Body, or the message's data */}
       {requestBodyTabs.length > 0 && (
         <Tabs
           tabs={requestBodyTabs}
           defaultTab="request-body"
-          headerRight={<requestBodyToolbar.Toolbar data={payload.request?.body as JsonValue} />}
+          headerRight={<requestBodyToolbar.Toolbar data={handedData as JsonValue} />}
         />
       )}
 

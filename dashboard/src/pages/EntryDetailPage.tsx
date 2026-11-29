@@ -26,6 +26,8 @@ import {
   isBatchEntry,
   isDumpEntry,
   isGraphQLEntry,
+  isMessageEntry,
+  isWebSocketEntry,
 } from '../types';
 import Tabs from '../components/Tabs';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -103,7 +105,7 @@ function EntryHeading({ entry }: { entry: Entry }) {
                         {exceptionName}
                       </ClickableBadge>
                       <h1 className="text-sm font-mono text-gray-900 dark:text-white truncate">
-                        {entry.payload.request?.url || entry.payload.message}
+                        {entry.payload.request?.url || entry.payload.origin?.pattern || entry.payload.message}
                       </h1>
                     </>
                   );
@@ -272,6 +274,34 @@ function EntryHeading({ entry }: { entry: Entry }) {
                     </span>
                   )}
                 </>
+              ) : isMessageEntry(entry) ? (
+                <>
+                  <ClickableBadge listType="messages" filterType="transports" filterValue={entry.payload.transport}>
+                    {entry.payload.transport.toUpperCase()}
+                  </ClickableBadge>
+                  <h1 className="text-sm font-mono text-gray-900 dark:text-white truncate">
+                    {entry.payload.pattern}
+                  </h1>
+                  {entry.payload.status === 'failed' && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">
+                      Failed
+                    </span>
+                  )}
+                </>
+              ) : isWebSocketEntry(entry) ? (
+                <>
+                  <ClickableBadge listType="websockets" filterType="gateways" filterValue={entry.payload.gateway}>
+                    {entry.payload.gateway}
+                  </ClickableBadge>
+                  <h1 className="text-sm font-mono text-gray-900 dark:text-white truncate">
+                    {entry.payload.event}
+                  </h1>
+                  {entry.payload.status === 'failed' && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-sm bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">
+                      Failed
+                    </span>
+                  )}
+                </>
               ) : (
                 (() => {
                   const unknownEntry = entry as Entry;
@@ -375,6 +405,8 @@ const GateDetailView = lazy(() => import('../components/GateDetailView'));
 const BatchDetailView = lazy(() => import('../components/BatchDetailView'));
 const DumpDetailView = lazy(() => import('../components/DumpDetailView'));
 const GraphQLDetailView = lazy(() => import('../components/GraphQLDetailView'));
+const MessageDetailView = lazy(() => import('../components/MessageDetailView'));
+const WebSocketDetailView = lazy(() => import('../components/WebSocketDetailView'));
 
 // Get display method - GRAPHQL for GraphQL endpoints, otherwise HTTP method
 function getDisplayMethod(path: string, method: string): string {
@@ -546,6 +578,12 @@ export default function EntryDetailPage() {
     if (isGraphQLEntry(entry)) {
       return <GraphQLDetailView entry={entry} />;
     }
+    if (isMessageEntry(entry)) {
+      return <MessageDetailView entry={entry} />;
+    }
+    if (isWebSocketEntry(entry)) {
+      return <WebSocketDetailView entry={entry} />;
+    }
     // Generic fallback for future entry types
     const unknownEntry = entry as Entry;
     const payloadData = unknownEntry.payload as unknown as JsonValue;
@@ -684,6 +722,8 @@ function getEntryRoute(entry: Entry): string {
     batch: 'batches',
     dump: 'dumps',
     graphql: 'graphql',
+    message: 'messages',
+    websocket: 'websockets',
   };
   const route = typeRouteMap[entry.type] || 'entries';
   return `/${route}/${entry.id}`;
@@ -709,6 +749,12 @@ function getEntrySummary(entry: Entry): string {
   }
   if (isGraphQLEntry(entry)) {
     return `${entry.payload.operationType} ${entry.payload.operationName || '(anonymous)'}`;
+  }
+  if (isMessageEntry(entry)) {
+    return `${entry.payload.transport} ${entry.payload.pattern}`;
+  }
+  if (isWebSocketEntry(entry)) {
+    return `${entry.payload.gateway} ${entry.payload.event}`;
   }
   return `Entry #${entry.id}`;
 }

@@ -31,6 +31,8 @@ import {
   Play,
   GitBranch,
   Package,
+  Send,
+  Plug,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -145,6 +147,8 @@ const iconColors: Record<string, string> = {
   view: 'text-teal-500',
   gate: 'text-amber-500',
   dump: 'text-stone-500',
+  message: 'text-sky-500',
+  websocket: 'text-zinc-500',
 };
 
 // Navigation structure with categories (matches Dashboard)
@@ -190,6 +194,8 @@ const navigationGroups = [
     name: 'Communication',
     items: [
       { name: 'HTTP Client', href: '/http-client', icon: Globe, colorKey: 'http-client' },
+      { name: 'Messages', href: '/messages', icon: Send, colorKey: 'message' },
+      { name: 'WebSockets', href: '/websockets', icon: Plug, colorKey: 'websocket' },
       { name: 'Mail', href: '/mail', icon: Mail, colorKey: 'mail' },
       { name: 'Notifications', href: '/notifications', icon: Bell, colorKey: 'notification' },
       { name: 'Events', href: '/events', icon: Radio, colorKey: 'event' },

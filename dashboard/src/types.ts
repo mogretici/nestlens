@@ -17,7 +17,9 @@ export type EntryType =
   | 'gate'
   | 'batch'
   | 'dump'
-  | 'graphql';
+  | 'graphql'
+  | 'message'
+  | 'websocket';
 
 /**
  * Whether a watcher can record anything, as `GET …/api/watchers` reports it.
@@ -109,6 +111,13 @@ export interface ExceptionPayload {
     method: string;
     url: string;
     body?: JsonValue;
+  };
+  /** The microservice message or WebSocket event being handled, outside HTTP. */
+  origin?: {
+    type: 'message' | 'websocket';
+    pattern: string;
+    transport?: string;
+    data?: JsonValue;
   };
 }
 
@@ -276,6 +285,53 @@ export interface DumpPayload {
   compressed?: boolean;
   encrypted?: boolean;
   error?: string;
+}
+
+/** What a transport said about a message, beyond its data. */
+export interface MessageTransportContext {
+  topic?: string;
+  partition?: number;
+  offset?: string;
+  key?: string;
+  subject?: string;
+  channel?: string;
+  exchange?: string;
+  routingKey?: string;
+  redelivered?: boolean;
+  qos?: number;
+  retain?: boolean;
+  service?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  remoteAddress?: string;
+}
+
+export interface MessagePayload {
+  transport: string;
+  pattern: string;
+  kind: 'request' | 'event';
+  handler?: string;
+  data?: JsonValue;
+  response?: JsonValue;
+  status: 'completed' | 'failed';
+  error?: string;
+  duration: number;
+  context?: MessageTransportContext;
+}
+
+export interface WebSocketPayload {
+  event: string;
+  gateway: string;
+  handler?: string;
+  adapter?: string;
+  namespace?: string;
+  clientId?: string;
+  ip?: string;
+  data?: JsonValue;
+  response?: JsonValue;
+  status: 'completed' | 'failed';
+  error?: string;
+  duration: number;
 }
 
 /**
@@ -452,6 +508,16 @@ export interface GraphQLEntry extends BaseEntry {
   payload: GraphQLPayload;
 }
 
+export interface MessageEntry extends BaseEntry {
+  type: 'message';
+  payload: MessagePayload;
+}
+
+export interface WebSocketEntry extends BaseEntry {
+  type: 'websocket';
+  payload: WebSocketPayload;
+}
+
 export type Entry =
   | RequestEntry
   | QueryEntry
@@ -471,7 +537,9 @@ export type Entry =
   | GateEntry
   | BatchEntry
   | DumpEntry
-  | GraphQLEntry;
+  | GraphQLEntry
+  | MessageEntry
+  | WebSocketEntry;
 
 // Type guards
 export function isRequestEntry(entry: Entry): entry is RequestEntry {
@@ -548,6 +616,14 @@ export function isDumpEntry(entry: Entry): entry is DumpEntry {
 
 export function isGraphQLEntry(entry: Entry): entry is GraphQLEntry {
   return entry.type === 'graphql';
+}
+
+export function isMessageEntry(entry: Entry): entry is MessageEntry {
+  return entry.type === 'message';
+}
+
+export function isWebSocketEntry(entry: Entry): entry is WebSocketEntry {
+  return entry.type === 'websocket';
 }
 
 export interface Stats {

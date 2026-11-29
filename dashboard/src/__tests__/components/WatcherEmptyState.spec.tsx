@@ -252,7 +252,7 @@ describe('every list page', () => {
   });
 
   it('finds the pages it checks', () => {
-    expect(pages).toHaveLength(19);
+    expect(pages).toHaveLength(21);
   });
 
   it.each(pages)('%s hands its table the type it lists', (_file, listed, handed) => {
