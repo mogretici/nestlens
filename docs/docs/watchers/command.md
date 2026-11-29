@@ -15,8 +15,9 @@ bus it went through.
 - Name (the class name)
 - Handler name, when the message carries one in a string `handler` property —
   the bus does not say which handler ran
-- Status: `executing` and then `completed` or `failed` for a command or a query;
-  one entry for an event, when it is published
+- Status: `completed` or `failed`, in one entry per command or query recorded
+  when it settles; one entry for an event, when it is published. A handler that
+  throws something that is not an `Error` — `undefined` included — is `failed`
 - Duration of a command or a query
 - Payload: the command, query or event itself
 - Result: what the handler of a command or a query returned
@@ -67,7 +68,7 @@ interface CommandEntry {
     name: string;               // Command, query or event class name
     kind?: 'command' | 'query' | 'event'; // Absent on entries from before 0.21.0: commands
     handler?: string;           // The message's own `handler` string, if it has one
-    status: 'executing' | 'completed' | 'failed';
+    status: 'completed' | 'failed'; // 'executing' only on entries from before 0.21.0
     duration?: number;          // Execution time (ms); none for an event
     payload?: unknown;          // The command, query or event
     result?: unknown;           // What the handler returned

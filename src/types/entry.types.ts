@@ -329,6 +329,10 @@ export interface CommandEntry extends BaseEntry {
      */
     kind?: CommandKind;
     handler?: string;
+    /**
+     * How the execution ended, recorded once it has. `executing` is on entries
+     * recorded before 0.21.0 only, which recorded each command twice.
+     */
     status: 'executing' | 'completed' | 'failed';
     duration?: number;
     payload?: unknown;

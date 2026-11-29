@@ -101,6 +101,22 @@ filter: (entry) => entry.type !== 'command' || (entry.payload.kind ?? 'command')
 
 See [the Command Watcher](../watchers/command.md).
 
+### One entry per command and query, recorded when it settles
+
+A command or a query was two entries: one `executing` before it ran, never
+updated, and one `completed` or `failed` after. It is now one, recorded when it
+settles, with its final status and duration — half the entries on a busy
+QueryBus. A command that never returns is not on the page until it does. A
+`filter` or a query that looked for `status: 'executing'` finds none from now
+on; entries stored before keep theirs.
+
+A handler that throws or rejects with something that is not an `Error` —
+`undefined`, `null`, `0`, `''`, `false` — is recorded `failed`. It was
+`completed`. The watchers that record through the same method wrapper —
+cache, gate, batch, dump, notification, Redis, and mail and
+view where the call returns or throws rather than calling back — record such a
+call as a failure too.
+
 ### Entries carry the OpenTelemetry trace
 
 If `@opentelemetry/api` is installed, an entry recorded inside a span now has

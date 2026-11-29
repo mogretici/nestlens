@@ -45,6 +45,11 @@ class MissingOrderQuery {
   constructor(readonly orderId: number) {}
 }
 
+/** A handler that rejects with nothing at all: `throw undefined` is legal. */
+class NothingThrownQuery {
+  constructor(readonly orderId: number) {}
+}
+
 class OrderShippedEvent {
   constructor(readonly orderId: number) {}
 }
@@ -79,6 +84,13 @@ class MissingOrderHandler implements IQueryHandler<MissingOrderQuery> {
   }
 }
 
+@QueryHandler(NothingThrownQuery)
+class NothingThrownHandler implements IQueryHandler<NothingThrownQuery> {
+  async execute(): Promise<never> {
+    throw undefined;
+  }
+}
+
 @EventsHandler(OrderShippedEvent, OrderPaidEvent)
 class OrderEventsHandler implements IEventHandler<OrderShippedEvent | OrderPaidEvent> {
   handle(event: OrderShippedEvent | OrderPaidEvent): void {
@@ -88,7 +100,13 @@ class OrderEventsHandler implements IEventHandler<OrderShippedEvent | OrderPaidE
 
 @Module({
   imports: [CqrsModule],
-  providers: [ShipOrderHandler, FindOrderHandler, MissingOrderHandler, OrderEventsHandler],
+  providers: [
+    ShipOrderHandler,
+    FindOrderHandler,
+    MissingOrderHandler,
+    NothingThrownHandler,
+    OrderEventsHandler,
+  ],
 })
 class OrdersModule {}
 
@@ -155,11 +173,12 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
 
     expect(result).toEqual({ shipped: 7 });
     const commands = (await entries()).filter((entry) => entry.payload.kind === 'command');
+    // One entry per execution, recorded when it settles: an `executing` entry
+    // beside it was never updated, and doubled the QueryBus's volume.
     expect(commands.map(summary)).toEqual([
-      { kind: 'command', name: 'ShipOrderCommand', status: 'executing' },
       { kind: 'command', name: 'ShipOrderCommand', status: 'completed' },
     ]);
-    expect(commands[1]?.payload).toMatchObject({
+    expect(commands[0]?.payload).toMatchObject({
       payload: { orderId: 7 },
       result: { shipped: 7 },
     });
@@ -171,12 +190,9 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
     const answer = await module.get(QueryBus).execute(new FindOrderQuery(3));
 
     expect(answer).toEqual({ id: 3, status: 'shipped' });
-    const [executing, completed] = await entries();
-    expect(executing && summary(executing)).toEqual({
-      kind: 'query',
-      name: 'FindOrderQuery',
-      status: 'executing',
-    });
+    const recorded = await entries();
+    expect(recorded).toHaveLength(1);
+    const [completed] = recorded;
     expect(completed?.payload).toMatchObject({
       kind: 'query',
       name: 'FindOrderQuery',
@@ -202,6 +218,28 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
       name: 'MissingOrderQuery',
       error: 'order 9 does not exist',
     });
+  });
+
+  it('records a query whose handler threw undefined as failed, and the caller still gets undefined', async () => {
+    const { module, entries } = await boot();
+
+    const thrown = await module
+      .get(QueryBus)
+      .execute(new NothingThrownQuery(4))
+      .then(
+        () => 'resolved',
+        (reason: unknown) => reason,
+      );
+
+    expect(thrown).toBeUndefined();
+    expect((await entries()).map((entry) => entry.payload)).toEqual([
+      expect.objectContaining({
+        kind: 'query',
+        name: 'NothingThrownQuery',
+        status: 'failed',
+        error: 'undefined',
+      }),
+    ]);
   });
 
   it('records an event once, when it is published, and its handler still runs', async () => {
@@ -235,7 +273,6 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
     await module.get(CommandBus).execute(new ShipOrderCommand(2));
 
     expect((await entries()).map(summary)).toEqual([
-      { kind: 'command', name: 'ShipOrderCommand', status: 'executing' },
       { kind: 'event', name: 'OrderShippedEvent', status: 'completed' },
       { kind: 'command', name: 'ShipOrderCommand', status: 'completed' },
     ]);
@@ -250,12 +287,8 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
     });
 
     const recorded = await entries();
-    expect(recorded.length).toBe(3);
-    expect(recorded.map((entry) => entry.requestId)).toEqual([
-      'request-1',
-      'request-1',
-      'request-1',
-    ]);
+    expect(recorded.length).toBe(2);
+    expect(recorded.map((entry) => entry.requestId)).toEqual(['request-1', 'request-1']);
   });
 
   it('wraps a bus once, though it is also provided under NESTLENS_COMMAND_BUS', async () => {
@@ -266,7 +299,7 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
     await module.get(CommandBus).execute(new ShipOrderCommand(4));
 
     const commands = (await entries()).filter((entry) => entry.payload.kind === 'command');
-    expect(commands).toHaveLength(2);
+    expect(commands).toHaveLength(1);
   });
 
   it('gives every bus back when the application closes', async () => {

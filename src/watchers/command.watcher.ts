@@ -122,16 +122,15 @@ class BusRecording implements HostWatcherLifecycle {
     const { kind } = this.bus;
 
     if (name === 'execute') {
+      // One entry per execution, when it settles, with how it ended. An
+      // `executing` entry recorded beforehand was never updated: every
+      // command and query was two entries, and the QueryBus is the busiest.
       return wrapMethodPreservingShape(
         original,
         ({ args, result, error, durationMs }: MethodOutcome) =>
           error === undefined
             ? this.record(kind, 'completed', args[0], { duration: durationMs, result })
             : this.record(kind, 'failed', args[0], { duration: durationMs, error }),
-        // Before it runs, so a command that never returns is still on the page.
-        (args): undefined => {
-          this.record(kind, 'executing', args[0]);
-        },
       );
     }
 

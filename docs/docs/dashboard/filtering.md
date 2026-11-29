@@ -146,7 +146,8 @@ Available on every list:
 - **Kinds** (`commandKinds`) - command, query, event: the CQRS bus it went
   through. An entry recorded before 0.21.0 has no kind and counts as a command
 - **Names** (`commandNames`) - Contains, against the command's name
-- **Statuses** (`commandStatuses`) - executing, completed, failed
+- **Statuses** (`commandStatuses`) - completed, failed (and executing, on entries
+  recorded before 0.21.0)
 
 ### Gate Filters
 
