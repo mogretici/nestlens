@@ -411,18 +411,21 @@ else:
 | --- | --- |
 | `token` (default) | `token_separators`, `tokenizer`, `tokenCount`, `token_count`, `tokens_count`, `drop_tokens_threshold`, `tokenExpiresAt`, `token_ttl` |
 | `password` (default) | `passwordless`, `passwordPolicy`, `password_min_length`, `passwordStrength` |
-| `ssn` (default), and any term under four letters | a name it is inside without ending a word: `className` |
+| `ssn` (default), and any term under four letters | a name it is inside without starting or ending a word: `className` |
 
 Every other name the substring rule masked is still masked: `accessToken`,
 `tokenString`, `privateKeyPem`, `passwordSalt`, `secretB64`, `secretary`,
-`newpassword`, `apiKeyHeader`, `ssnLast4`. A term you wrote yourself follows
+`newpassword`, `apiKeyHeader`, `ssnLast4`, and `ssnlast4`, `ssnnumber`,
+`cvvcode` and `cvvnumber`, where a short term starts the word. A term you wrote yourself follows
 the same rule; to mask a name it now leaves, write the name out.
 
 **Start being masked**, in the GraphQL tab only, are names the GraphQL watcher's
 whole-word rule left readable: a term followed by a word that is not a
 descriptive tail (`tokenString`, `tokenBudget`, `privateKeyPem`,
-`apiKeyHeader`), or written inside one word (`newpassword`, `mysecretkey`,
-`secretary`).
+`apiKeyHeader`), written inside one word (`newpassword`, `mysecretkey`,
+`secretary`), or a word a short term starts (`isPinned` under the default
+`pin`, which 0.10.0 had made readable). `shipping`, `spinner` and `topping`
+stay readable.
 
 Entries already stored keep what they were stored with.
 

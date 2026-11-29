@@ -118,7 +118,8 @@ describe('GraphQL entries from watcher to storage', () => {
     expect(feed.shippingAddress).toEqual({ city: 'Istanbul', postalCode: '34710' });
     expect(feed.shoppingCart).toEqual({ itemCount: 2, subtotal: 1299.9 });
     expect(feed.spinner).toBe(false);
-    expect(feed.isPinned).toBe(true);
+    // `pin` starts its second word: masked, as `ssnlast4` is under `ssn`.
+    expect(feed.isPinned).toBe('***REDACTED***');
     expect(feed.topping).toBeNull();
     // `secret` with a tail that says nothing about the value: masked.
     expect(feed.secretary).toBe('***REDACTED***');

@@ -74,7 +74,12 @@ describe('what a masking term covers', () => {
     ['authorization', 'proxy-authorization', true],
     ['cookie', 'set-cookie', true],
     ['pin', 'shipping', false],
-    ['pin', 'isPinned', false],
+    // A short term counts where it starts or ends a word: `isPinned` starts its
+    // second word with `pin` and is masked; `shipping` holds it mid-word.
+    ['pin', 'isPinned', true],
+    ['ssn', 'className', false],
+    ['ssn', 'ssnlast4', true],
+    ['cvv', 'cvvcode', true],
     ['pin', 'pinCode', true],
     ['internal*', 'internalNotes', true],
   ])('`%s` on %s: %s', (term, name, masked) => {

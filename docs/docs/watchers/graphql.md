@@ -423,8 +423,9 @@ By the rule every masking term in NestLens follows, described under
 a name is masked when it contains a term, unless what follows the term only
 describes the value — `tokenCount` and `passwordPolicy` stay readable,
 `tokenString` and `secretB64` do not. A term shorter than four letters counts
-only where it ends a word, so the default `pin` masks `pinCode` and leaves
-`shipping`, `spinner`, `topping` and `isPinned` readable. `apiToken`,
+only where it starts or ends a word, so the default `pin` masks `pinCode` and
+`userpin` and leaves `shipping`, `spinner` and `topping` readable; `isPinned`,
+whose second word starts with it, is masked. `apiToken`,
 `api_token` and `API-TOKEN` are one field written three ways, and the plural
 is the same field: `tokens` and `apiKeys` are masked by the singular terms.
 

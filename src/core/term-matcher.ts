@@ -22,9 +22,10 @@
  *
  * Where it is found: a term of four letters or more anywhere in the name, as
  * the substring rule found it; a shorter one — `pin`, `ssn`, `cvv` — only where
- * it ends a word (`pinCode`, `userpin`), because three letters turn up inside
- * unrelated words (`shipping`, `isPinned`, `className`) far more often than
- * they mark a field. When unsure, a name is masked.
+ * it starts or ends a word (`pinCode`, `userpin`, `ssnlast4`, `cvvcode`),
+ * because three letters turn up inside unrelated words (`shipping`, `spinner`,
+ * `className`) far more often than they mark a field. A word that merely starts
+ * with one — `isPinned` — is masked: when unsure, a name is masked.
  */
 
 /**
@@ -61,7 +62,7 @@ const DESCRIPTIVE_TAILS = new Set([
   'strength',
 ]);
 
-/** Terms shorter than this are only found where they end a word. */
+/** Terms shorter than this are only found where they start or end a word. */
 const ANYWHERE_FROM = 4;
 
 /**
@@ -132,7 +133,7 @@ function covers(name: string, terms: readonly string[], prefixes: readonly strin
       if (!joined.startsWith(term, at)) continue;
 
       const end = at + term.length;
-      if (term.length < ANYWHERE_FROM && !bounds.has(end)) continue;
+      if (term.length < ANYWHERE_FROM && !bounds.has(at) && !bounds.has(end)) continue;
       if (DESCRIPTIVE_TAILS.has(joined.slice(end))) {
         masks = false;
         break;

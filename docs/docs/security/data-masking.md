@@ -339,9 +339,10 @@ included: when unsure, a name is masked. A term also covers its plural, so
 `token` masks `tokens` and `tokens_count` is left readable.
 
 A term of four letters or more is found anywhere in a name. A shorter one —
-`pin`, `ssn`, `cvv`, `cvc` — only where it ends a word (`pinCode`, `userpin`):
-three letters turn up inside unrelated words, `shipping`, `isPinned` and
-`className`, far more often than they mark a field.
+`pin`, `ssn`, `cvv`, `cvc` — only where it starts or ends a word (`pinCode`,
+`userpin`, `ssnlast4`, `cvvcode`): three letters turn up inside unrelated words,
+`shipping`, `spinner` and `className`, far more often than they mark a field.
+The price is a word that merely starts with one: `isPinned` is masked.
 
 A term ending in `*` matches every name that starts with it — `internal*`
 masks `internalNotes` and `internal_ref` — for when breadth is what you want.

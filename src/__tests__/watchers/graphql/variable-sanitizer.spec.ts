@@ -63,7 +63,9 @@ describe('GraphQL variable sanitizer', () => {
      * `shipping`, `shopping`, `spinner`, `topping` and `isPinned` all contain
      * the letters of `pin` and `tokenCount` contains `token`. (`secretary`
      * contains `secret` with a tail that says nothing about the value, and is
-     * masked again since 0.21.0: when unsure, a name is masked.)
+     * masked again since 0.21.0: when unsure, a name is masked. So is
+     * `isPinned`, whose second word starts with `pin`: a short term counts
+     * where it starts a word, as `ssnlast4` and `cvvcode` need.)
      *
      * On a fashion payload that made the dashboard claim the API returned
      * `shippingAddress: '***'` when it had returned an address — which is worse
@@ -74,7 +76,6 @@ describe('GraphQL variable sanitizer', () => {
       'shipping',
       'shippingMethod',
       'spinner',
-      'isPinned',
       'tokenCount',
       'shoppingCart',
       'topping',
