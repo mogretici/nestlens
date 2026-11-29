@@ -78,10 +78,16 @@ That is enough to get a message in Slack whenever your application throws.
 The same failure usually fires many times in a row. Each webhook keeps a dedup
 key per entry and refuses to send again until `throttleMs` has passed:
 
-- **Exceptions** are keyed by name and message, so a repeating `TypeError` with
-  the same message is sent once a minute rather than once per request
-- **Everything else** is keyed by entry id, which means no deduplication in
-  practice — use `throttleMs: 0` to disable throttling explicitly
+- **Exceptions** are keyed by name, where they were thrown and message, with
+  the numbers, UUIDs, email addresses and URLs in it left out — so a repeating
+  `TypeError` is sent once a minute rather than once per request, whichever
+  order id it failed on
+- **Requests** are keyed by method, path and status
+- **Queries, logs, commands, gates and batches** are keyed by their family —
+  the same statement, the same message
+- **Everything else** is keyed by its type alone
+
+`throttleMs: 0` turns throttling off.
 
 ## Multiple destinations
 
@@ -149,6 +155,28 @@ jobs, schedules, mail and notifications, and error logs. A 4xx is deliberately
 not among them — a malformed query is the caller's mistake, and a webhook
 anyone with curl can ring is a pager anyone with curl can ring.
 
+On an HTTP route, what the client was answered decides, and one failed request
+is one alert:
+
+- **An exception an HTTP request ended in** carries the status the request was
+  answered with (`status` on the entry). Below 500 it is not a failure — a
+  `BadRequestException`, or a missing record your own exception filter answers
+  with a 404 — and it is still recorded, on the Exceptions page as before.
+- **The request and its exception are one failure.** Both are recorded, and
+  `'failures'` sends whichever arrives first — usually the exception, which
+  carries the message — and not the other.
+- **A handler that threw but was answered below 500** — a catch-all filter that
+  turns every error into a 422 — is recorded with `failed: true` and the
+  `ERROR` tag, and kept by `failures-only`, but does not page: the answer said
+  it was the caller's. To be paged for every exception, whatever was answered,
+  name the type: `events: ['exception']`.
+
+A list of types is taken as written: `['exception', 'request']` announces both
+entries of a failed request.
+
+The same holds on a GraphQL API: a failed operation's exceptions, one per error
+a resolver threw, and its `graphql` entry share the request's id and page once.
+
 For finer control — say, only exceptions from a specific route — use the
 [entry filter](/docs/advanced/filtering-entries) to drop entries before they
 reach the collector. Anything filtered out never triggers an alert.
@@ -159,6 +187,15 @@ records what a resolver threw as an `exception` entry beside the operation, so
 this webhook fires for it. A malformed query is not among them — nobody threw,
 the caller made the mistake, and a webhook anyone with curl can trigger is a
 pager anyone with curl can ring.
+
+`'failures'` reads the `status` that entry carries — what the error stands for,
+since a GraphQL response is a 200 however its fields failed: the error's
+`extensions.http.status`, an `HttpException`'s status, Apollo's
+`extensions.code` (`BAD_USER_INPUT` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`
+403, `NOT_FOUND` 404), else 500. A resolver's `UnauthorizedException`,
+`ForbiddenException`, `NotFoundException` or `BAD_USER_INPUT` does not page; a
+`TypeError` does. One request pages once however many of its resolvers fail —
+the first failure is sent, with its message.
 
 Adding `'graphql'` alerts on *every* operation rather than the failed ones;
 narrow it with a filter if that is what you want:

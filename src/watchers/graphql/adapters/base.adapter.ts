@@ -9,6 +9,7 @@ import { CollectorService } from '@/core';
 import { GraphQLPayload, MAX_RECORDED_ERRORS } from '@/types';
 import { ResolvedGraphQLConfig } from '../types';
 import { selectsIntrospection } from '../utils/query-parser';
+import { graphqlErrorStatus } from '../utils/error-status';
 import { assignKey } from '../../../core/safe-assign';
 import { createTermMatcher } from '../../../core/term-matcher';
 
@@ -162,6 +163,9 @@ export abstract class BaseGraphQLAdapter {
           // Where it happened, in the terms a GraphQL reader thinks in: the
           // operation, and the field path the error carries.
           context: ['GraphQL', operation.type, operation.name, path].filter(Boolean).join(' '),
+          // What the error stands for, as the response does not say: a
+          // resolver's refusal is answered 200 with the error in the body.
+          status: graphqlErrorStatus(error, original),
         },
         operation.requestId,
       );

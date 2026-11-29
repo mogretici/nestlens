@@ -88,6 +88,55 @@ If you see the warning, give NestLens an instance with `noeviction` or a
 database number of its own does not help, as memory is the instance's. See
 [Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
 
+### A failed request pages once, and a 4xx does not page
+
+On 0.21.0 a `'failures'` webhook sent two alerts for one HTTP 5xx — the
+request entry and the exception entry — and sent one for a
+`BadRequestException`, because every exception entry counted as a failure. An
+application with its own catch-all exception filter saw both start with 0.21.0,
+which records the exception past that filter; one without saw both on 0.20.3
+as well.
+
+An HTTP exception entry now carries `status`, the status its request was
+answered with, and `'failures'` reads it: below 500 is not a failure. A failed
+request and its exception are one failure, and the webhook sends whichever
+arrives first — usually the exception, with its message. What the client was
+answered decides: an error your own filter answers with a 404, such as a
+missing record, does not page, and neither does one a catch-all filter turns
+into a 422, though both are still recorded. A list of types is unchanged:
+`events: ['exception']` still pages for every exception. See
+[Choosing what to alert on](../configuration/alerting.md#choosing-what-to-alert-on).
+
+An HTTP exception the request watcher saw is now written once the answer is
+out, rather than as the filter is handed it, so that it carries that status.
+
+A GraphQL resolver's exception carries `status` too: what its error stands
+for, read the way 0.21.0 reads a failed subscription's — `extensions.http.status`,
+an `HttpException`'s status, Apollo's `extensions.code`, else 500. Under
+`'failures'` an `UnauthorizedException`, `ForbiddenException`,
+`NotFoundException` or `BAD_USER_INPUT` in a resolver no longer pages, and a
+`TypeError` still does. One request pages once however many of its resolvers
+fail; on 0.21.0 each distinct error paged, so an operation two of whose fields
+failed paged twice. A `filter` that dropped 4xx resolver exceptions to keep
+them off the pager can go; the Exceptions page still lists them.
+
+### A rate beside `failures-only` keeps what it picks
+
+`preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures
+and no request that worked: the preset's filter dropped every success,
+including the ones the rate had picked. The rate now keeps what it picks — one
+request in twenty, whole — and the failures on top. Without a rate of your own
+the preset records what it did. A `filter` of your own under the preset is now
+awaited when it answers with a promise; compared with `false` unawaited, a
+promise kept every entry.
+
+### A request whose caller left is recorded when it fails
+
+A request whose caller gave up before its handler threw was held about five
+seconds before it was recorded: the connection had closed before the watcher
+began waiting for the answer. It is recorded at once, with the status the
+exception carries, or 500.
+
 ## 0.20.3 → 0.21.0
 
 Most applications need nothing. Check these, in this order:

@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { NestLensModule } from '../nestlens.module';
 import { NESTLENS_CONFIG, NestLensConfig } from '../nestlens.config';
 import { Entry } from '../types';
+import { createSampler } from '../core/sampling';
 
 const provided = (config: NestLensConfig): NestLensConfig => {
   const dynamic = NestLensModule.forRoot(config);
@@ -36,6 +37,20 @@ const entry = (type: string, payload: Record<string, unknown>): Entry =>
 
 const keeps = (config: NestLensConfig, candidate: Entry): boolean =>
   provided(config).filter?.(candidate) === true;
+
+/** What the composed filter answers, awaited: an application's filter may be asynchronous. */
+const settles = async (config: NestLensConfig, candidate: Entry): Promise<boolean> =>
+  (await provided(config).filter?.(candidate)) === true;
+
+/** A request id the rate keeps, and one it does not, by the collector's own sampler. */
+const requestIds = (rate: number): { picked: string; passed: string } => {
+  const byRate = createSampler({ rate, always: [] });
+  const ids = Array.from({ length: 200 }, (_, index) => `request-${index}`);
+  const picked = ids.find((id) => byRate?.shouldRecord({ requestId: id } as Entry));
+  const passed = ids.find((id) => !byRate?.shouldRecord({ requestId: id } as Entry));
+  if (!picked || !passed) throw new Error(`no request ids on both sides of ${rate}`);
+  return { picked, passed };
+};
 
 const FAILURES: NestLensConfig = { preset: 'failures-only' };
 
@@ -95,6 +110,45 @@ describe('the failures-only preset', () => {
     });
   });
 
+  describe('a rate of the application’s own', () => {
+    // "One request in twenty, whole, plus everything that failed": the rate
+    // keeps what it picks, and the preset's narrowing applies to the rest.
+    const sampled: NestLensConfig = { ...FAILURES, sampling: { rate: 0.5 } };
+    const { picked, passed } = requestIds(0.5);
+    const succeeded = (requestId: string): Entry =>
+      ({ type: 'request', requestId, payload: { statusCode: 200 } }) as unknown as Entry;
+
+    it('keeps a request that worked when the rate picked it', () => {
+      expect(keeps(sampled, succeeded(picked))).toBe(true);
+    });
+
+    it('keeps every entry of the request the rate picked', () => {
+      const operation = {
+        type: 'graphql',
+        requestId: picked,
+        payload: { hasErrors: false, statusCode: 200 },
+      } as unknown as Entry;
+      expect(keeps(sampled, operation)).toBe(true);
+    });
+
+    it('leaves out a request that worked when the rate passed it over', () => {
+      expect(keeps(sampled, succeeded(passed))).toBe(false);
+    });
+
+    it('keeps a failure the rate passed over', () => {
+      const failed = {
+        type: 'request',
+        requestId: passed,
+        payload: { statusCode: 500 },
+      } as unknown as Entry;
+      expect(keeps(sampled, failed)).toBe(true);
+    });
+
+    it('keeps everything at a rate of one', () => {
+      expect(keeps({ ...FAILURES, sampling: { rate: 1 } }, succeeded(passed))).toBe(true);
+    });
+  });
+
   describe('a filter of the application’s own', () => {
     const mine: NestLensConfig = {
       ...FAILURES,
@@ -109,6 +163,27 @@ describe('the failures-only preset', () => {
 
     it('cannot bring back what the preset drops', () => {
       expect(keeps(mine, entry('request', { statusCode: 200, path: '/orders' }))).toBe(false);
+    });
+
+    it('is awaited when it answers asynchronously', async () => {
+      const later: NestLensConfig = { ...FAILURES, filter: async () => false };
+
+      expect(await settles(later, entry('request', { statusCode: 500 }))).toBe(false);
+      expect(await settles(later, entry('exception', { name: 'Error' }))).toBe(false);
+    });
+
+    it('is asked only about what the preset keeps', async () => {
+      const asked: Entry[] = [];
+      const counting: NestLensConfig = {
+        ...FAILURES,
+        filter: (candidate) => {
+          asked.push(candidate);
+          return true;
+        },
+      };
+
+      expect(await settles(counting, entry('request', { statusCode: 200 }))).toBe(false);
+      expect(asked).toEqual([]);
     });
   });
 

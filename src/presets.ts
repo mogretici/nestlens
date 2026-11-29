@@ -1,5 +1,7 @@
 import { Entry, EntryType } from './types';
 import { NestLensConfig } from './nestlens.config';
+import { rateKeeps } from './core/sampling';
+import { isThenable } from './core/thenable';
 
 /**
  * A configuration written out for a job people keep having to write themselves.
@@ -60,7 +62,6 @@ const isFailure = (entry: Entry): boolean => {
  */
 const FAILURES_ONLY: NestLensConfig = {
   sampling: { rate: 0, always: FAILURE_TYPES },
-  filter: isFailure,
   watchers: {
     graphql: { enabled: true, captureResponse: false, traceFieldResolvers: false },
   },
@@ -75,19 +76,41 @@ const PRESETS: Record<NestLensPreset, NestLensConfig> = {
  *
  * `filter` is the one that composes rather than replaces: an application that
  * writes its own filter under `failures-only` means "the failures, and this
- * too" — replacing the preset's would quietly record everything again.
+ * too" — replacing the preset's would quietly record everything again. It is
+ * asked only about what the preset keeps, and awaited when it answers with a
+ * promise: compared with `false` unawaited, a promise kept everything.
+ *
+ * A rate the application writes keeps what it picks. The preset's filter
+ * narrows the types `always` names to their failures, and it used to do so to
+ * the requests the rate had picked as well: `sampling: { rate: 0.05 }` beside
+ * the preset kept no request that worked, so the setting did nothing. Now the
+ * rate means what it means without a preset — one request in twenty, whole —
+ * and the failures are kept on top.
  */
 export const applyPreset = (config: NestLensConfig): NestLensConfig => {
   if (!config.preset) return config;
 
   const preset = PRESETS[config.preset];
+  const sampling = { ...preset.sampling, ...config.sampling };
+  const sampled = rateKeeps(sampling.rate ?? 1);
   const own = config.filter;
+
+  const kept = (entry: Entry): boolean => (sampled?.(entry) ?? true) || isFailure(entry);
+  const filter = own
+    ? (entry: Entry): boolean | Promise<boolean> => {
+        if (!kept(entry)) return false;
+        const answer = own(entry);
+        return isThenable(answer)
+          ? Promise.resolve(answer).then((value) => value !== false)
+          : answer !== false;
+      }
+    : kept;
 
   return {
     ...preset,
     ...config,
-    sampling: { ...preset.sampling, ...config.sampling },
-    filter: own ? (entry: Entry) => isFailure(entry) && own(entry) !== false : preset.filter,
+    sampling,
+    filter,
     watchers: {
       ...preset.watchers,
       ...config.watchers,

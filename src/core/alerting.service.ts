@@ -57,7 +57,12 @@ const announces = (events: AlertingEvents, entry: Entry): boolean => {
 const isFailure = (entry: Entry): boolean => {
   switch (entry.type) {
     case 'exception':
-      return true;
+      // What the HTTP request it ended was answered with, or what a GraphQL
+      // error stands for: an exception answered as the caller's mistake — a
+      // `BadRequestException`, a resolver's `UnauthorizedException`, a missing
+      // record the application's filter mapped to a 404 — is a 4xx like any
+      // other.
+      return (entry.payload.status ?? 500) >= 500;
     case 'graphql':
       return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
     case 'request':
@@ -73,6 +78,25 @@ const isFailure = (entry: Entry): boolean => {
       return false;
   }
 };
+
+/**
+ * The request a failure belongs to, for the entries that record one: an HTTP
+ * route's `request` and the `exception` it ended in, and a GraphQL
+ * operation's `graphql` entry and an `exception` per error its resolvers
+ * threw. They share the request's id.
+ */
+const RECORDS_A_REQUEST: ReadonlySet<EntryType> = new Set(['request', 'graphql', 'exception']);
+
+const failedRequestOf = (entry: Entry): string | undefined =>
+  RECORDS_A_REQUEST.has(entry.type) ? entry.requestId : undefined;
+
+/**
+ * How long a failed request is remembered as announced. Its entries are
+ * written a moment apart — an exception when it happens, a request or an
+ * operation when the buffer is next flushed — so this only has to outlast
+ * that.
+ */
+const FAILED_REQUEST_MEMORY_MS = 60_000;
 
 /** Concise, safe summary of an entry used to build webhook payloads. */
 interface AlertSummary {
@@ -112,6 +136,8 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
   private subscription?: Subscription;
   /** dedup key -> last sent timestamp (ms). */
   private readonly lastSent = new Map<string, number>();
+  /** webhook and failed HTTP request -> when it was first announced (ms). */
+  private readonly failedRequests = new Map<string, number>();
 
   constructor(
     private readonly collector: CollectorService,
@@ -149,9 +175,36 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
     await Promise.all(
       webhooks
         .filter((webhook) => announces(webhook.events ?? DEFAULT_EVENTS, entry))
+        .filter((webhook) => !this.isRequestAnnounced(webhook, webhooks.indexOf(webhook), entry))
         .filter((webhook) => !this.isThrottled(webhook, entry))
         .map((webhook) => this.send(webhook, webhooks.indexOf(webhook), entry)),
     );
+  }
+
+  /**
+   * Whether `'failures'` has already announced the request this entry
+   * records: one failed request is one failure, though its `request` and its
+   * `exception` are both failures, and so is an operation two of whose
+   * resolvers failed. Whichever arrives first is the one sent; an exception
+   * usually does, and carries the message. Remembered before the throttle is
+   * asked, so a request whose first failure the throttle held back is not
+   * sent for its second.
+   *
+   * A list of types is left as written: one that names both asked for both.
+   */
+  private isRequestAnnounced(webhook: AlertingWebhook, index: number, entry: Entry): boolean {
+    if (webhook.events !== 'failures') return false;
+    const requestId = failedRequestOf(entry);
+    if (requestId === undefined) return false;
+
+    const key = `${index}:${requestId}`;
+    const now = this.now();
+    const first = this.failedRequests.get(key);
+    if (first !== undefined && now - first < FAILED_REQUEST_MEMORY_MS) return true;
+
+    this.forgetExpired(this.failedRequests, now, FAILED_REQUEST_MEMORY_MS);
+    this.failedRequests.set(key, now);
+    return false;
   }
 
   private isThrottled(webhook: AlertingWebhook, entry: Entry): boolean {
@@ -165,37 +218,38 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
       return true;
     }
 
-    this.forgetExpired(now, throttleMs);
+    this.forgetExpired(this.lastSent, now, throttleMs);
     this.lastSent.set(key, now);
     return false;
   }
 
   /**
-   * Drops keys whose throttle window has closed.
+   * Drops keys whose window has closed — the throttle's, or a failed
+   * request's.
    *
    * A key past its window can never throttle anything again — the next alert
    * carrying it is sent regardless — so keeping it costs memory and buys
    * nothing. Only swept once the map is large, since walking it on every alert
    * would cost more than the keys do.
    */
-  private forgetExpired(now: number, throttleMs: number): void {
-    if (this.lastSent.size < MAX_THROTTLE_KEYS) {
+  private forgetExpired(keys: Map<string, number>, now: number, windowMs: number): void {
+    if (keys.size < MAX_THROTTLE_KEYS) {
       return;
     }
 
-    for (const [key, sentAt] of this.lastSent) {
-      if (now - sentAt >= throttleMs) {
-        this.lastSent.delete(key);
+    for (const [key, sentAt] of keys) {
+      if (now - sentAt >= windowMs) {
+        keys.delete(key);
       }
     }
 
     // Still full: every key is live, which means more distinct alerts are in
     // flight than the throttle can track. Drop the oldest rather than grow —
     // insertion order is age order, since a key is re-inserted when it is set.
-    while (this.lastSent.size >= MAX_THROTTLE_KEYS) {
-      const oldest = this.lastSent.keys().next();
+    while (keys.size >= MAX_THROTTLE_KEYS) {
+      const oldest = keys.keys().next();
       if (oldest.done) break;
-      this.lastSent.delete(oldest.value);
+      keys.delete(oldest.value);
     }
   }
 

@@ -12,6 +12,7 @@ The Exception Watcher captures unhandled exceptions and errors in your NestJS ap
 - Error message
 - Stack trace
 - HTTP status code (for HTTP exceptions)
+- The status the request was answered with (`status`)
 - Exception context: always `HTTP` (see [Context Types](#context-types))
 - Request information (method, URL, body)
 - Request correlation ID
@@ -69,6 +70,7 @@ interface ExceptionEntry {
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
     context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
+    status?: number;              // What the HTTP request was answered with
     cause?: {                     // What it replaced: the handler's error, mapped
       name: string;               // to this one before the filter, or its own cause
       message: string;
@@ -292,8 +294,15 @@ the mapped one. The entry is the mapped one, the exception the client was
 answered with, and the original is its `cause`, shown under **Caused By**. An
 exception that carries a `cause` of its own records that instead:
 `new BadGatewayException('…', { cause: error })`. With no NestLens filter
-reached, the entry is what the request watcher saw, recorded once the answer
-is out.
+reached, the entry is what the request watcher saw.
+
+`status` is the status the request was answered with: an exception the request
+watcher saw is recorded once the answer is out, whichever filter made it, and
+one only NestLens's filter saw once that filter has answered. When no answer
+went out — the caller left first, or a filter of yours had not answered within
+five seconds — it is the status the exception carries, or 500. A failures
+[alerting webhook](../configuration/alerting.md#choosing-what-to-alert-on)
+reads it: an exception answered below 500 does not page.
 
 NestLens's filter **never decides the answer**. When Nest hands it an exception,
 it records it and passes it to the filter Nest would have chosen had NestLens
@@ -383,7 +392,7 @@ recorded. The exception watcher switched off records neither.
 
 ## Immediate Collection
 
-Exception entries are collected immediately (not batched) because they're critical for debugging. This ensures exceptions are saved even if the application crashes shortly after.
+Exception entries are collected immediately (not batched) because they're critical for debugging. This ensures exceptions are saved even if the application crashes shortly after. An HTTP exception is written as soon as its answer is out, so that it carries the status that was sent.
 
 ## Related Watchers
 

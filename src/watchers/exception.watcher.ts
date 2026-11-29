@@ -20,6 +20,7 @@ import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { currentRequestId } from '../core/request-context';
 import { capturePayload } from './capture-payload';
 import { describeMessage } from './message-context';
+import { sentStatus } from './answered-status';
 
 /** What a microservice or gateway handler was handling when it threw. */
 export type ExceptionOrigin = NonNullable<ExceptionEntry['payload']['origin']>;
@@ -48,9 +49,16 @@ const recordedForRequest = new WeakMap<object, unknown>();
 
 /**
  * What the request watcher saw a handler, an interceptor or a pipe throw,
- * before any filter ran, and that is not recorded yet. See `noteHttp`.
+ * before any filter ran, and that is not recorded yet — with the exception a
+ * filter of NestLens's was handed in its place, once one has been. See
+ * `noteHttp`.
  */
-const notedForRequest = new WeakMap<object, unknown>();
+interface Noted {
+  readonly exception: unknown;
+  readonly replaced?: unknown;
+}
+
+const notedForRequest = new WeakMap<object, Noted>();
 
 /**
  * For a transport whose context is not an object — `undefined`, a string —
@@ -324,9 +332,14 @@ export class ExceptionWatcher
       throw exception;
     }
 
-    this.recordHttp(exception, request);
+    if (this.handOver(exception, request)) return this.answer(exception, host);
 
-    return this.answer(exception, host);
+    try {
+      return this.answer(exception, host);
+    } finally {
+      // After the answer, so the entry carries the status that went out.
+      this.recordHttp(exception, request, sentStatus(response));
+    }
   }
 
   /**
@@ -337,43 +350,62 @@ export class ExceptionWatcher
    * request watcher may map it to another exception — Nest's documentation
    * turns errors into a `BadGatewayException` — and the filter is then handed
    * that one, which is what the client is answered with. Recording both put
-   * two entries on one request. The filter records the exception it is handed
-   * with this one as its cause; if no filter of NestLens's is reached, the
-   * request watcher records this one once the answer is out
-   * ({@link settleHttp}).
+   * two entries on one request. The request watcher records one once the
+   * answer is out ({@link settleHttp}): the exception the filter was handed,
+   * with this one as its cause, or this one if no filter of NestLens's was
+   * reached — an application filter tried first took it.
    */
   noteHttp(exception: unknown, request: NestLensRequest): void {
     if (!this.config.enabled || recordedForRequest.has(request)) return;
-    notedForRequest.set(request, exception);
+    notedForRequest.set(request, { exception });
   }
 
   /**
-   * Records the exception the request watcher noted, if no filter of NestLens's
-   * recorded one for this request — an application filter tried first took
-   * it. Called once the request's answer is out.
+   * Records the exception noted for this request, with the status its answer
+   * went out with. Called by the request watcher once the answer is out, or
+   * once it has stopped waiting for one.
    */
-  settleHttp(request: NestLensRequest): void {
-    if (!notedForRequest.has(request)) return;
-
+  settleHttp(request: NestLensRequest, status: number): void {
     const noted = notedForRequest.get(request);
+    if (!noted) return;
+
     notedForRequest.delete(request);
-    this.recordHttpOnce(noted, request, undefined);
+    this.recordHttpOnce(noted.exception, request, noted.replaced, status);
   }
 
   /**
-   * Records an exception an HTTP request ended in: the one this filter is
-   * handed, which is what the client is answered with. Once per request —
-   * whatever the request watcher noted becomes its cause when it is another
-   * exception. A guard's or a middleware's exception reaches no interceptor,
-   * and is recorded only when it reaches this filter.
+   * Leaves the exception this filter was handed to the request watcher, when
+   * it noted one for the request: it is waiting for the answer, and records
+   * the exception with the status that went out. Whatever it noted becomes
+   * the cause when it is another exception.
    */
-  recordHttp(exception: unknown, request: NestLensRequest): void {
+  private handOver(exception: unknown, request: NestLensRequest): boolean {
     const noted = notedForRequest.get(request);
-    notedForRequest.delete(request);
-    this.recordHttpOnce(exception, request, noted === exception ? undefined : noted);
+    if (!noted) return false;
+
+    notedForRequest.set(request, {
+      exception,
+      replaced: noted.exception === exception ? undefined : noted.exception,
+    });
+    return true;
   }
 
-  private recordHttpOnce(exception: unknown, request: NestLensRequest, replaced: unknown): void {
+  /**
+   * Records an exception an HTTP request ended in that the request watcher
+   * did not see: a guard's or a middleware's, which reach no interceptor, or
+   * any with the request watcher off. `status` is what was answered, when the
+   * answer went out before this is called.
+   */
+  private recordHttp(exception: unknown, request: NestLensRequest, status?: number): void {
+    this.recordHttpOnce(exception, request, undefined, status);
+  }
+
+  private recordHttpOnce(
+    exception: unknown,
+    request: NestLensRequest,
+    replaced: unknown,
+    answered: number | undefined,
+  ): void {
     if (!this.config.enabled || recordedForRequest.has(request)) return;
 
     // Skip NestLens's own traffic — dashboard, API and event stream.
@@ -410,6 +442,9 @@ export class ExceptionWatcher
       stack: thrown.stack,
       code: this.getExceptionCode(exception),
       context: 'HTTP',
+      // What the client was answered with, or what it would have been: the
+      // value's own status, as Nest's default filter answers with it.
+      status: answered ?? thrown.status ?? 500,
       ...(described
         ? { cause: { name: described.name, message: described.message, stack: described.stack } }
         : {}),

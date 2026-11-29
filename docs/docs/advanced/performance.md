@@ -446,7 +446,21 @@ that throws does so before any interceptor runs, so NestLens's request watcher
 does not see it; with your filter ahead of NestLens's, that request is not
 recorded. Anything you write beside it wins — except
 `filter`, which composes: under a preset, a filter of your own means "the
-failures, and this too".
+failures, and this too", and may answer with a promise.
+
+A rate of your own keeps what it picks, as it does without the preset, and the
+failures are kept on top of it:
+
+```typescript
+NestLensModule.forRoot({
+  preset: 'failures-only',
+  // One request in twenty, whole, and every failure besides.
+  sampling: { rate: 0.05 },
+})
+```
+
+Before 0.21.1 the preset's filter dropped every request that worked, the ones
+the rate had picked included, so a rate written beside it kept nothing more.
 
 Measured with `npm run benchmark:load`, 32 concurrent connections:
 
