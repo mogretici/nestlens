@@ -176,6 +176,16 @@ export interface QueryWatcherConfig {
   /** N+1 detection. Default: on, with five runs taking 50 ms in all. */
   nPlusOne?: boolean | QueryNPlusOneConfig;
   /**
+   * Record the values each statement was run with — its parameters, or a
+   * MongoDB command's document. Default: in `development`, `local` and `test`
+   * (read from `authorization.environmentVariable`, as `explain` is), not
+   * elsewhere: values are user data, and OpenTelemetry's database
+   * conventions leave them out unless an operator opts in. The statement is
+   * recorded either way. Where they are recorded, a value bound to a column a
+   * `security.dataMasking.sensitiveParams` term names is masked.
+   */
+  captureParameters?: boolean;
+  /**
    * Let the dashboard and the API ask the database for a recorded SELECT's
    * plan (`EXPLAIN`, never `EXPLAIN ANALYZE`), on the connection that ran it.
    * Default: on in `development`, `local` and `test`; `false` turns it off.

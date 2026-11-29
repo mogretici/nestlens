@@ -235,6 +235,23 @@ describe('who may ask for a plan', () => {
       watchers: { request: true, query: { explain: { allowedEnvironments: ['production'] } } },
       authorization: { allowedEnvironments: ['production'] },
     });
+    const unrecordedId = await firstSelect(app);
+
+    // A plan of a statement with placeholders needs the values, and they are
+    // not recorded in production until captureParameters says so.
+    const missing = await request(app.getHttpServer())
+      .get(`${API}/queries/${unrecordedId}/explain`)
+      .expect(400);
+    expect(missing.body.error.message).toContain('watchers.query.captureParameters');
+    await app.close();
+
+    app = await boot({
+      watchers: {
+        request: true,
+        query: { explain: { allowedEnvironments: ['production'] }, captureParameters: true },
+      },
+      authorization: { allowedEnvironments: ['production'] },
+    });
     const allowedId = await firstSelect(app);
 
     await request(app.getHttpServer()).get(`${API}/queries/${allowedId}/explain`).expect(200);
