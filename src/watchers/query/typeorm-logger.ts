@@ -2,10 +2,15 @@ import type { TypeORMLoggerLike } from './types';
 import type { QueryHandler } from './typeorm-subscriber';
 
 /**
- * TypeORM Logger that records query errors and slow queries while delegating
- * every method to the user's pre-existing logger. Used as a safety net for
- * driver code paths that do not broadcast `afterQuery` (notably better-sqlite3
- * prepare-time failures).
+ * TypeORM Logger that reports query errors while delegating every method to
+ * the user's pre-existing logger. A safety net for drivers that do not
+ * broadcast a failure to `afterQuery` — TypeORM 0.3's better-sqlite3 driver
+ * broadcasts none — so it hands the failure on with the query runner, and the
+ * watcher records it only if no broadcast of the same failure follows.
+ *
+ * A slow query is not recorded here. `logQuerySlow` is called only on success,
+ * and every driver broadcasts a success to `afterQuery` right after it, with
+ * the same execution time; recording both put a slow query on the page twice.
  */
 export class NestLensTypeOrmLogger implements TypeORMLoggerLike {
   constructor(
@@ -19,14 +24,6 @@ export class NestLensTypeOrmLogger implements TypeORMLoggerLike {
   }
 
   logQuerySlow(time: number, query: string, parameters?: unknown[], queryRunner?: unknown): void {
-    this.handler({
-      query,
-      parameters,
-      duration: time,
-      source: 'typeorm',
-      connection: this.connectionName,
-      success: true,
-    });
     this.delegate?.logQuerySlow?.(time, query, parameters, queryRunner);
   }
 
@@ -36,15 +33,18 @@ export class NestLensTypeOrmLogger implements TypeORMLoggerLike {
     parameters?: unknown[],
     queryRunner?: unknown,
   ): void {
-    this.handler({
-      query,
-      parameters,
-      duration: 0,
-      source: 'typeorm',
-      connection: this.connectionName,
-      success: false,
-      error,
-    });
+    this.handler(
+      {
+        query,
+        parameters,
+        duration: 0,
+        source: 'typeorm',
+        connection: this.connectionName,
+        success: false,
+        error,
+      },
+      queryRunner,
+    );
     this.delegate?.logQueryError?.(error, query, parameters, queryRunner);
   }
 

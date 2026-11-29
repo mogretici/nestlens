@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { parseDate } from '../utils/date';
-import { Database, Zap } from 'lucide-react';
+import { Database, XCircle, Zap } from 'lucide-react';
 import { usePaginatedEntries } from '../hooks/usePaginatedEntries';
 import { useEntryFilters } from '../hooks/useEntryFilters';
 import { useRangeFilters } from '../hooks/useRangeFilters';
@@ -85,6 +85,12 @@ export default function QueriesPage() {
       minWidth: '300px',
       render: (entry) => (
         <div className="flex items-start space-x-2">
+          {entry.payload.error !== undefined && (
+            <XCircle
+              className="h-4 w-4 text-red-500 shrink-0 mt-0.5"
+              aria-label="Failed"
+            />
+          )}
           {entry.payload.slow && (
             <Zap className="h-4 w-4 text-yellow-500 shrink-0 mt-0.5" />
           )}

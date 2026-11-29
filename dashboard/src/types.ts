@@ -95,6 +95,8 @@ export interface QueryPayload {
   source?: string;
   connection?: string;
   stack?: string;
+  /** The driver's message, when the query failed; absent when it succeeded. */
+  error?: string;
 }
 
 export interface ExceptionPayload {

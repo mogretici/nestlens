@@ -196,6 +196,10 @@ export class TagService {
       tags.push('SLOW');
     }
 
+    if (payload.error !== undefined) {
+      tags.push('FAILED', 'ERROR');
+    }
+
     // Source tag (just the source name)
     if (payload.source) {
       tags.push(payload.source.toUpperCase());

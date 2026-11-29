@@ -21,6 +21,7 @@ import {
 } from './types';
 import { NestLensQuerySubscriber } from './typeorm-subscriber';
 import { NestLensTypeOrmLogger } from './typeorm-logger';
+import { OneRecordPerFailure } from './one-record-per-failure';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
@@ -367,20 +368,14 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     // Installed before the mark names this watcher, so a DataSource that
     // refuses the subscriber is not left marked as held by it.
-    const subscriber = new NestLensQuerySubscriber(
-      (data) => this.handleQuery(data),
-      connectionName,
-    );
+    const failures = new OneRecordPerFailure((data) => this.handleQuery(data));
+    const subscriber = new NestLensQuerySubscriber(failures.broadcast, connectionName);
     if (Array.isArray(ds.subscribers)) {
       ds.subscribers.push(subscriber as unknown);
     }
 
     const original = ds.logger;
-    const wrapped = new NestLensTypeOrmLogger(
-      (data) => this.handleQuery(data),
-      connectionName,
-      original,
-    );
+    const wrapped = new NestLensTypeOrmLogger(failures.logged, connectionName, original);
     try {
       (ds as { logger: TypeORMLoggerLike }).logger = wrapped;
     } catch {
@@ -641,6 +636,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       slow: isSlow,
       source: data.source,
       connection: data.connection,
+      ...(data.success === false ? { error: messageOf(data.error ?? 'The query failed') } : {}),
     };
 
     this.collector.collect('query', payload, data.requestId);

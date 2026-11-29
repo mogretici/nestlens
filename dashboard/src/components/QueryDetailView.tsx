@@ -62,15 +62,28 @@ export default function QueryDetailView({ entry }: QueryDetailViewProps) {
             <DetailRow
               label="Status"
               value={
-                payload.slow ? (
-                  <ClickableBadge listType="queries">
-                    SLOW
-                  </ClickableBadge>
+                payload.error !== undefined || payload.slow ? (
+                  <span className="flex flex-wrap gap-2">
+                    {payload.error !== undefined && (
+                      <ClickableBadge listType="queries">FAILED</ClickableBadge>
+                    )}
+                    {payload.slow && <ClickableBadge listType="queries">SLOW</ClickableBadge>}
+                  </span>
                 ) : (
                   <span className="text-gray-600 dark:text-gray-400">Normal</span>
                 )
               }
             />
+            {payload.error !== undefined && (
+              <DetailRow
+                label="Error"
+                value={
+                  <span className="font-mono text-sm text-red-600 dark:text-red-400 break-words">
+                    {payload.error}
+                  </span>
+                }
+              />
+            )}
           </dl>
         </div>
       </div>

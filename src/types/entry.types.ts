@@ -107,6 +107,8 @@ export interface QueryEntry extends BaseEntry {
     source?: string;
     /** The TypeORM `DataSource` name. Prisma queries carry none. */
     connection?: string;
+    /** The driver's message, when the query failed; absent when it succeeded. */
+    error?: string;
     /** Never set by the watcher; for a custom integration that has one to give. */
     stack?: string;
   };
