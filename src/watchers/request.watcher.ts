@@ -28,6 +28,7 @@ import { markStructure } from '../core/payload-structure';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { REQUEST_ID_HEADER } from './request-id-header';
 import { ReplayService } from '../core/replay/replay.service';
+import { answeredStatus } from './answered-status';
 
 /**
  * What a failed request records as its response. `name` is the exception's
@@ -52,61 +53,6 @@ const isFailure = (thrown: unknown): boolean => {
 
   const status = (exception as Pick<HttpException, 'getStatus'>).getStatus();
   return typeof status !== 'number' || status >= 500;
-};
-
-/** How long a failed request's answer is waited for before the thrown status is recorded. */
-const ANSWER_WAIT_MS = 5000;
-
-interface Answerable {
-  statusCode?: number;
-  headersSent?: boolean;
-  writableEnded?: boolean;
-  raw?: Answerable;
-  once?(event: 'finish' | 'close', listener: () => void): unknown;
-}
-
-/** A failed request's status, once its answer is out, and a way to stop waiting for it. */
-interface Answer {
-  readonly status: Promise<number>;
-  /** Settles `status` at once: the answered status if one went out, `fallback` if not. */
-  readonly now: () => void;
-}
-
-/**
- * The status a response went out with, once it has; `fallback` when no answer
- * went out — none within {@link ANSWER_WAIT_MS}, a connection closed first, or
- * {@link Answer.now} called before one did. Express hands the response itself,
- * Fastify a reply over it (`raw`).
- *
- * The status is read only once the headers are sent: before that it is the
- * 200 Node starts every response with, not an answer.
- */
-const answeredStatus = (response: unknown, fallback: number): Answer => {
-  const reply = response as Answerable | undefined;
-  const raw = reply?.raw ?? reply;
-  const read = (): number => {
-    const status = raw?.statusCode ?? reply?.statusCode;
-    return raw?.headersSent && typeof status === 'number' && status > 0 ? status : fallback;
-  };
-  if (!raw?.once) return { status: Promise.resolve(fallback), now: () => undefined };
-  if (raw.writableEnded) return { status: Promise.resolve(read()), now: () => undefined };
-
-  let settle!: () => void;
-  const status = new Promise<number>((resolve) => {
-    let settled = false;
-    settle = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(read());
-    };
-    const timer = setTimeout(settle, ANSWER_WAIT_MS);
-    timer.unref?.();
-    raw.once?.('finish', settle);
-    raw.once?.('close', settle);
-  });
-
-  return { status, now: settle };
 };
 
 @Injectable()
