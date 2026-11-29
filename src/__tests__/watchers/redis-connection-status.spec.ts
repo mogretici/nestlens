@@ -95,6 +95,19 @@ describe('the redis watcher', () => {
     expect((await statusWith(commands())).state).toBe('recording');
   });
 
+  it('takes its connection listeners off the client when the module closes', async () => {
+    const client = Object.assign(new EventEmitter(), commands(), { status: 'ready' });
+    const before = ['reconnecting', 'close', 'end', 'ready'].map((e) => client.listenerCount(e));
+    const watcher = await watcherWith(client);
+    expect(client.listenerCount('reconnecting')).toBe(before[0] + 1);
+
+    watcher.onModuleDestroy();
+
+    expect(['reconnecting', 'close', 'end', 'ready'].map((e) => client.listenerCount(e))).toEqual(
+      before,
+    );
+  });
+
   describe('with a real ioredis client at an address that drops packets', () => {
     let client: Redis | undefined;
     afterEach(() => client?.disconnect());
