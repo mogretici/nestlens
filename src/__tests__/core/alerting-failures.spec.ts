@@ -47,6 +47,16 @@ const entry = (type: string, payload: Record<string, unknown>, id = 1): Entry =>
 describe("events: 'failures'", () => {
   it.each([
     ['an exception', entry('exception', { name: 'Error', message: 'boom' }), true],
+    [
+      'an exception a request was answered with a 5xx for',
+      entry('exception', { name: 'Error', message: 'boom', status: 503 }),
+      true,
+    ],
+    [
+      'an exception a request was answered with a 4xx for',
+      entry('exception', { name: 'BadRequestException', message: 'Bad Request', status: 400 }),
+      false,
+    ],
     ['a request that failed', entry('request', { statusCode: 503, path: '/a' }), true],
     ['an operation that failed', entry('graphql', { hasErrors: true, statusCode: 500 }), true],
     ['a job that failed', entry('job', { status: 'failed', name: 'email' }), true],
@@ -93,5 +103,112 @@ describe("events: 'failures'", () => {
     global.fetch = original;
 
     expect(posted).toEqual([WEBHOOK]);
+  });
+});
+
+/**
+ * A failed HTTP request is recorded twice — its `request` entry and the
+ * `exception` it ended in — and both are failures. Announced one each, every
+ * 5xx paged twice.
+ */
+describe("events: 'failures', for an HTTP request that failed", () => {
+  const failedRequest = (requestId: string, id: number): Entry =>
+    ({
+      id,
+      type: 'request',
+      requestId,
+      payload: { method: 'GET', path: '/orders', statusCode: 500 },
+    }) as unknown as Entry;
+  const itsException = (requestId: string, id: number, message = 'boom'): Entry =>
+    ({
+      id,
+      type: 'exception',
+      requestId,
+      payload: {
+        name: 'Error',
+        message,
+        status: 500,
+        context: 'HTTP',
+        request: { method: 'GET', url: '/orders' },
+      },
+    }) as unknown as Entry;
+
+  const posted = async (
+    entries: Entry[],
+    events: AlertingEvents = 'failures',
+    throttleMs = 0,
+  ): Promise<string[]> => {
+    const bodies: string[] = [];
+    const original = global.fetch;
+    global.fetch = (async (_url: string, init: { body: string }) => {
+      bodies.push(init.body);
+      return { ok: true, status: 200 } as Response;
+    }) as unknown as typeof fetch;
+
+    const stream = new Subject<Entry>();
+    const service = new AlertingService(
+      { entryStream$: stream.asObservable() } as unknown as CollectorService,
+      {
+        alerting: { enabled: true, webhooks: [{ url: WEBHOOK, events, throttleMs }] },
+      } as unknown as NestLensConfig,
+    );
+
+    service.onModuleInit();
+    for (const candidate of entries) stream.next(candidate);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    service.onModuleDestroy();
+    global.fetch = original;
+
+    return bodies;
+  };
+
+  it('is announced once, by its exception, when that arrives first', async () => {
+    const bodies = await posted([itsException('r1', 1), failedRequest('r1', 2)]);
+
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]).event).toBe('exception');
+  });
+
+  it('is announced once when its request arrives first', async () => {
+    expect(await posted([failedRequest('r1', 1), itsException('r1', 2)])).toHaveLength(1);
+  });
+
+  it('is still one failure when the throttle held its exception back', async () => {
+    const bodies = await posted(
+      [
+        itsException('r1', 1),
+        failedRequest('r1', 2),
+        itsException('r2', 3),
+        failedRequest('r2', 4),
+      ],
+      'failures',
+      60_000,
+    );
+
+    expect(bodies).toHaveLength(1);
+  });
+
+  it('announces two requests that failed apart', async () => {
+    const bodies = await posted([
+      itsException('r1', 1),
+      failedRequest('r1', 2),
+      itsException('r2', 3, 'other'),
+      failedRequest('r2', 4),
+    ]);
+
+    expect(bodies).toHaveLength(2);
+  });
+
+  it('announces a request whose exception was never recorded', async () => {
+    expect(await posted([failedRequest('r1', 1)])).toHaveLength(1);
+  });
+
+  it('leaves a list that names both types announcing both', async () => {
+    const bodies = await posted(
+      [itsException('r1', 1), failedRequest('r1', 2)],
+      ['exception', 'request'],
+    );
+
+    expect(bodies).toHaveLength(2);
   });
 });

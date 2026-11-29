@@ -155,6 +155,12 @@ export interface ExceptionEntry extends BaseEntry {
     code?: string | number;
     context?: string;
     /**
+     * The status the HTTP request this exception ended was answered with, or
+     * the status it would have been answered with when no answer went out —
+     * its caller left first. Absent outside an HTTP request.
+     */
+    status?: number;
+    /**
      * What this exception replaced, when something between the handler and
      * the filter mapped one error to another — an interceptor's
      * `catchError(() => throwError(() => new BadGatewayException()))` — or its

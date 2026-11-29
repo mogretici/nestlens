@@ -199,6 +199,8 @@ export interface ExceptionPayload {
   stack?: string;
   code?: string | number;
   context?: string;
+  /** The status the HTTP request this exception ended was answered with. */
+  status?: number;
   /** What this exception replaced: the handler's error, mapped to this one before the filter. */
   cause?: {
     name: string;

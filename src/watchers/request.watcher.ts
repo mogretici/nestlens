@@ -250,8 +250,9 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           try {
             const statusCode = await answer.status;
             // The answer is out, so a filter of NestLens's has run if it was
-            // going to: what it did not record, the noted exception is.
-            this.exceptions?.settleHttp(request);
+            // going to: the exception it was handed, or the one noted when
+            // none was, is recorded with the status that went out.
+            this.exceptions?.settleHttp(request, statusCode);
 
             // Capture response headers (Telescope-like)
             const responseHeaders = this.captureResponseHeaders(response);
