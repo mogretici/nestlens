@@ -142,3 +142,36 @@ describe('describeThrown without a configuration', () => {
     );
   });
 });
+
+describe('a thrown class instance, described', () => {
+  class Rejection {
+    constructor(
+      readonly reason: string,
+      readonly password: string,
+    ) {}
+  }
+
+  class Session {
+    toJSON(): Record<string, unknown> {
+      return { user: 'ada', token: 'hunter8' };
+    }
+  }
+
+  it('masks its own keys, as a plain object', () => {
+    expect(describeThrown(new Rejection('locked', 'hunter9')).message).toBe(
+      '{"reason":"locked","password":"***REDACTED***"}',
+    );
+  });
+
+  it('masks what its toJSON returns', () => {
+    expect(describeThrown(new Session()).message).toBe('{"user":"ada","token":"***REDACTED***"}');
+  });
+
+  it('still describes a cyclic value without throwing', () => {
+    const cyclic: Record<string, unknown> = { password: 'hunter10' };
+    cyclic.self = cyclic;
+
+    const described = describeThrown(cyclic);
+    expect(described.message).not.toContain('hunter10');
+  });
+});

@@ -98,11 +98,10 @@ export const thrownMaskingFor = (config: NestLensConfig | undefined): ThrownMask
   return masking;
 };
 
-/** A copy of a thrown value with every key a term covers masked, at any depth. */
+/** A copy of a thrown value's JSON form with every key a term covers masked, at any depth. */
 const maskKeys = (value: unknown, masking: ThrownMasking, seen: Set<object>): unknown => {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
-  // An Error, a Date and the rest render through their own `toJSON` or not at
-  // all; only plain data is walked.
+  // Called on a value's JSON form, which is plain data throughout.
   const prototype = Object.getPrototypeOf(value) as object | null;
   const plain = Array.isArray(value) || prototype === Object.prototype || prototype === null;
   if (!plain) return value;
@@ -124,12 +123,19 @@ const maskKeys = (value: unknown, masking: ThrownMasking, seen: Set<object>): un
 /** A bare object rendered as its contents rather than as `[object Object]`. */
 function describeObject(value: Record<string, unknown>, masking: ThrownMasking): string {
   try {
-    const json = JSON.stringify(maskKeys(value, masking, new Set()));
+    // Serialised first, then masked: a class instance, and whatever a
+    // `toJSON` returns, render as plain data, which is what masking walks.
+    // Walking the value itself passed a class instance through untouched.
+    const serialised = JSON.stringify(value);
+    if (serialised === undefined) return describeValue(value);
+
+    const json = JSON.stringify(maskKeys(JSON.parse(serialised), masking, new Set()));
     if (json && json !== '{}') {
       return json.length > 500 ? `${json.slice(0, 500)}…` : json;
     }
   } catch {
-    // Cyclic, or a `toJSON` that throws. Fall back to what `String` makes of it.
+    // Cyclic, a bigint, or a `toJSON` that throws. Fall back to what `String`
+    // makes of it, which carries none of its contents.
   }
 
   return describeValue(value);
