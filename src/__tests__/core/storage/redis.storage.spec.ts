@@ -446,10 +446,10 @@ describe('RedisStorage', () => {
       expect(stats.byType.exception).toBe(1);
     });
 
-    it('leaves out a type nothing was recorded under', async () => {
+    it('counts a type nothing was recorded under as 0', async () => {
       await save(storage, request('/a'));
 
-      expect(await storage.getStats().then((s) => s.byType.job)).toBeUndefined();
+      expect(await storage.getStats().then((s) => s.byType.job)).toBe(0);
     });
   });
 

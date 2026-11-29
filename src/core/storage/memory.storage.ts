@@ -16,6 +16,7 @@ import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { MemoryStorageConfig } from '../../nestlens.config';
 import { InternalLogger } from '../internal-logger';
+import { countsOfEveryType } from './type-counts';
 
 /**
  * In-memory storage implementation for NestLens.
@@ -277,7 +278,7 @@ export class MemoryStorage implements StorageInterface, OnModuleDestroy {
 
   async getStats(): Promise<EntryStats> {
     const entries = Array.from(this.entries.values());
-    const byType: Record<EntryType, number> = {} as Record<EntryType, number>;
+    const byType = countsOfEveryType();
 
     for (const entry of entries) {
       byType[entry.type] = (byType[entry.type] || 0) + 1;
@@ -314,7 +315,7 @@ export class MemoryStorage implements StorageInterface, OnModuleDestroy {
 
   async getStorageStats(): Promise<StorageStats> {
     const entries = Array.from(this.entries.values());
-    const byType: Record<EntryType, number> = {} as Record<EntryType, number>;
+    const byType = countsOfEveryType();
 
     for (const entry of entries) {
       byType[entry.type] = (byType[entry.type] || 0) + 1;

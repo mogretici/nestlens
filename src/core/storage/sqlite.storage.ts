@@ -19,6 +19,7 @@ import { normalizeTag } from './tag-normalization';
 import { serializePayload } from './serialize-payload';
 import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
 import { InternalLogger } from '../internal-logger';
+import { countsOfEveryType } from './type-counts';
 
 /**
  * Database row type for nestlens_entries table
@@ -636,13 +637,10 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       GROUP BY type
     `);
     const byTypeRows = byTypeStmt.all() as TypeCountRow[];
-    const byType = byTypeRows.reduce(
-      (acc, row) => {
-        acc[row.type] = row.count;
-        return acc;
-      },
-      {} as Record<EntryType, number>,
-    );
+    const byType = byTypeRows.reduce((acc, row) => {
+      acc[row.type] = row.count;
+      return acc;
+    }, countsOfEveryType());
 
     return {
       total: aggregateRow.total ?? 0,
@@ -1404,13 +1402,10 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       GROUP BY type
     `);
     const byTypeRows = byTypeStmt.all() as TypeCountRow[];
-    const byType = byTypeRows.reduce(
-      (acc, row) => {
-        acc[row.type] = row.count;
-        return acc;
-      },
-      {} as Record<EntryType, number>,
-    );
+    const byType = byTypeRows.reduce((acc, row) => {
+      acc[row.type] = row.count;
+      return acc;
+    }, countsOfEveryType());
 
     const oldestStmt = this.db.prepare(
       'SELECT created_at FROM nestlens_entries ORDER BY id ASC LIMIT 1',

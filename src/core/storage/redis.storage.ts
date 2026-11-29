@@ -20,6 +20,7 @@ import { RedisStorageConfig } from '../../nestlens.config';
 import { serializePayload } from './serialize-payload';
 import { withDatabase } from './redis-url';
 import { InternalLogger } from '../internal-logger';
+import { countsOfEveryType } from './type-counts';
 
 /**
  * Redis storage implementation for NestLens.
@@ -870,7 +871,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     }
 
     const results = (await reader.exec()) ?? [];
-    const byType: Record<EntryType, number> = {} as Record<EntryType, number>;
+    const byType = countsOfEveryType();
     let total = 0;
 
     types.forEach((type, index) => {
