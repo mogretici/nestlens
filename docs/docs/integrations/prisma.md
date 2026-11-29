@@ -89,6 +89,33 @@ not the statement, and the `query` event carries no outcome. So on Prisma 6.14
 to 6.19 a failed statement also appears as its SQL, without the error, beside
 the failed operation; on Prisma 7 only the operation appears.
 
+#### Clients built with `$extends`
+
+Nothing to add. A client built with `$extends` — once or many times, held by a
+provider, or returned from a service's constructor — is recorded through the
+client it was built from, which has the query log:
+
+```typescript
+@Injectable()
+export class BackendPrismaService {
+  constructor() {
+    const base = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    // The provider Nest holds is this extended client; its queries are recorded.
+    return base.$extends(softDelete).$extends(auditLog) as unknown as BackendPrismaService;
+  }
+}
+```
+
+An extended client hides `$on` and `$use`, but every extended client reaches
+the client it was built from as `_originalClient` — measured on Prisma 6.19.3
+and 7.10.1 — and that client's `query` and `error` events carry the extended
+client's queries. The base and each of its extensions resolve to that one
+client, so a query is recorded once however many of them are providers. The
+query log option goes on the base client's constructor, as above; without it
+NestLens says so at startup with the line to add. OpenTelemetry's
+`@prisma/instrumentation` is not touched: NestLens listens to the log events,
+not to Prisma's tracing.
+
 ### Prisma 6.13 and earlier
 
 Nothing to set up: the watcher installs a `$use` middleware and records each

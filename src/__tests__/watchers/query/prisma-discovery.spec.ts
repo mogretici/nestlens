@@ -219,6 +219,41 @@ describe('a Prisma 6.14+ or 7 client, which has no $use', () => {
     expect(JSON.stringify(recorded)).not.toContain('hunter2');
   });
 
+  // A client built with $extends has neither $on nor $use (Prisma hides
+  // them), so it was not recognised and its queries went unrecorded — the
+  // production case: a service whose constructor returns
+  // `base.$extends(a).$extends(b)`. Every extended client of 6.19.3 and 7.10.1
+  // reaches the client it was built from as `_originalClient`, which shares
+  // the engine; its events carry the extended client's queries.
+  const extendedFrom = (base: ReturnType<typeof prismaSixClient>['client']) => ({
+    $extends: () => ({}),
+    $on: undefined,
+    $use: undefined,
+    _originalClient: base,
+  });
+
+  it('records the queries of a client built with $extends, through the client it extends', async () => {
+    const prisma = prismaSixClient(true);
+    const { recorded } = await build([extendedFrom(extendedFrom(prisma.client) as never)]);
+
+    prisma.emit({
+      query: 'SELECT 1',
+      params: '[]',
+      duration: 2,
+      target: 'quaint::connector::metrics',
+    });
+
+    expect(recorded).toEqual([expect.objectContaining({ query: 'SELECT 1', source: 'prisma' })]);
+  });
+
+  it('subscribes once when the base and an extended client are both providers', async () => {
+    const prisma = prismaSixClient(true);
+
+    await build([prisma.client, extendedFrom(prisma.client), extendedFrom(prisma.client)]);
+
+    expect(prisma.count()).toBe(1);
+  });
+
   it('is subscribed to once however many providers hold it', async () => {
     const prisma = prismaSixClient(true);
 

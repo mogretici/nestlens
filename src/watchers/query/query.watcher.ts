@@ -12,7 +12,7 @@ import { NestLensConfig, NESTLENS_CONFIG, QueryWatcherConfig } from '../../nestl
 import { QueryEntry } from '../../types';
 import {
   isLikelyTypeORMDataSource,
-  isPrismaClient,
+  prismaBaseOf,
   PrismaClient,
   PrismaMiddlewareParams,
   PrismaLogEvent,
@@ -446,8 +446,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
       let unlogged = 0;
       const clients = this.discoverPrismaClients();
-      const globalPrisma = (global as Record<string, unknown>)['prisma'];
-      if (isPrismaClient(globalPrisma) && !clients.includes(globalPrisma)) {
+      const globalPrisma = prismaBaseOf((global as Record<string, unknown>)['prisma']);
+      if (globalPrisma && !clients.includes(globalPrisma)) {
         clients.push(globalPrisma);
       }
 
@@ -503,16 +503,13 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const clients: PrismaClient[] = [];
 
     for (const wrapper of this.discoveryService.getProviders()) {
-      const instance = wrapper.instance as unknown;
+      // A client built with `$extends` is recorded through the client it was
+      // built from, so the base and every extension of it are one client.
+      const client = prismaBaseOf(wrapper.instance as unknown);
 
-      if (
-        instance &&
-        typeof instance === 'object' &&
-        !seen.has(instance as object) &&
-        isPrismaClient(instance)
-      ) {
-        seen.add(instance as object);
-        clients.push(instance);
+      if (client && !seen.has(client as object)) {
+        seen.add(client as object);
+        clients.push(client);
       }
     }
 

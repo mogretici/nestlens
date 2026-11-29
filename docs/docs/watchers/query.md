@@ -113,8 +113,10 @@ export class UserService {
 
 ### Prisma Integration
 
-At bootstrap the watcher attaches to every provider that is a Prisma client,
-and to `globalThis.prisma` if there is one. On Prisma 6.14 and later, 7 included, the
+At bootstrap the watcher attaches to every provider that is a Prisma client —
+a client built with `$extends` included, through the client it was built from
+([details](../integrations/prisma.md#clients-built-with-extends)) — and to
+`globalThis.prisma` if there is one. On Prisma 6.14 and later, 7 included, the
 client has to be built with query logging, and is then recorded as SQL; on
 Prisma 6.13 and earlier there is nothing to set up, and operations are recorded
 by name.
