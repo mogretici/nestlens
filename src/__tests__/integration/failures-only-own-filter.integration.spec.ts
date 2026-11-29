@@ -11,10 +11,10 @@
  * answered it, and is kept — with the status the filter answered, which the
  * request watcher used to replace with the thrown value's.
  *
- * A guard that throws does so before any interceptor runs, so the request
- * watcher never sees that request; with the application's filter ahead of
- * NestLens's, nothing records it. That is the exception filter's chain, not
- * the preset's.
+ * A guard or a middleware that throws does so before any interceptor runs,
+ * so the request watcher never sees that request; with the application's
+ * filter ahead of NestLens's, nothing records it. A pipe runs inside the
+ * handler the interceptors wrap, and is seen.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import 'reflect-metadata';
@@ -26,7 +26,10 @@ import {
   ExceptionFilter,
   Get,
   INestApplication,
+  Injectable,
   Module,
+  Param,
+  PipeTransform,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
@@ -47,6 +50,14 @@ class AllExceptionsFilter implements ExceptionFilter {
   }
 }
 
+/** A pipe that fails the way a broken one does: not with an HttpException. */
+@Injectable()
+class RefusingPipe implements PipeTransform {
+  transform(): never {
+    throw new Error('the catalogue lookup failed');
+  }
+}
+
 @Controller('shop')
 class ShopController {
   @Get('ok')
@@ -62,6 +73,11 @@ class ShopController {
   @Get('bad-request')
   badRequest(): never {
     throw new BadRequestException('sku is required');
+  }
+
+  @Get('piped/:sku')
+  piped(@Param('sku', RefusingPipe) sku: string): string {
+    return sku;
   }
 }
 
@@ -99,6 +115,13 @@ describe('failures-only under an application catch-all filter', () => {
     await request(app.getHttpServer()).get('/shop/throws').expect(422);
 
     const [entry] = await kept('/shop/throws');
+    expect(entry?.payload).toMatchObject({ statusCode: 422, failed: true });
+  });
+
+  it('keeps a request a pipe failed: pipes run inside the interceptors', async () => {
+    await request(app.getHttpServer()).get('/shop/piped/42').expect(422);
+
+    const [entry] = await kept('/shop/piped/42');
     expect(entry?.payload).toMatchObject({ statusCode: 422, failed: true });
   });
 

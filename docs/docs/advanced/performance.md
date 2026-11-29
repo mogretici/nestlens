@@ -439,11 +439,12 @@ that narrows those types to their failures, and turns off GraphQL response
 capture and resolver tracing. A request is a failure when it answered 5xx, or
 when its handler threw anything but an `HttpException` below 500 — whatever
 your own exception filter answered: a catch-all `@Catch()` that turns every
-error into a 422 is ahead of NestLens's exception watcher, and the request
-entry, with `failed: true`, is then the only record. A deliberate 4xx is not
-kept. A guard or a pipe that throws does so before any interceptor runs, so
-NestLens's request watcher does not see it; with your filter ahead of
-NestLens's, that request is not recorded. Anything you write beside it wins — except
+error into a 422 is kept, with `failed: true`, and so is its exception. A
+deliberate 4xx is not kept. A pipe runs inside the handler the interceptors
+wrap, so what it throws is seen like the handler's. A guard or a middleware
+that throws does so before any interceptor runs, so NestLens's request watcher
+does not see it; with your filter ahead of NestLens's, that request is not
+recorded. Anything you write beside it wins — except
 `filter`, which composes: under a preset, a filter of your own means "the
 failures, and this too".
 
