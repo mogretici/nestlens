@@ -327,7 +327,10 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
               ...replayOf,
             };
 
-            this.collector.collect('request', payload, requestId);
+            // Awaited inside the hold: `collect` buffers the entry only after
+            // an async `filter` has answered, and the final flush must not
+            // run before it has.
+            await this.collector.collect('request', payload, requestId);
           } finally {
             completed();
           }

@@ -14,6 +14,7 @@ import { ArgumentsHost, Catch, Controller, ExceptionFilter, Get, Module } from '
 import { APP_FILTER, NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { NestLensModule } from '../../nestlens.module';
+import { NestLensConfig } from '../../nestlens.config';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
 import { Entry, RequestEntry } from '../../types';
 
@@ -36,35 +37,60 @@ class SlowController {
   }
 }
 
-@Module({
-  imports: [NestLensModule.forRoot({ enabled: true })],
-  controllers: [SlowController],
-  providers: [{ provide: APP_FILTER, useClass: SlowFilter }],
-})
-class AppModule {}
+const appModule = (config: NestLensConfig) => {
+  @Module({
+    imports: [NestLensModule.forRoot(config)],
+    controllers: [SlowController],
+    providers: [{ provide: APP_FILTER, useClass: SlowFilter }],
+  })
+  class AppModule {}
+
+  return AppModule;
+};
+
+const CONFIGS: [string, NestLensConfig][] = [
+  ['with no filter', { enabled: true }],
+  [
+    // `collect` buffers an entry only after an async `filter` has answered, so
+    // the hold has to last until it has.
+    'with an async filter',
+    {
+      enabled: true,
+      filter: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return true;
+      },
+    },
+  ],
+];
 
 describe('a failed request at shutdown', () => {
   vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
-  it('is written by the final flush, at the thrown status', async () => {
-    const app = await NestFactory.create(AppModule, new ExpressAdapter(), { logger: false });
-    await app.listen(0, '127.0.0.1');
-    const storage = app.get<StorageInterface>(STORAGE);
-    const saved: Entry[] = [];
-    const saveBatch = storage.saveBatch.bind(storage);
-    vi.spyOn(storage, 'saveBatch').mockImplementation(async (entries) => {
-      saved.push(...entries);
-      return saveBatch(entries);
-    });
+  it.each(CONFIGS)(
+    'is written by the final flush, at the thrown status, %s',
+    async (_name, config) => {
+      const app = await NestFactory.create(appModule(config), new ExpressAdapter(), {
+        logger: false,
+      });
+      await app.listen(0, '127.0.0.1');
+      const storage = app.get<StorageInterface>(STORAGE);
+      const saved: Entry[] = [];
+      const saveBatch = storage.saveBatch.bind(storage);
+      vi.spyOn(storage, 'saveBatch').mockImplementation(async (entries) => {
+        saved.push(...entries);
+        return saveBatch(entries);
+      });
 
-    const answer = fetch(`${await app.getUrl()}/slow`).catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await app.close();
-    await answer;
+      const answer = fetch(`${await app.getUrl()}/slow`).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await app.close();
+      await answer;
 
-    const requests = saved.filter((entry): entry is RequestEntry => entry.type === 'request');
-    expect(requests).toHaveLength(1);
-    // Not answered yet when the flush ran: the status the handler threw.
-    expect(requests[0].payload).toMatchObject({ path: '/slow', statusCode: 500, failed: true });
-  });
+      const requests = saved.filter((entry): entry is RequestEntry => entry.type === 'request');
+      expect(requests).toHaveLength(1);
+      // Not answered yet when the flush ran: the status the handler threw.
+      expect(requests[0].payload).toMatchObject({ path: '/slow', statusCode: 500, failed: true });
+    },
+  );
 });
