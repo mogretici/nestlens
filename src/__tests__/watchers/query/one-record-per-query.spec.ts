@@ -131,19 +131,21 @@ const CASES: Case[] = [
   ],
 
   // postgres, oracle, sap, mssql, spanner, the mobile drivers: ok [slow] | error [failed]
-  ['broadcast first: a slow success', 'postgres', [['ok', 'slow']], ['ok 1500']],
+  // A broadcast-first driver hands the broadcast and logQuerySlow the same
+  // time; the broadcast's is kept (here 40, to tell them apart).
+  ['broadcast first: a slow success', 'postgres', [['ok', 'slow']], ['ok 40']],
   ['broadcast first: a failure', 'postgres', [['error', 'failed']], ['failed 0']],
   [
     'broadcast first: two successes, the first slow',
     'oracle',
     [['ok', 'slow', 'ok']],
-    ['ok 1500', 'ok 40'],
+    ['ok 40', 'ok 40'],
   ],
   [
     'broadcast first: a failure, then a slow success',
     'sap',
     [['error', 'failed', 'ok', 'slow']],
-    ['failed 0', 'ok 1500'],
+    ['failed 0', 'ok 40'],
   ],
   ['spanner updateDDL: a lone slow', 'spanner', [['slow']], ['ok 1500']],
   ['spanner updateDDL: a lone error', 'spanner', [['error']], ['failed 0']],
@@ -157,7 +159,7 @@ const CASES: Case[] = [
 
   // A driver this does not know: every shape is accepted.
   ['unknown driver: slow then ok', 'some-new-driver', [['slow', 'ok']], ['ok 1500']],
-  ['unknown driver: ok then slow', 'some-new-driver', [['ok', 'slow']], ['ok 1500']],
+  ['unknown driver: ok then slow', 'some-new-driver', [['ok', 'slow']], ['ok 40']],
   [
     'unknown driver: a slow failure',
     'some-new-driver',
@@ -168,6 +170,8 @@ const CASES: Case[] = [
 
 describe('one record per TypeORM query execution', () => {
   it.each(CASES)('%s', async (_name, driver, turns, expected) => {
-    expect(await read(driver, turns)).toEqual(expected);
+    // Which record comes first is not part of the contract: a broadcast is
+    // recorded at once, a logger report nothing takes at the next microtask.
+    expect((await read(driver, turns)).sort()).toEqual([...expected].sort());
   });
 });

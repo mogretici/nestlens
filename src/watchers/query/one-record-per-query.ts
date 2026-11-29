@@ -29,27 +29,32 @@ import type { QueryHandler } from './typeorm-subscriber';
  *    broadcasts nothing; Spanner's `updateDDL` reports `slow` or `error` alone.
  * 3. One DataSource has one driver, so its reports follow one family.
  *
- * So reports are kept in arrival order until the microtask after the first
- * of them, then cut into runs of the same execution identity — query runner,
- * SQL and parameters — and each run is read as consecutive executions of its
- * family's shapes. A run is never cut by meaning, only by identity and order,
- * so two executions — even of the same SQL with the same parameters, which on
- * better-sqlite3 share one query runner — are each recorded: every `ok`,
- * `failed`, lone `error` and lone `slow` is one execution. A `slow` joins the
- * execution of the report it belongs to by the family's shape, which only
- * ever pairs it with its own execution's `ok`, `error` or `failed`, and its
- * time becomes that execution's duration where the broadcast has none —
- * TypeORM broadcasts a failure without one. An `error` joins the `failed`
- * right after it. Nothing else is absorbed, so no execution's failure can be
- * taken by another's report.
+ * So reports are read in arrival order. A broadcast is an execution and is
+ * recorded at once; it takes with it the logger report right before it when
+ * that is of the same execution identity — query runner, SQL and parameters —
+ * and the family's shape says it belongs (a `slow` before `ok`; an `error`,
+ * and a `slow` before that, before `failed`), and in the broadcast-first
+ * family the `slow` right after it. A logger report nothing takes is recorded
+ * at the next microtask, on its own — an `error` that came right after a
+ * `slow` of the same identity, where the family logs slow before the error
+ * check, as one failed execution with the slow report's time. Nothing else is
+ * absorbed, so two executions — even of the same SQL with the same
+ * parameters, which on better-sqlite3 share one query runner — are each
+ * recorded, and one never takes another's failure. A failure's duration is
+ * its slow report's where there is one: TypeORM broadcasts a failure without
+ * an execution time.
  */
 type Kind = 'slow' | 'error' | 'ok' | 'failed';
 
-interface Report {
+interface Mark {
   kind: Kind;
   data: QueryData;
   runner: unknown;
   identity: string;
+  /** The execution's time: the report's, or its slow report's where longer. */
+  duration: number;
+  /** Recorded, or taken into another report of the same execution. */
+  taken: boolean;
 }
 
 type Family = 'slowFirst' | 'slowThenError' | 'broadcastFirst' | 'unknown';
@@ -94,7 +99,12 @@ const parametersKey = (parameters: unknown[] | undefined): string => {
 
 export class OneRecordPerQuery {
   private readonly family: Family;
-  private reports: Report[] = [];
+  /** Logger reports not yet taken, recorded at the next microtask. */
+  private pending: Mark[] = [];
+  /** The report that arrived last, of any identity. */
+  private previous?: Mark;
+  /** In the broadcast-first family: the `ok` whose `slow` may come next. */
+  private armed?: Mark;
   private readonly runnerIds = new WeakMap<object, number>();
   private nextRunnerId = 1;
 
@@ -106,21 +116,77 @@ export class OneRecordPerQuery {
   }
 
   /** From `logQueryError` or `logQuerySlow`. */
-  readonly logged: QueryHandler = (data, queryRunner) =>
-    this.add(data.success === false ? 'error' : 'slow', data, queryRunner);
+  readonly logged: QueryHandler = (data, queryRunner) => {
+    const mark = this.mark(data.success === false ? 'error' : 'slow', data, queryRunner);
+    const previous = this.previous;
+    const armed = this.armed;
+    this.previous = mark;
+    this.armed = undefined;
+
+    // Broadcast first: the slow report of the `ok` right before it.
+    if (mark.kind === 'slow' && armed && armed === previous && armed.identity === mark.identity) {
+      return;
+    }
+
+    // Slow before the error check: the error takes the slow right before it.
+    if (
+      mark.kind === 'error' &&
+      this.slowJoinsError &&
+      previous?.kind === 'slow' &&
+      !previous.taken &&
+      previous.identity === mark.identity
+    ) {
+      previous.taken = true;
+      mark.duration = Math.max(mark.duration, previous.duration);
+    }
+
+    if (this.pending.length === 0) queueMicrotask(() => this.flush());
+    this.pending.push(mark);
+  };
 
   /** From `afterQuery`. */
-  readonly broadcast: QueryHandler = (data, queryRunner) =>
-    this.add(data.success === false ? 'failed' : 'ok', data, queryRunner);
+  readonly broadcast: QueryHandler = (data, queryRunner) => {
+    const mark = this.mark(data.success === false ? 'failed' : 'ok', data, queryRunner);
+    const previous = this.previous;
+    this.previous = mark;
+    this.armed = undefined;
 
-  private add(kind: Kind, data: QueryData, runner: unknown): void {
-    if (this.reports.length === 0) queueMicrotask(() => this.flush());
-    this.reports.push({
+    const sameExecution =
+      previous !== undefined && !previous.taken && previous.identity === mark.identity;
+    if (sameExecution && mark.kind === 'ok' && previous.kind === 'slow' && this.slowJoinsOk) {
+      previous.taken = true;
+      mark.duration = Math.max(mark.duration, previous.duration);
+    }
+    if (sameExecution && mark.kind === 'failed' && previous.kind === 'error') {
+      previous.taken = true;
+      mark.duration = Math.max(mark.duration, previous.duration);
+    }
+    if (mark.kind === 'ok' && this.okTakesSlowAfter) this.armed = mark;
+
+    this.emit(mark);
+  };
+
+  private get slowJoinsOk(): boolean {
+    return this.family !== 'broadcastFirst';
+  }
+
+  private get okTakesSlowAfter(): boolean {
+    return this.family === 'broadcastFirst' || this.family === 'unknown';
+  }
+
+  private get slowJoinsError(): boolean {
+    return this.family === 'slowThenError' || this.family === 'unknown';
+  }
+
+  private mark(kind: Kind, data: QueryData, runner: unknown): Mark {
+    return {
       kind,
       data,
       runner,
+      duration: data.duration,
+      taken: false,
       identity: `${this.runnerId(runner)}\u0000${data.query}\u0000${parametersKey(data.parameters)}`,
-    });
+    };
   }
 
   private runnerId(runner: unknown): number {
@@ -133,65 +199,15 @@ export class OneRecordPerQuery {
   }
 
   private flush(): void {
-    const reports = this.reports;
-    this.reports = [];
-
-    let start = 0;
-    for (let end = 1; end <= reports.length; end += 1) {
-      if (end < reports.length && reports[end].identity === reports[start].identity) continue;
-      this.readRun(reports.slice(start, end));
-      start = end;
+    const pending = this.pending;
+    this.pending = [];
+    for (const mark of pending) {
+      if (!mark.taken) this.emit(mark);
     }
   }
 
-  /** One run of one identity, read as consecutive executions. */
-  private readRun(run: Report[]): void {
-    const slowJoinsOk = this.family !== 'broadcastFirst';
-    const okTakesSlowAfter = this.family === 'broadcastFirst' || this.family === 'unknown';
-    const slowJoinsError = this.family === 'slowThenError' || this.family === 'unknown';
-    const at = (i: number): Kind | undefined => run[i]?.kind;
-
-    for (let i = 0; i < run.length;) {
-      const report = run[i];
-
-      if (report.kind === 'slow') {
-        if (slowJoinsOk && at(i + 1) === 'ok') {
-          this.emit(run[i + 1], report);
-          i += 2;
-        } else if (slowJoinsError && at(i + 1) === 'error') {
-          const failed = at(i + 2) === 'failed' ? run[i + 2] : run[i + 1];
-          this.emit(failed, report);
-          i += at(i + 2) === 'failed' ? 3 : 2;
-        } else {
-          this.emit(report);
-          i += 1;
-        }
-      } else if (report.kind === 'ok') {
-        if (okTakesSlowAfter && at(i + 1) === 'slow') {
-          this.emit(report, run[i + 1]);
-          i += 2;
-        } else {
-          this.emit(report);
-          i += 1;
-        }
-      } else if (report.kind === 'error') {
-        if (at(i + 1) === 'failed') {
-          this.emit(run[i + 1]);
-          i += 2;
-        } else {
-          this.emit(report);
-          i += 1;
-        }
-      } else {
-        this.emit(report);
-        i += 1;
-      }
-    }
-  }
-
-  /** Records an execution, timed by its slow report where that says more. */
-  private emit(report: Report, slow?: Report): void {
-    const duration = Math.max(report.data.duration, slow?.data.duration ?? 0);
-    this.record({ ...report.data, duration }, report.runner);
+  private emit(mark: Mark): void {
+    mark.taken = true;
+    this.record({ ...mark.data, duration: mark.duration }, mark.runner);
   }
 }
