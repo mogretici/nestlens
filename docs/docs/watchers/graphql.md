@@ -349,6 +349,13 @@ Four events can be recorded, three of them by default, all sharing one
 | `error` | the stream fails | yes |
 | `complete` | the subscription ends | yes |
 
+An `error` entry takes its `statusCode` from the error: `extensions.http.status`
+where it names one, a Nest `HttpException`'s status, then its `extensions.code`
+as Apollo answers it (`BAD_USER_INPUT` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`
+403, `NOT_FOUND` 404), and 500 for an error that says nothing. The code is kept
+in the recorded error's `extensions`. A refusal mid-stream is then a 4xx, not a
+server failure, for `failures-only` and the failures webhook as for the reader.
+
 Messages are off by default because a busy subscription produces a great many
 of them. `captureMessageData` additionally stores the message body, which goes
 through the same masking as every other payload.

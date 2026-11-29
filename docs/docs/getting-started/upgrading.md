@@ -255,6 +255,15 @@ below 500. `failures-only` keeps such a request whatever status your filter
 chose, and the entry is tagged `ERROR`. A `filter` that read `statusCode` on a
 failed request now reads what was answered.
 
+### A subscription refused mid-stream is a 4xx, not a 500
+
+A GraphQL subscription that failed after it started was always recorded with
+`statusCode: 500`. It now takes the status its error carries —
+`extensions.http.status`, an `HttpException`'s status, or Apollo's
+`extensions.code` (`FORBIDDEN` is 403) — and 500 only when the error says
+nothing, so `failures-only` and the failures webhook no longer count a refusal
+as a server failure.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:
