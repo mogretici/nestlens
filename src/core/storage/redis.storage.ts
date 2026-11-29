@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import type { Redis } from 'ioredis';
+import type { ChainableCommander, Redis } from 'ioredis';
 import {
   Entry,
   StoredEntry,
@@ -87,6 +87,40 @@ end
 redis.call('HSET', KEYS[1], ARGV[1], table.concat(tags, '\\n'))
 return #tags
 `;
+
+/** The name {@link ADD_TAG_REFERENCE} is defined under, on each client. */
+const ADD_TAG_REFERENCE_COMMAND = 'nestlensAddTagReference';
+
+type TagReferenceWriter = Record<
+  typeof ADD_TAG_REFERENCE_COMMAND,
+  (key: string, field: string, ...tags: string[]) => unknown
+>;
+
+/** The clients {@link ADD_TAG_REFERENCE} has been defined on. */
+const withTagReference = new WeakSet<object>();
+
+/**
+ * Defines {@link ADD_TAG_REFERENCE} on a client, once: ioredis then sends it
+ * as EVALSHA and falls back to EVAL. A pipeline takes the client's commands
+ * when it is created, so this comes first.
+ */
+const defineTagReference = (client: Redis): Redis => {
+  if (!withTagReference.has(client)) {
+    client.defineCommand(ADD_TAG_REFERENCE_COMMAND, { numberOfKeys: 1, lua: ADD_TAG_REFERENCE });
+    withTagReference.add(client);
+  }
+  return client;
+};
+
+/** Queues {@link ADD_TAG_REFERENCE} on a pipeline of a client it is defined on. */
+const addTagReference = (
+  pipeline: ChainableCommander,
+  key: string,
+  field: string,
+  tags: string[],
+): void => {
+  (pipeline as unknown as TagReferenceWriter)[ADD_TAG_REFERENCE_COMMAND](key, field, ...tags);
+};
 
 /** Separates the tags in an entry's `{id}:t` reference. */
 const TAG_SEPARATOR = '\n';
@@ -451,6 +485,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
    * pipelines, per step. It stops between steps once the storage is closed.
    */
   private async repairReferences(client: Redis): Promise<void> {
+    defineTagReference(client);
     const marker = this.key('repair');
     const progress = await client.hgetall(marker);
     if (progress.phase === 'done') return;
@@ -493,7 +528,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
           if (familyHash) writer.hset(this.refsKey(), `${id}:f`, familyHash);
           const tagList = tagError ? [] : ((tags as string[] | undefined) ?? []);
           if (tagList.length > 0) {
-            writer.eval(ADD_TAG_REFERENCE, 1, this.refsKey(), `${id}:t`, ...tagList);
+            addTagReference(writer, this.refsKey(), `${id}:t`, tagList);
           }
         });
         await writer.exec();
@@ -1357,7 +1392,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
   // ==================== Tag Methods ====================
 
   async addTags(entryId: number, tags: string[]): Promise<void> {
-    const client = this.getClient();
+    const client = defineTagReference(this.getClient());
 
     // An entry that is not there cannot be tagged — the same rule the other
     // two backends follow. The collector tags an entry just after saving it,
@@ -1386,7 +1421,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // it goes with the hash — and with it the only record of which tag
     // indexes still hold the id.
     if (reference.size > 0) {
-      pipeline.eval(ADD_TAG_REFERENCE, 1, this.refsKey(), `${entryId}:t`, ...reference);
+      addTagReference(pipeline, this.refsKey(), `${entryId}:t`, [...reference]);
     }
 
     await pipeline.exec();

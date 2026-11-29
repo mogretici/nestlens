@@ -113,7 +113,7 @@ reads the entries five hundred at a time, writing each one's references and
 deleting the ones whose hash is gone, then sweeps the request, family and tag
 sets a SCAN page at a time. Measured on loopback with 100,000 entries (166,745
 keys, a third evicted): `initialize()` 3 ms — it was 15.4 s with the repair
-inside it — and the repair 7.3 s after it; a managed Redis farther away takes
+inside it — and the repair 7 to 10 s after it; a managed Redis farther away takes
 longer. Until it finishes, counts still include the evicted entries; lists and
 pages already skip them. Its progress is kept in `{prefix}repair`, so a restart
 carries on where the last one stopped, and it stops between steps when the
