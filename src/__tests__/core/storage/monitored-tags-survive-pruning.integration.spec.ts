@@ -51,7 +51,7 @@ describe('a monitored tag, when pruning runs', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 6,
+        db: 12,
         keyPrefix: 'nestlens-monitored-test:',
       });
 

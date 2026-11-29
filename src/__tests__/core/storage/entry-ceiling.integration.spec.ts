@@ -55,7 +55,7 @@ describe('the entry ceiling', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 11,
+        db: 12,
         keyPrefix: 'nestlens-ceiling-test:',
         maxEntries: CEILING,
       });
@@ -174,7 +174,7 @@ describe('the entry ceiling', () => {
       return new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 11,
+        db: 12,
         keyPrefix: 'nestlens-uncapped-test:',
         maxEntries: 0,
       });

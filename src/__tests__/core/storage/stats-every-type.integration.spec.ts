@@ -41,7 +41,7 @@ describe('stats name every entry type', () => {
           host: url.hostname,
           port: Number(url.port || 6379),
           db: 12,
-          keyPrefix: 'nestlens-stats-test:',
+          keyPrefix: 'nestlens-zero-stats-test:',
         }),
       });
     }

@@ -55,7 +55,7 @@ describe('an entry carries the time it happened', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 10,
+        db: 12,
         keyPrefix: 'nestlens-stamp-test:',
         maxEntries: 0,
       });

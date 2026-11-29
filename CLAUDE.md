@@ -385,11 +385,18 @@ it is no longer required for Apollo or Mercurius.
   not one existing test noticed.
 - The Redis-backed suites are skipped unless `REDIS_URL` is set (CI sets one
   up as a service). They run locally against any Redis:
-  `REDIS_URL=redis://127.0.0.1:6379 npm test`. They use database 12 and 13 with
-  a `nestlens-*-test:` key prefix and delete their own keys afterwards, so they
-  are safe against a Redis holding something else — but they are the only thing
-  that exercises `redis.storage.ts`, and running without them leaves a
-  supported backend measured only by its unit tests.
+  `REDIS_URL=redis://127.0.0.1:6379 npm test`. They use databases 12 and 13
+  only, each with a `nestlens-*-test:` key prefix of its own, and delete their
+  own keys afterwards, so they are safe against a Redis holding something
+  else — but they are the only thing that exercises `redis.storage.ts`, and
+  running without them leaves a supported backend measured only by its unit
+  tests. Two guards keep it that way: `support/redis-database-guard.ts`,
+  installed by `setup.ts`, makes an ioredis client throw when it connects to or
+  `SELECT`s any other database on the server under test (`REDIS_URL`'s host and
+  port, and loopback 6379), which catches a client given no database; and
+  `redis-test-databases.spec.ts` fails on a spec reading `REDIS_URL` that
+  names another database number. A suite measured writing into 0, 3, 4, 6, 9,
+  10, 11, 14 and 15 before them.
 - The MongoDB suite (`mongodb-real.integration.spec.ts`) is skipped unless
   `MONGODB_URL` is set (CI runs a `mongo:7` service). Locally:
   `MONGODB_URL=mongodb://127.0.0.1:27017 npm test`. Each run works in a
