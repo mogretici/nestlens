@@ -15,6 +15,8 @@ export {
   DashboardServerConfig,
   // Recording a fraction of traffic
   SamplingConfig,
+  // Replaying a recorded request
+  ReplayConfig,
   // Watcher configs
   RequestWatcherConfig,
   QueryWatcherConfig,

@@ -95,8 +95,8 @@ describe('NestLensModule', () => {
         // Act
         const dynamicModule = NestLensModule.forRoot(config);
 
-        // Assert: API, Tag, watcher status, Stream (SSE) and Dashboard controllers
-        expect(dynamicModule.controllers).toHaveLength(5);
+        // Assert: API, Tag, watcher status, replay, Stream (SSE) and Dashboard controllers
+        expect(dynamicModule.controllers).toHaveLength(6);
       });
 
       it('should include core module in imports', () => {

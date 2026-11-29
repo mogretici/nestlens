@@ -24,6 +24,8 @@ import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
 import { NPlusOneDetector } from './query/n-plus-one-detector';
+import { REQUEST_ID_HEADER } from './request-id-header';
+import { ReplayService } from '../core/replay/replay.service';
 
 /**
  * What a failed request records as its response. `name` is the exception's
@@ -32,7 +34,7 @@ import { NPlusOneDetector } from './query/n-plus-one-detector';
  */
 const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
-export const REQUEST_ID_HEADER = 'x-nestlens-request-id';
+export { REQUEST_ID_HEADER };
 
 @Injectable()
 export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
@@ -45,6 +47,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     private readonly httpAdapterHost: HttpAdapterHost,
     private readonly applicationConfig: ApplicationConfig,
     @Optional() private readonly nPlusOne?: NPlusOneDetector,
+    @Optional() private readonly replays?: ReplayService,
   ) {
     const watcherConfig = nestlensConfig.watchers?.request;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -151,6 +154,8 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     // Detect if this is a GraphQL request (robust detection)
     const isGraphQL = this.isGraphQLRequest(request);
 
+    const replayOf = this.replayOf(request);
+
     return next.handle().pipe(
       tap({
         next: async (responseBody) => {
@@ -189,6 +194,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             // GraphQL detection flag
             isGraphQL,
             ...this.nPlusOneOf(requestId),
+            ...replayOf,
           };
 
           this.collector.collect('request', payload, requestId);
@@ -236,12 +242,27 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             // GraphQL detection flag
             isGraphQL,
             ...this.nPlusOneOf(requestId),
+            ...replayOf,
           };
 
           this.collector.collect('request', payload, requestId);
         },
       }),
     );
+  }
+
+  /**
+   * The entry this request replays, when NestLens's replay opened its connection.
+   *
+   * Read from the connection, never from a header: only a connection the replay
+   * service opened in process is in its map, so no client can mark a request
+   * of its own as a replay. Fastify's request carries the socket as Express's
+   * does.
+   */
+  private replayOf(request: NestLensRequest): Pick<RequestEntry['payload'], 'replayOf'> {
+    const socket = (request as { socket?: unknown }).socket;
+    const origin = this.replays?.originOf(socket);
+    return origin === undefined ? {} : { replayOf: origin };
   }
 
   /** The statements the query watcher found this request repeating, when there are any. */

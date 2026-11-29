@@ -46,6 +46,9 @@ const REDIS_URL = redisUrl();
 const nestLensModule = NestLensModule.forRoot({
   enabled: true,
   path: '/nestlens',
+  // A request's page can send it again. Off by default in an application of
+  // your own: a replay runs its code, side effects and all.
+  replay: { enabled: true },
   watchers: {
     request: true,
     exception: true,

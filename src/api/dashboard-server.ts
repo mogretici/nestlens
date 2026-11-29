@@ -23,6 +23,8 @@ import { DashboardController } from './dashboard.controller';
 import { NestLensStreamController } from './stream.controller';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
+import { ReplayController } from './replay.controller';
+import { ReplayService } from '../core/replay/replay.service';
 import { WatcherStatusService } from '../watchers/watcher-status.service';
 import { QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import { NestLensGuard } from './api.guard';
@@ -137,6 +139,7 @@ export class NestLensDashboardModule {
         NestLensApiController,
         TagController,
         WatcherStatusController,
+        ReplayController,
         NestLensStreamController,
         DashboardController,
       ],
@@ -363,6 +366,12 @@ export class NestLensDashboardServer implements OnApplicationBootstrap, OnModule
       {
         provide: QueryExplainService,
         useValue: borrow(this.moduleRef.get(QueryExplainService, { strict: false })),
+      },
+      // The application's, not one of its own: a replay goes to the server
+      // the application listens on, never to this listener.
+      {
+        provide: ReplayService,
+        useValue: borrow(this.moduleRef.get(ReplayService, { strict: false })),
       },
     ];
   }

@@ -99,6 +99,59 @@ export interface RequestPayload {
   tags?: string[];
   /** The statements this request ran as an N+1, when the query watcher found any. */
   nPlusOne?: NPlusOneFinding[];
+  /** The entry this request replays, when request replay sent it. */
+  replayOf?: number;
+}
+
+/** `GET replay/status`: whether a replay may be sent, and what a draft is checked for. */
+export interface ReplayStatus {
+  enabled: boolean;
+  reason: string;
+  /** What masking stores in place of a value; a draft holding one is refused. */
+  placeholders: string[];
+  limits: {
+    pathLength: number;
+    headers: number;
+    headerValueLength: number;
+    bodyLength: number;
+    responseBytes: number;
+    concurrent: number;
+    timeoutMs: number;
+  };
+  docs: string;
+}
+
+export type ReplayMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+
+/** What the editor sends to `POST replay`. */
+export interface ReplayDraft {
+  entryId: number;
+  method: ReplayMethod;
+  path: string;
+  /** `Name: value`, one per line. */
+  headers: string[];
+  body?: string;
+}
+
+/** `POST replay`: what was sent and what the application answered. */
+export interface ReplayResult {
+  replayOf: number;
+  request: {
+    method: ReplayMethod;
+    path: string;
+    headers: Record<string, string>;
+    stripped: Array<{ name: string; reason: string }>;
+  };
+  response: {
+    status: number;
+    headers: Record<string, string>;
+    body?: string;
+    size: number;
+    truncated: boolean;
+    binary: boolean;
+  };
+  duration: number;
+  requestId?: string;
 }
 
 export interface QueryPayload {

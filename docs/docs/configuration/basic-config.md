@@ -20,6 +20,7 @@ interface NestLensConfig {
   rateLimit?: RateLimitConfig | false; // disabled by default
   security?: SecurityConfig; // data masking + input validation
   alerting?: AlertingConfig; // webhooks; absent sends none
+  replay?: ReplayConfig; // request replay; off unless enabled
   filter?: (entry: Entry) => boolean | Promise<boolean>;
   filterBatch?: (entries: Entry[]) => Entry[] | Promise<Entry[]>;
   watchers?: { … }; // one key per watcher, see below
@@ -28,8 +29,9 @@ interface NestLensConfig {
 
 The full reference, with every nested type, is generated from the source:
 [`NestLensConfig`](../api-reference/interfaces/NestLensConfig.md). `preset` and
-`sampling` are explained in [Performance](../advanced/performance.md), and
-`alerting` in [Alerting](./alerting.md).
+`sampling` are explained in [Performance](../advanced/performance.md),
+`alerting` in [Alerting](./alerting.md), and `replay` in
+[Request Replay](../dashboard/request-replay.md).
 
 ## Core Options
 

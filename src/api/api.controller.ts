@@ -46,6 +46,7 @@ import { NestLensApiException } from '@/api/exceptions';
 import { NestLensTool, NestLensToolManifest, buildToolManifest } from './tools';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
+import { ReplayController } from './replay.controller';
 
 /** The entry types whose watcher opens a request context: the rest are recorded inside one. */
 const CONTEXT_OWNERS: ReadonlySet<EntryType> = new Set(['request', 'message', 'websocket']);
@@ -87,7 +88,12 @@ export class NestLensApiController {
   @Get('tools')
   async getTools(@Res() _res?: unknown): Promise<{ data: NestLensToolManifest }> {
     return {
-      data: buildToolManifest([NestLensApiController, TagController, WatcherStatusController]),
+      data: buildToolManifest([
+        NestLensApiController,
+        TagController,
+        WatcherStatusController,
+        ReplayController,
+      ]),
     };
   }
 

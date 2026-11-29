@@ -300,7 +300,7 @@ Anything else that is too long is cut at 60,000 characters, and a note saying th
 
 ## Read-only by default
 
-Tools that change something — `clear_entries`, `run_pruning`, `pause_recording`, `resolve_entry`, the tag edits — are listed, marked `"enabled": false`, and refused. An agent that was asked to look cannot clear what it is looking at.
+Tools that change something — `clear_entries`, `run_pruning`, `pause_recording`, `resolve_entry`, the tag edits, `replay_request` — are listed, marked `"enabled": false`, and refused. An agent that was asked to look cannot clear what it is looking at, or send a recorded request again. `replay_request` also needs [request replay](../dashboard/request-replay.md) switched on in the application, which it is not by default.
 
 Turn them on when you want an agent to act:
 

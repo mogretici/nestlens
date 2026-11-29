@@ -4,5 +4,7 @@ export * from './dashboard.controller';
 export * from './stream.controller';
 export * from './tag.controller';
 export * from './watcher-status.controller';
+export * from './replay.controller';
+export * from './same-origin.guard';
 export * from './spa-wildcard';
 export * from './dashboard-server';
