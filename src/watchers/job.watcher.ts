@@ -91,6 +91,10 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   private readonly bullmqQueues: ManagedQueue[] = [];
   /** Queues the application wired itself, with `setupQueue()` or `setupQueueWithEvents()`. */
   private wiredQueues = 0;
+  /** The connection each managed QueueEvents was built from, as the caller passed it. */
+  private readonly callerConnections = new Map<BullQueueEventsLike, unknown>();
+  /** Set when the module closes: a QueueEvents still to be opened is not. */
+  private closed = false;
   /** Every listener installed, so `onModuleDestroy` can remove it. */
   private readonly listeners: {
     emitter: EmittingQueue;
@@ -128,25 +132,37 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     if (!this.config.enabled) return switchedOff(watcherDocs('watchers/job'));
 
     const docs = watcherDocs('watchers/job#register-queue-with-nestlens');
+    // A queue still making its first connection, with no error seen, is not a
+    // fault: it is counted with the recorded ones. Only one whose connection
+    // has failed, or is failing, holds the watcher at `waiting`.
+    const failing = this.bullmqQueues.filter((q) => q.state === 'failed' || q.code !== undefined);
+    const connecting = this.bullmqQueues.filter(
+      (q) => q.state === 'connecting' && q.code === undefined,
+    );
     const recorded =
-      this.wiredQueues + this.bullmqQueues.filter((q) => q.state === 'recording').length;
-    const notYet = this.bullmqQueues.filter((q) => q.state !== 'recording');
-    const notYetSaid =
-      notYet.length === 0
-        ? ''
-        : `${notYet.length} queue(s) handed to setupBullMQQueue() ${notYet.length === 1 ? 'is' : 'are'} not recorded: ` +
-          notYet.map(describeQueue).join('; ') +
-          '.';
+      this.wiredQueues +
+      this.bullmqQueues.filter((q) => q.state === 'recording').length +
+      connecting.length;
+    const notes = [
+      connecting.length > 0
+        ? `Connecting to Redis: ${connecting.map((q) => q.name).join(', ')}.`
+        : '',
+      failing.length > 0
+        ? `${failing.length} queue(s) handed to setupBullMQQueue() ${failing.length === 1 ? 'is' : 'are'} not recorded: ` +
+          failing.map(describeQueue).join('; ') +
+          '.'
+        : '',
+    ].filter(Boolean);
 
     if (recorded > 0) {
       return {
         state: 'recording',
-        reason: ['Recording the queues it was handed.', notYetSaid].filter(Boolean).join(' '),
+        reason: ['Recording the queues it was handed.', ...notes].join(' '),
         docs,
       };
     }
 
-    if (notYet.length > 0) return { state: 'waiting', reason: notYetSaid, docs };
+    if (failing.length > 0) return { state: 'waiting', reason: notes.join(' '), docs };
 
     return {
       state: 'waiting',
@@ -222,8 +238,44 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
         QueueEvents: new (name: string, opts: Record<string, unknown>) => BullQueueEventsLike;
       };
 
-      const lastEventId = await within(this.lastEventIdOf(queue), START_ID_WAIT_MS);
+      // Asked now, on the queue's own client: a job the application adds after
+      // this returns is sent on that client after this read, so reading on from
+      // its answer misses nothing, however late the answer comes.
+      const startRead = this.lastEventIdOf(queue);
+      const start = await within(startRead, START_ID_WAIT_MS);
 
+      const open = (lastEventId: string | undefined): void => {
+        if (this.closed) return;
+        this.openQueueEvents(QueueEvents, queue, name, managed, lastEventId);
+      };
+
+      if (start !== TIMED_OUT) {
+        open(start);
+        return;
+      }
+
+      // Redis has not answered within the bound: return, and open the
+      // QueueEvents from the answer when it comes, rather than from `$` now.
+      // A healthy Redis answers in milliseconds, so no answer in a second is
+      // a connection that is failing, and is reported as one until it opens.
+      managed.code = NO_ANSWER;
+      void startRead.then(open, () => open(undefined));
+    } catch (error) {
+      managed.state = 'failed';
+      managed.code = describeFailure(error);
+      this.logger.error(`Failed to setup BullMQ queue ${name} (${managed.code})`);
+    }
+  }
+
+  /** Opens and follows the QueueEvents of a queue handed to `setupBullMQQueue()`. */
+  private openQueueEvents(
+    QueueEvents: new (name: string, opts: Record<string, unknown>) => BullQueueEventsLike,
+    queue: JobLookupQueue,
+    name: string,
+    managed: ManagedQueue,
+    lastEventId: string | undefined,
+  ): void {
+    try {
       // The queue's own name, not the label: QueueEvents reads `<prefix>:<name>`.
       const queueEvents = new QueueEvents(queue.name ?? name, {
         connection: queue.opts?.connection,
@@ -231,18 +283,25 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
         ...(lastEventId === undefined ? {} : { lastEventId }),
       });
       this.managedQueueEvents.push(queueEvents);
+      this.callerConnections.set(queueEvents, queue.opts?.connection);
 
       // Without a listener an emitter throws its 'error' event; a connection
-      // retrying is not the application's crash.
+      // retrying is not the application's crash. One line per new code.
+      let logged: string | undefined;
       queueEvents.on('error', (error: unknown) => {
         managed.code = describeFailure(error);
+        if (managed.code === logged) return;
+        logged = managed.code;
+        this.logger.warn(
+          `The QueueEvents for queue ${name} cannot reach Redis (${managed.code}); it keeps retrying.`,
+        );
       });
 
       // Listening from now on, so nothing is missed once it connects.
       this.listenToQueueEvents(queue, queueEvents, name);
 
       // Never awaited: with ioredis's default retry strategy an unreachable
-      // Redis is retried for ever, and this is awaited in onModuleInit.
+      // Redis is retried for ever, and setup is awaited in onModuleInit.
       void Promise.resolve(queueEvents.waitUntilReady?.()).then(
         () => {
           managed.state = 'recording';
@@ -320,14 +379,20 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       ),
       CLOSE_WAIT_MS,
     );
-    if (closed) return;
+    const callerConnection = this.callerConnections.get(queueEvents);
+    this.callerConnections.delete(queueEvents);
+    if (closed === true) return;
 
     const holder = queueEvents as {
       backend?: { connection?: { _client?: { disconnect?: () => void } } };
       connection?: { _client?: { disconnect?: () => void } };
     };
     try {
-      (holder.backend?.connection ?? holder.connection)?._client?.disconnect?.();
+      const client = (holder.backend?.connection ?? holder.connection)?._client;
+      // QueueEvents duplicates a client the application passed as the
+      // connection; were it ever the application's own, disconnecting it
+      // would cut the application's Redis, so it is left alone.
+      if (client !== undefined && client !== callerConnection) client.disconnect?.();
     } catch (error) {
       this.logger.debug(`Failed to disconnect QueueEvents (${describeFailure(error)})`);
     }
@@ -364,6 +429,7 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       (emitter as { off?: (e: string, l: unknown) => void }).off?.(event, listener);
     }
     this.listeners.length = 0;
+    this.closed = true;
     this.bullmqQueues.length = 0;
     this.wiredQueues = 0;
 
@@ -661,12 +727,17 @@ interface ManagedQueue {
 const describeQueue = ({ name, state, code }: ManagedQueue): string =>
   state === 'failed'
     ? `${name} (could not connect: ${code ?? 'unknown error'})`
-    : `${name} (still connecting to Redis${code ? `: ${code}` : ''})`;
+    : `${name} (cannot reach Redis: ${code ?? 'unknown error'}; retrying)`;
 
-/** `promise`'s value if it settles within `ms`, else `undefined`; never rejects. */
-const within = <T>(promise: Promise<T | undefined>, ms: number): Promise<T | undefined> =>
+const TIMED_OUT = Symbol('timed out');
+
+/** Said of a queue whose Redis has not answered within `START_ID_WAIT_MS`. */
+const NO_ANSWER = 'no answer from Redis within 1 s';
+
+/** `promise`'s value if it settles within `ms`, `TIMED_OUT` if not; never rejects. */
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined | typeof TIMED_OUT> =>
   new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(undefined), ms);
+    const timer = setTimeout(() => resolve(TIMED_OUT), ms);
     timer.unref?.();
     promise.then(
       (value) => {

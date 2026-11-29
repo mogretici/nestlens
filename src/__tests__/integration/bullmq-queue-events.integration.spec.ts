@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Mocked } from 'vitest';
 import { Test } from '@nestjs/testing';
+import { createConnection, createServer, type Server } from 'net';
 import { Queue, Worker } from 'bullmq';
 import { CollectorService } from '../../core/collector.service';
 import { withDatabase } from '../../core/storage/redis-url';
@@ -115,6 +116,72 @@ describe.skipIf(!REDIS_URL)('setupBullMQQueue against Redis', () => {
   });
 });
 
+/** A TCP proxy to Redis that holds each connection for `delayMs` first. */
+const slowProxy = async (
+  target: URL,
+  delayMs: number,
+): Promise<{ port: number; server: Server }> => {
+  const server = createServer((client) => {
+    client.pause();
+    const timer = setTimeout(() => {
+      const upstream = createConnection(Number(target.port || 6379), target.hostname);
+      client.pipe(upstream).pipe(client);
+      client.resume();
+      client.on('close', () => upstream.destroy());
+      upstream.on('close', () => client.destroy());
+      upstream.on('error', () => client.destroy());
+    }, delayMs);
+    client.on('error', () => clearTimeout(timer));
+    client.on('close', () => clearTimeout(timer));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { port: (server.address() as { port: number }).port, server };
+};
+
+describe.skipIf(!REDIS_URL)('setupBullMQQueue with a Redis slower than its bound', () => {
+  // Redis answers after the second setup waits for where the stream ends. The
+  // QueueEvents used to start from `$` then, and a job added straight after
+  // setup — before that first read reached Redis — was missed.
+  it('still records a job added straight after setup', async () => {
+    const target = new URL(withDatabase(REDIS_URL as string, 13));
+    const proxy = await slowProxy(target, 1_500);
+    closers.push(
+      () =>
+        new Promise<void>((resolve) => {
+          proxy.server.close(() => resolve());
+        }),
+    );
+    const slow = { host: '127.0.0.1', port: proxy.port, db: 13 };
+    const direct = { url: target.toString() };
+    const queue = new Queue('slow-start', { connection: slow, prefix: PREFIX });
+    closers.push(async () => {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    });
+    const { watcher, collector } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+
+    const started = Date.now();
+    await watcher.setupBullMQQueue(queue);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    await queue.add('right-after-setup', {});
+
+    const worker = new Worker('slow-start', async () => 'done', {
+      connection: direct,
+      prefix: PREFIX,
+    });
+    closers.push(() => worker.close());
+
+    await vi.waitFor(
+      () => expect(statusesOf(collector, 'right-after-setup')).toContain('completed'),
+      { timeout: 10_000, interval: 50 },
+    );
+    expect(statusesOf(collector, 'right-after-setup')).toEqual(
+      expect.arrayContaining(['waiting', 'active', 'completed']),
+    );
+  });
+});
+
 describe('setupBullMQQueue without a server to reach', () => {
   const silenced = (watcher: JobWatcher): void => {
     const logger = (watcher as unknown as { logger: Record<string, () => void> }).logger;
@@ -126,7 +193,7 @@ describe('setupBullMQQueue without a server to reach', () => {
   // queue's lookups wait for never arrives. Awaited in onModuleInit, as the
   // documentation shows, a setup that waited for it held the application's
   // bootstrap for ever (measured in review on BullMQ 6).
-  it('resolves promptly with the default retry strategy, and says it is still connecting', async () => {
+  it('resolves promptly with the default retry strategy, and says Redis does not answer', async () => {
     const queue = new Queue('unreachable', { connection: { host: '127.0.0.1', port: 1 } });
     queue.on('error', () => undefined);
     closers.push(() => queue.close());
@@ -138,11 +205,10 @@ describe('setupBullMQQueue without a server to reach', () => {
     await watcher.setupBullMQQueue(queue);
 
     expect(Date.now() - started).toBeLessThan(3_000);
-    await vi.waitFor(() => expect(watcher.watcherStatus().reason).toContain('ECONNREFUSED'));
     const status = watcher.watcherStatus();
     expect(status.state).toBe('waiting');
     expect(status.reason).toContain('unreachable');
-    expect(status.reason).toContain('still connecting');
+    expect(status.reason).toContain('no answer from Redis');
     expect(status.reason).not.toContain('127.0.0.1');
   });
 
