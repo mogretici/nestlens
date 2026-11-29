@@ -292,3 +292,65 @@ describe("events: 'failures', for a GraphQL operation", () => {
     expect(await posted([resolverError('r1', 1, 'refused', 403)])).toEqual([]);
   });
 });
+
+/**
+ * Nest's `ExceptionsHandler` logs every 5xx it answers at `error`, and an
+ * application's catch-all filter usually does too. Recorded through the
+ * application's logger, under the request's id, that line paged a second
+ * time for one failure.
+ */
+describe("events: 'failures', for an error logged by a request", () => {
+  const errorLine = (requestId: string | undefined, id: number, message: string): Entry =>
+    ({ id, type: 'log', requestId, payload: { level: 'error', message } }) as unknown as Entry;
+  const itsException = (requestId: string, id: number): Entry =>
+    ({
+      id,
+      type: 'exception',
+      requestId,
+      payload: { name: 'Error', message: 'boom', status: 500 },
+    }) as unknown as Entry;
+
+  const posted = async (entries: Entry[]): Promise<string[]> => {
+    const bodies: string[] = [];
+    const original = global.fetch;
+    global.fetch = (async (_url: string, init: { body: string }) => {
+      bodies.push(init.body);
+      return { ok: true, status: 200 } as Response;
+    }) as unknown as typeof fetch;
+
+    const stream = new Subject<Entry>();
+    const service = new AlertingService(
+      { entryStream$: stream.asObservable() } as unknown as CollectorService,
+      {
+        alerting: {
+          enabled: true,
+          webhooks: [{ url: WEBHOOK, events: 'failures', throttleMs: 0 }],
+        },
+      } as unknown as NestLensConfig,
+    );
+
+    service.onModuleInit();
+    for (const candidate of entries) stream.next(candidate);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    service.onModuleDestroy();
+    global.fetch = original;
+
+    return bodies;
+  };
+
+  it('is one failure with the exception the request ended in', async () => {
+    expect(await posted([itsException('r1', 1), errorLine('r1', 2, 'boom')])).toHaveLength(1);
+  });
+
+  it('is announced once when it is the only failure of its request', async () => {
+    expect(
+      await posted([errorLine('r1', 1, 'cache down'), errorLine('r1', 2, 'cache still down')]),
+    ).toHaveLength(1);
+  });
+
+  it('is announced line by line outside a request', async () => {
+    expect(
+      await posted([errorLine(undefined, 1, 'cron failed'), errorLine(undefined, 2, 'again')]),
+    ).toHaveLength(2);
+  });
+});

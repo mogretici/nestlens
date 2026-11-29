@@ -81,11 +81,20 @@ const isFailure = (entry: Entry): boolean => {
 
 /**
  * The request a failure belongs to, for the entries that record one: an HTTP
- * route's `request` and the `exception` it ended in, and a GraphQL
- * operation's `graphql` entry and an `exception` per error its resolvers
- * threw. They share the request's id.
+ * route's `request` and the `exception` it ended in, a GraphQL operation's
+ * `graphql` entry and an `exception` per error its resolvers threw, and an
+ * `error` line logged while either ran — Nest's `ExceptionsHandler` logs every
+ * 5xx it answers, and a catch-all filter usually does too, so with an
+ * application logger NestLens records one paged a second time. They share
+ * the request's id. A line logged by a request that otherwise succeeded is
+ * the only failure that request has, and pages once.
  */
-const RECORDS_A_REQUEST: ReadonlySet<EntryType> = new Set(['request', 'graphql', 'exception']);
+const RECORDS_A_REQUEST: ReadonlySet<EntryType> = new Set([
+  'request',
+  'graphql',
+  'exception',
+  'log',
+]);
 
 const failedRequestOf = (entry: Entry): string | undefined =>
   RECORDS_A_REQUEST.has(entry.type) ? entry.requestId : undefined;

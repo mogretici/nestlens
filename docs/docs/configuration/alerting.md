@@ -176,6 +176,10 @@ entries of a failed request.
 
 The same holds on a GraphQL API: a failed operation's exceptions, one per error
 a resolver threw, and its `graphql` entry share the request's id and page once.
+And for an `error` or `fatal` log line recorded while a request ran — Nest's
+`ExceptionsHandler` logs every 5xx it answers, and a catch-all filter usually
+does too: it is part of that request's failure, not a second one. A request
+that answered fine but logged an error pages once for it.
 
 For finer control — say, only exceptions from a specific route — use the
 [entry filter](/docs/advanced/filtering-entries) to drop entries before they
