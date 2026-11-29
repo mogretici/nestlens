@@ -167,6 +167,8 @@ req POST "/orders/$CANCELLED/cancel" "" "$MEMBER"
 echo "  Bob tried to cancel Charlie's order ${CANCELLED:-?} (gate denied)"
 req POST "/orders/$CANCELLED/cancel" "" "$NO_PHONE"
 echo "  Charlie cancelled it (CancelOrderCommand; the SMS fails, he has no phone)"
+req POST "/orders" '{"productIds":[2]}'
+echo "  placed a guest order (with Redis, its ERP sync job fails for good)"
 req POST "/orders" '{"productIds":[999]}'
 echo "  ordered a product that does not exist (the command fails)"
 req GET "/orders"

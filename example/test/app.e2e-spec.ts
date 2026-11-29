@@ -55,6 +55,7 @@ interface Entry<P = Record<string, unknown>> {
  */
 describe('the example application', () => {
   let app: INestApplication<App>;
+  let selfUrl: string;
 
   const http = (): ReturnType<typeof request> => request(app.getHttpServer());
 
@@ -92,6 +93,7 @@ describe('the example application', () => {
     // A real port: the HTTP client calls this application's own warehouse API
     // and webhook receiver, so it has to be listening.
     await app.listen(0, '127.0.0.1');
+    selfUrl = await app.getUrl();
 
     await drive();
   }, 30_000);
@@ -146,6 +148,12 @@ describe('the example application', () => {
       .post(`/orders/${shipped}/ship`)
       .set('x-user-id', ADMIN)
       .expect(409);
+
+    // A guest order: no x-user-id.
+    await http()
+      .post('/orders')
+      .send({ productIds: [2] })
+      .expect(201);
 
     const forCharlie = await http()
       .post('/orders')
@@ -269,16 +277,61 @@ describe('the example application', () => {
     ).toBe(true);
   });
 
-  // NestLens bug, found by this example: the batch watcher hard-codes
-  // `completed` for a wrapped `process()` and reads `processed: 0` as "all of
-  // them" (`r.processed || … || totalItems`). The batch documentation
-  // promises `partial` and `failed`. When this starts passing, drop `.fails`.
-  it.fails('records a partly and a wholly failed import as such', async () => {
+  it('records a partly and a wholly failed import as such', async () => {
     const statuses = (await entries<{ status: string }>('batch')).map(
       ({ payload }) => payload.status,
     );
 
     expect(statuses).toEqual(expect.arrayContaining(['partial', 'failed']));
+  });
+
+  it('records the taken-email INSERT once, as failed, with the driver error', async () => {
+    const inserts = (
+      await entries<{ query: string; parameters?: unknown[]; error?: string }>(
+        'query',
+      )
+    ).filter(
+      ({ payload }) =>
+        payload.query.startsWith('INSERT INTO "users"') &&
+        payload.parameters?.includes('alice@example.com'),
+    );
+
+    expect(inserts.map(({ payload }) => payload.error)).toEqual([
+      expect.stringContaining('UNIQUE constraint failed: users.email'),
+    ]);
+  });
+
+  it('names each @OnEvent listener by class and method', async () => {
+    const created = await entries<{ name: string; listeners: string[] }>(
+      'event',
+    );
+
+    expect(
+      created.find(({ payload }) => payload.name === 'user.created')?.payload
+        .listeners,
+    ).toEqual(['UserEventsListener.sendWelcomeMail']);
+  });
+
+  it("records the transporter's default sender on every mail", async () => {
+    const mail = await eventually<{ from?: string }>('mail');
+
+    expect(mail.length).toBeGreaterThan(0);
+    for (const { payload } of mail) {
+      expect(payload.from).toBe('"NestLens Example" <shop@example.com>');
+    }
+  });
+
+  it('records a webhook as sent to the origin of its URL', async () => {
+    const webhooks = await eventually<{ type: string; recipient: string }>(
+      'notification',
+      (e) => e.payload.type === 'webhook',
+    );
+
+    expect(
+      webhooks
+        .filter(({ payload }) => payload.type === 'webhook')
+        .map(({ payload }) => payload.recipient),
+    ).toContain(new URL(selfUrl).origin + '/***');
   });
 
   describe.runIf(WITH_REDIS)('with REDIS_URL', () => {
@@ -292,20 +345,25 @@ describe('the example application', () => {
       expect(commands).toEqual(expect.arrayContaining(['incr', 'lpush']));
     });
 
-    // NestLens bug, found by this example: `setupBullMQQueue()` reads the
-    // connection from `queue.client`, which BullMQ 6 no longer has (it moved
-    // behind `queue.backend`), and never passes the queue's prefix. Its
-    // QueueEvents listens on localhost:6379, database 0, prefix `bull` — not
-    // where this queue is — so nothing is recorded while the watcher reports
-    // `recording`. When this starts passing, drop `.fails`.
-    it.fails('records the invoice jobs an order queues', async () => {
-      const jobs = await eventually<{ name: string }>(
+    it('records the invoice jobs, a retry and a failure for good', async () => {
+      const jobs = await eventually<{ name: string; status: string }>(
         'job',
-        (e) => e.payload.name === 'send-invoice',
-        5_000,
+        (e) =>
+          e.payload.name === 'sync-to-erp' && e.payload.status === 'failed',
+      );
+      const seen = jobs.map(
+        ({ payload }) => `${payload.name} ${payload.status}`,
       );
 
-      expect(jobs.map(({ payload }) => payload.name)).toContain('send-invoice');
+      expect(seen).toEqual(
+        expect.arrayContaining([
+          'send-invoice completed',
+          'sync-to-erp delayed',
+          'sync-to-erp completed',
+          'sync-to-erp failed',
+          'payment-reminder delayed',
+        ]),
+      );
     });
   });
 });

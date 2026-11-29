@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { MailService } from '../mail/mail.service';
 import { NotificationService } from '../notifications/notification.service';
 import { User } from '../users/user.entity';
+import { SelfUrl } from '../warehouse/self-url';
 import { OrderCreatedEvent, OrderStatusChangedEvent } from './order-events';
 
 @Injectable()
@@ -15,6 +16,7 @@ export class OrderEventsListener {
     private readonly mail: MailService,
     private readonly notifications: NotificationService,
     @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly self: SelfUrl,
   ) {}
 
   @OnEvent('order.created')
@@ -41,7 +43,7 @@ export class OrderEventsListener {
         data: order,
       }),
       this.notifications.sendWebhook({
-        url: '/webhooks/order-events',
+        url: this.self.to('/webhooks/order-events'),
         data: { event: `order.${order.status}`, orderId: order.id },
       }),
       ...(user

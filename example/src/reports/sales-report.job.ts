@@ -23,9 +23,8 @@ export type SalesReportRun =
  * Registered by hand rather than with `@Cron` because a failure is then
  * reported: `@nestjs/schedule` catches what a decorated method throws and only
  * logs it, while a job added to the registry fails where the schedule watcher
- * can see it. `waitForCompletion` makes the tick last as long as the report —
- * without it `cron` does not wait for an async tick, and neither its duration
- * nor its failure belongs to the run.
+ * can see it — with or without `waitForCompletion`. That is set so an hourly
+ * tick that runs long is skipped rather than overlapping the one before.
  *
  * `runNow()` is the report's "run it now" button. `failOnPurpose` makes that
  * one run fail, so the failed state can be seen without breaking anything.

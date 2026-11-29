@@ -96,16 +96,11 @@ test.describe('Watchers recording through real integrations', () => {
       await expect(page.getByTestId('waiting-redis')).toHaveCount(0);
     });
 
-    // NestLens bug, found by this example: `setupBullMQQueue()` reads the
-    // connection from `queue.client`, which BullMQ 6 no longer has, and never
-    // passes the queue's prefix, so its QueueEvents listens somewhere else and
-    // the tab stays empty while the watcher reports `recording`. When this
-    // starts passing, drop `test.fail()`.
     test('the jobs tab lists the invoice jobs orders queue', async ({ page }) => {
-      test.fail();
       await page.goto('/jobs');
 
-      await expect(entryRows(page).first()).toBeVisible({ timeout: 5_000 });
+      await expect(entryRows(page).first()).toBeVisible();
+      await expect(page.getByTestId('waiting-job')).toHaveCount(0);
     });
   });
 

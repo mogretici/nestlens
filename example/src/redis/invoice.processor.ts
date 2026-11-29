@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { Job } from 'bullmq';
+import { UnrecoverableError, type Job } from 'bullmq';
 import { Repository } from 'typeorm';
 import { MailService } from '../mail/mail.service';
 import { Order } from '../orders/order.entity';
@@ -19,8 +19,10 @@ export type InvoiceJob =
  * Works the `invoices` queue.
  *
  * `sync-to-erp` fails its first attempt, the way a flaky downstream does, and
- * succeeds on the retry BullMQ schedules — so the Jobs tab shows a failure and
- * the recovery from it.
+ * succeeds on the retry BullMQ schedules after a backoff; for a guest order,
+ * which the ERP cannot take, it fails for good. BullMQ reports a failure only
+ * when a job will not be retried, so the Jobs tab shows the retry as `delayed`
+ * and the guest order's job as `failed`.
  */
 @Processor(INVOICE_QUEUE)
 export class InvoiceProcessor extends WorkerHost {
@@ -46,6 +48,12 @@ export class InvoiceProcessor extends WorkerHost {
       case 'send-invoice':
         return this.sendInvoice(order);
       case 'sync-to-erp':
+        if (order.userId === null) {
+          // Retrying cannot fix this, so BullMQ is told not to.
+          throw new UnrecoverableError(
+            `The ERP needs a customer account for order ${order.id}`,
+          );
+        }
         if (job.attemptsMade === 0) {
           throw new Error('The ERP timed out (it succeeds on the retry)');
         }

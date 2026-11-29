@@ -56,7 +56,7 @@ phone number), three posts, four products and four orders.
 | view | `ViewService` (Handlebars, `templates/`) under `NESTLENS_VIEW_ENGINE` | `GET /orders/:id/receipt?format=html\|xml` |
 | schedule | `@nestjs/schedule`, found by itself | a timeout at startup, a 30-second interval, a one-minute cron, and an hourly `sales-report` job run now by `POST /reports/sales/run` (`{"failOnPurpose":true}` makes it fail) |
 | graphql | Apollo, the plugin registered by itself | `POST /graphql`; `orders { items { product } }` is an N+1 |
-| job | BullMQ `invoices` queue, `JobWatcher.setupBullMQQueue()` | every order queues three jobs. **Needs `REDIS_URL`**. On BullMQ 6 nothing is recorded yet: `setupBullMQQueue()` does not find the queue's connection or prefix (the `.fails` test in `test/app.e2e-spec.ts`) |
+| job | BullMQ `invoices` queue, `JobWatcher.setupBullMQQueue()` | every order queues three jobs; the ERP sync retries once, and fails for good on a guest order. **Needs `REDIS_URL`** |
 | redis | an ioredis client under `NESTLENS_REDIS_CLIENT` | product view counters, `GET /products/views/*`. **Needs `REDIS_URL`** |
 
 Swagger lists every route at http://localhost:3000/api.

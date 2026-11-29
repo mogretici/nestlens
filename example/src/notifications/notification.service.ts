@@ -5,7 +5,6 @@ import { firstValueFrom } from 'rxjs';
 import { MAILER } from '../mail/mail.service';
 import type { Order } from '../orders/order.entity';
 import { AppPubSub } from '../pub-sub/pub-sub.module';
-import { SelfUrl } from '../warehouse/self-url';
 
 export interface EmailNotification {
   to: string;
@@ -34,9 +33,10 @@ export interface WebhookNotification {
  *
  * Email goes through the same nodemailer transporter as the mail module, a
  * socket notification is a GraphQL subscription event, and a webhook is an
- * HTTP POST to this application's own receiver. There is no SMS provider to
- * run locally, so an SMS is written to the log — and one for a user without a
- * phone number fails, as it would at any provider.
+ * HTTP POST to the URL it is given — this application's own receiver here.
+ * There is no SMS provider to run locally, so an SMS is written to the log —
+ * and one for a user without a phone number fails, as it would at any
+ * provider.
  */
 @Injectable()
 export class NotificationService {
@@ -46,7 +46,6 @@ export class NotificationService {
     @Inject(MAILER) private readonly mailer: Transporter,
     private readonly http: HttpService,
     private readonly pubSub: AppPubSub,
-    private readonly self: SelfUrl,
   ) {}
 
   async sendEmail(notification: EmailNotification): Promise<void> {
@@ -71,8 +70,6 @@ export class NotificationService {
   }
 
   async sendWebhook(notification: WebhookNotification): Promise<void> {
-    await firstValueFrom(
-      this.http.post(this.self.to(notification.url), notification.data),
-    );
+    await firstValueFrom(this.http.post(notification.url, notification.data));
   }
 }
