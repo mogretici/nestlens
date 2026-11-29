@@ -359,6 +359,40 @@ describe('a MongoClient with monitorCommands', () => {
 
     expect(recorded).toEqual([]);
   });
+
+  /**
+   * Bounded by count alone, ten thousand commands whose replies never came,
+   * each holding up to 64 KB of rendered document, could keep 0.6 GB. The
+   * waiting documents are bounded by their size too: past it the oldest is
+   * forgotten, as it is past the count.
+   */
+  it('forgets the oldest waiting command once the waiting documents pass their size bound', async () => {
+    const client = new FakeMongoClient();
+    const { recorded } = await build([client]);
+    const large = { insert: 'logs', documents: [{ text: 'x'.repeat(60 * 1024) }] };
+
+    const oldest = client.start(large);
+    let latest = oldest;
+    // 16 MB of 60 KB documents, and some over.
+    for (let index = 0; index < 300; index++) latest = client.start(large);
+    client.succeed(oldest, 'insert');
+    client.succeed(latest, 'insert');
+
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.payload.query).toBe('logs.insert(1 document)');
+  });
+
+  it('keeps every small command waiting within the size bound', async () => {
+    const client = new FakeMongoClient();
+    const { recorded } = await build([client]);
+
+    const ids = Array.from({ length: 500 }, (_, index) =>
+      client.start({ find: 'users', filter: { n: index } }),
+    );
+    for (const id of ids) client.succeed(id, 'find');
+
+    expect(recorded).toHaveLength(500);
+  });
 });
 
 describe('which request a command belongs to', () => {
