@@ -24,6 +24,7 @@ import { NestLensStreamController } from './stream.controller';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
 import { WatcherStatusService } from '../watchers/watcher-status.service';
+import { QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import { NestLensGuard } from './api.guard';
 import { SpaRouteRegistrar } from './spa-wildcard';
 import { toBaseHref } from './route-path';
@@ -357,6 +358,10 @@ export class NestLensDashboardServer implements OnApplicationBootstrap, OnModule
       {
         provide: WatcherStatusService,
         useValue: borrow(this.moduleRef.get(WatcherStatusService, { strict: false })),
+      },
+      {
+        provide: QueryExplainService,
+        useValue: borrow(this.moduleRef.get(QueryExplainService, { strict: false })),
       },
     ];
   }

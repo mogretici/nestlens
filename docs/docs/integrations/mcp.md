@@ -271,7 +271,8 @@ An agent starts with `nestlens_list_tools`, then calls what it needs. Today the 
 | `get_entries_with_cursor` | Search and filter anything — every filter the dashboard has, by type. |
 | `get_entry` | Open one entry; for a request, with its queries, exceptions and logs. |
 | `get_grouped_entries` | Find the noisy ones: the same query on every request, the same exception hundreds of times. |
-| `get_exceptions`, `get_logs`, `get_queries`, `get_requests` | Quick lists of one kind. |
+| `get_exceptions`, `get_logs`, `get_queries`, `get_requests` | Quick lists of one kind; `nPlusOne: true` on the last two for the N+1s. |
+| `explain_query` | Ask the database for a recorded SELECT's plan, by entry id — [query plans](../watchers/query.md#query-plans-explain). |
 | `get_recording_status` | Tell "nothing happened" from "nothing was recorded". |
 | `get_watcher_status` | Find out why a type has no entries: which watchers are `recording`, `waiting` with nothing to observe, `manual` or `off`, each with the fix. |
 | `get_all_tags`, `get_entries_by_tags` | Work by tag. |
@@ -293,6 +294,7 @@ Anything else that is too long is cut at 60,000 characters, and a note saying th
 - *"Use NestLens: what is failing right now?"*
 - *"Show the slowest requests in the last hour and the queries each one ran."*
 - *"Are there N+1 queries? Group the queries and show the repeated ones."*
+- *"Explain the slowest query of the last hour: is it using an index?"*
 - *"Find the error logs around `POST /orders` and tell me what the request body was."*
 - *"Which exceptions are unresolved? Show me the stack trace of the most frequent."*
 

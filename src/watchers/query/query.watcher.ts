@@ -24,6 +24,11 @@ import { NestLensQuerySubscriber } from './typeorm-subscriber';
 import { NestLensTypeOrmLogger } from './typeorm-logger';
 import { OneRecordPerQuery } from './one-record-per-query';
 import { NPlusOneDetector } from './n-plus-one-detector';
+import {
+  ExplainDataSource,
+  ExplainPrismaClient,
+  QueryExplainService,
+} from './explain/query-explain.service';
 import { sqlFingerprint } from './sql-fingerprint';
 import { currentRequestId } from '../../core/request-context';
 import { resolveWatcherConfig } from '../watcher-config';
@@ -191,6 +196,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   private readonly ownedPrismaClients: PrismaAttachment[] = [];
   /** Holdings this watcher queues on, so closing first leaves the queue. */
   private readonly waitingOn: Holding[] = [];
+  /** What it handed the explain service, taken back when it closes. */
+  private readonly explainable: (() => void)[] = [];
 
   constructor(
     private readonly collector: CollectorService,
@@ -199,6 +206,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     private readonly nestlensConfig: NestLensConfig,
     @Optional() statusService?: WatcherStatusService,
     @Optional() private readonly nPlusOne?: NPlusOneDetector,
+    @Optional() private readonly explainer?: QueryExplainService,
   ) {
     const watcherConfig = nestlensConfig.watchers?.query;
     this.config = resolveWatcherConfig(watcherConfig, { slowThreshold: 100 });
@@ -284,6 +292,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
    * nothing, while the closed application's collector went on being called.
    */
   onModuleDestroy(): void {
+    for (const forget of this.explainable.splice(0)) forget();
+
     for (const holding of this.waitingOn) {
       holding.waiting = holding.waiting.filter((waiter) => waiter.watcher !== this);
     }
@@ -463,6 +473,16 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     holding.owner = this;
     marked[TYPEORM_ATTACHED] = holding;
     this.attachedDataSources.push({ dataSource: ds, holding, subscriber, wrapped, original });
+    const runnable = ds as Partial<ExplainDataSource>;
+    if (
+      this.explainer &&
+      typeof runnable.query === 'function' &&
+      typeof runnable.createQueryRunner === 'function'
+    ) {
+      this.explainable.push(
+        this.explainer.registerDataSource(connectionName, runnable as ExplainDataSource),
+      );
+    }
     return 'attached';
   }
 
@@ -608,6 +628,10 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     // Named the owner once recording is in place, never before.
     attachment.owner = this;
     this.ownedPrismaClients.push(attachment);
+    const raw = client as Partial<ExplainPrismaClient>;
+    if (this.explainer && typeof raw.$queryRawUnsafe === 'function') {
+      this.explainable.push(this.explainer.registerPrismaClient(raw as ExplainPrismaClient));
+    }
 
     if (client.$use) return 'middleware';
 

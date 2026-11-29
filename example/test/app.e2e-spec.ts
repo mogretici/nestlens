@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types';
-import { NestLensLogger } from 'nestlens';
+import { CollectorService, NestLensLogger } from 'nestlens';
 import { AppModule } from './../src/app.module';
 import Redis from 'ioredis';
 import { redisUrl } from './../src/redis/redis-url';
@@ -216,6 +216,11 @@ describe('the example application', () => {
       .expect(200);
     const lines = await http().get('/orders/lines').expect(200);
     orderLines = (lines.body as unknown[]).length;
+
+    // Entries are buffered for up to a second; the tests read what is stored,
+    // and the N+1 tags follow each save.
+    await app.get(CollectorService).flush();
+    await new Promise((resolve) => setTimeout(resolve, 50));
   };
 
   it('answers on its root', async () => {
@@ -386,6 +391,38 @@ describe('the example application', () => {
     );
 
     expect(statuses).toEqual(expect.arrayContaining(['partial', 'failed']));
+  });
+
+  it('plans a recorded SELECT on request, and refuses an INSERT', async () => {
+    const queries = await http()
+      .get(`${API}/queries`)
+      .query({ limit: 500 })
+      .expect(200);
+    const recorded = (
+      queries.body as { data: (Entry<{ query: string }> & { id: number })[] }
+    ).data;
+    const select = recorded.find(({ payload }) =>
+      /^SELECT .* FROM "products" .* WHERE /.test(payload.query),
+    );
+    const insert = recorded.find(({ payload }) =>
+      payload.query.startsWith('INSERT'),
+    );
+
+    const planned = await http()
+      .get(`${API}/queries/${select?.id}/explain`)
+      .expect(200);
+    const plan = (planned.body as { data: { database: string; plan: string } })
+      .data;
+    expect(plan.database).toBe('sqlite');
+    expect(plan.plan).toMatch(/^QUERY PLAN\n`--SEARCH/);
+
+    const refused = await http()
+      .get(`${API}/queries/${insert?.id}/explain`)
+      .expect(400);
+    expect(
+      (refused.body as { error: { details: { reason: string } } }).error.details
+        .reason,
+    ).toBe('not-select');
   });
 
   it('records the taken-email INSERT once, as failed, with the driver error', async () => {

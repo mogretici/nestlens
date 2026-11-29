@@ -63,6 +63,22 @@ NestLensModule.forRoot({
 })
 ```
 
+### Query plans
+
+A recorded SELECT's plan is one click away on its detail page, and one call
+away as `GET queries/:id/explain` and the MCP tool `explain_query`; see
+[Query plans](../watchers/query.md#query-plans-explain). It sends `EXPLAIN`,
+never `EXPLAIN ANALYZE`, to the connection that ran the query.
+
+On by default except in production. Where `NODE_ENV` is `production` it
+answers `403` until you switch it on; `false` switches it off everywhere:
+
+```typescript
+NestLensModule.forRoot({
+  watchers: { query: { explain: true } },
+})
+```
+
 ### Outgoing calls the HTTP client tab did not show before
 
 With `watchers.httpClient` on, the tab records every outgoing `fetch`,

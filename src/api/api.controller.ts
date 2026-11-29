@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Inject,
+  Optional,
   Param,
   ParseIntPipe,
   Patch,
@@ -22,6 +23,8 @@ import { CollectorService } from '@/core';
 import { NestLensConfig, NESTLENS_API_PREFIX, NESTLENS_CONFIG } from '@/nestlens.config';
 import { EntryType, CursorPaginatedResponse, CursorPaginationParams, Entry } from '@/types';
 import { NestLensGuard } from './api.guard';
+import { ErrorCode } from './constants/error-codes';
+import { ExplainError, QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import {
   CheckNewQueryDto,
   CursorQueryDto,
@@ -68,6 +71,7 @@ export class NestLensApiController {
     private readonly config: NestLensConfig,
     private readonly pruningService: PruningService,
     private readonly collectorService: CollectorService,
+    @Optional() private readonly queryExplain?: QueryExplainService,
   ) {}
 
   /**
@@ -285,6 +289,37 @@ export class NestLensApiController {
       ...(query.slow === undefined ? {} : { slow: query.slow }),
       ...(query.nPlusOne === undefined ? {} : { nPlusOne: query.nPlusOne }),
     });
+  }
+
+  @NestLensTool({
+    description:
+      "The database's plan for one recorded SELECT, by query entry id: EXPLAIN (never EXPLAIN ANALYZE) on the DataSource or Prisma client that ran it, with its recorded parameters, read-only and time-limited. Postgres and MySQL answer JSON, SQLite the sqlite3 shell's tree. Refused, with a reason, for anything but one SELECT, for masked parameters the database cannot plan without, and in production unless watchers.query.explain is true.",
+  })
+  @Get('queries/:id/explain')
+  async explainQuery(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
+    const entry = await this.storage.findById(id);
+    if (!entry) throw NestLensApiException.entryNotFound(id);
+    if (!this.queryExplain) {
+      throw new NestLensApiException(
+        ErrorCode.FORBIDDEN,
+        'Query plans need the query watcher, which is off.',
+      );
+    }
+
+    try {
+      return { data: await this.queryExplain.explain(entry) };
+    } catch (error) {
+      if (!(error instanceof ExplainError)) throw error;
+      if (error.kind === 'disabled') {
+        throw new NestLensApiException(ErrorCode.FORBIDDEN, error.message);
+      }
+      if (error.kind === 'refused') {
+        throw new NestLensApiException(ErrorCode.BAD_REQUEST, error.message, {
+          reason: error.reason,
+        });
+      }
+      throw new NestLensApiException(ErrorCode.EXPLAIN_FAILED, error.message);
+    }
   }
 
   @NestLensTool({

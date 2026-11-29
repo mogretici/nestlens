@@ -27,6 +27,9 @@ export enum ErrorCode {
   // Configuration errors
   CONFIG_ERROR = 'ERR_CONFIG',
   DISABLED = 'ERR_DISABLED',
+
+  // A query plan the database did not give
+  EXPLAIN_FAILED = 'ERR_EXPLAIN_FAILED',
 }
 
 /**
@@ -46,6 +49,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   [ErrorCode.STORAGE_TIMEOUT]: 'Storage operation timed out',
   [ErrorCode.CONFIG_ERROR]: 'Configuration error',
   [ErrorCode.DISABLED]: 'NestLens is disabled',
+  [ErrorCode.EXPLAIN_FAILED]: 'The database did not give a plan',
 };
 
 /**
@@ -65,4 +69,5 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.STORAGE_TIMEOUT]: 504,
   [ErrorCode.CONFIG_ERROR]: 500,
   [ErrorCode.DISABLED]: 503,
+  [ErrorCode.EXPLAIN_FAILED]: 422,
 };

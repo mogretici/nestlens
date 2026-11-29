@@ -161,6 +161,13 @@ export interface QueryWatcherConfig {
   ignorePatterns?: RegExp[];
   /** N+1 detection. Default: on, with five runs taking 50 ms in all. */
   nPlusOne?: boolean | QueryNPlusOneConfig;
+  /**
+   * Let the dashboard and the API ask the database for a recorded SELECT's
+   * plan (`EXPLAIN`, never `EXPLAIN ANALYZE`), on the connection that ran it.
+   * Default: on, except when `NODE_ENV` is `production`, where it has to be
+   * switched on here.
+   */
+  explain?: boolean;
 }
 
 export interface RequestWatcherConfig {

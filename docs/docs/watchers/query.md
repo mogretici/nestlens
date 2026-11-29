@@ -45,6 +45,7 @@ NestLensModule.forRoot({
 | `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
 | `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
 | `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
+| `explain` | boolean | `true`, `false` in production | [Query plans](#query-plans-explain) on request |
 
 ## Payload Structure
 
@@ -240,6 +241,95 @@ What it does not see:
   [Prisma: requests and N+1 detection](../integrations/prisma.md#requests-and-n1-detection);
 - a request that ran more than 100 distinct statements: the rest of them are
   not followed.
+
+## Query Plans (EXPLAIN)
+
+A slow query's detail page has an **Explain** button: NestLens asks the
+database that ran the query how it plans it, and shows the answer. The same
+is `GET __nestlens__/api/queries/:id/explain`, and the MCP tool
+`explain_query`. Nothing is planned until someone asks.
+
+```json
+{
+  "data": {
+    "entryId": 42,
+    "database": "postgres",
+    "statement": "SELECT \"user\".\"id\" FROM \"user\" WHERE \"user\".\"email\" = $1",
+    "format": "json",
+    "plan": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Index Scan\", …",
+    "generic": false,
+    "truncated": false
+  }
+}
+```
+
+### What is sent, and what is not
+
+The plan is asked of your own database on your application's own connection,
+so what reaches it is narrow:
+
+- **Only a query NestLens recorded.** The request names an entry by id; it
+  never carries SQL. The statement is the one recorded, and the parameters are
+  the ones recorded with it.
+- **Only one statement that reads.** Before anything is sent, the statement is
+  read as the database reads it — outside quotes, literals and comments — and
+  has to be one `SELECT`, or a `WITH` whose parts only select, with at most a
+  trailing `;`. Refused, with the reason: any other statement; more than one; a
+  data-modifying `WITH`, `SELECT … INTO` and `FOR UPDATE`; a line comment (the
+  statement was recorded on one line, so what followed the comment is inside it
+  now); MySQL's executable `/*! … */`; a backslash inside a quoted part, where
+  Postgres and MySQL disagree about where the quote ends. Block comments are
+  taken out of what is sent.
+- **`EXPLAIN`, never `EXPLAIN ANALYZE`.** `EXPLAIN` plans the statement without
+  running it. `ANALYZE` runs it — a SELECT's volatile functions included — so
+  it is not offered; the entry's duration already says how long the run took.
+- **Read-only, and time-limited.** On Postgres inside `BEGIN TRANSACTION READ
+  ONLY` with `SET LOCAL statement_timeout = 5000`, rolled back; on MySQL and
+  MariaDB inside `START TRANSACTION READ ONLY`, rolled back. Everywhere the
+  answer is given up after 5 seconds, and the connection goes back to its pool
+  when the database finishes.
+- **Bounded.** A plan is cut at 100,000 characters (`truncated: true`); a
+  database's refusal is returned as its first line, at most 500 characters,
+  and never with the connection's settings. The plan is not stored.
+- **Behind NestLensGuard**, like every other route, and logged
+  (`Planned query entry 42 on postgres`).
+- **Off in production unless switched on.** Where `NODE_ENV` is `production`
+  the route answers `403` until `watchers.query.explain` is `true`; `false`
+  switches it off everywhere.
+
+A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
+`several-statements`, `line-comment`, `executable-comment`,
+`backslash-in-quotes`, `unterminated`, `mixed-placeholders`, `not-a-query`,
+`masked-query`, `masked-parameters`, `missing-parameters`,
+`parameters-mismatch`, `unreadable-parameters`, `unknown-connection`,
+`several-prisma-clients`, `unsupported-database` — and its message says it in
+a sentence. A database that does not answer with a plan is a `422`.
+
+### Masked parameters
+
+A plan depends on the values: an index that suits a rare email may not suit
+a common status. A parameter masked when it was recorded is not guessed at.
+Postgres 16 and later plan the statement without values — `EXPLAIN
+(GENERIC_PLAN)`, the plan it uses when it cannot see them — and the answer
+says so (`generic: true` and a `note`). Every other database is refused with
+`masked-parameters`, naming the parameter. To plan it with its value, leave
+that field out of the masking terms. A parameter recorded as an object — a
+Buffer, a JSON column — cannot be sent back as it was, and is refused too.
+
+### Per database
+
+| Database | Through | Plan | Read-only | Time limit | Masked parameters | Measured |
+|---|---|---|---|---|---|---|
+| PostgreSQL | TypeORM `postgres`, Prisma `postgresql` | `EXPLAIN (FORMAT JSON)` | `BEGIN TRANSACTION READ ONLY` | `statement_timeout`, 5 s | generic plan from 16 | 14.17 and 17.6: TypeORM with `pg`; Prisma 6.19.3 (Rust engine) and 7.10.1 (`@prisma/adapter-pg`) on 17 |
+| MySQL | TypeORM `mysql`, Prisma `mysql` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` (TypeORM) | 5 s, NestLens's side | refused | 8.4: TypeORM with `mysql2`. Prisma on MySQL against driver-shaped fakes only |
+| MariaDB | TypeORM `mariadb` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` | 5 s, NestLens's side | refused | 11.4: TypeORM with `mysql2` |
+| SQLite | TypeORM `sqlite`, `better-sqlite3`; Prisma `sqlite` | `EXPLAIN QUERY PLAN`, drawn as the sqlite3 shell draws it | not needed: it does not run the statement | 5 s, NestLens's side | refused | TypeORM with better-sqlite3; Prisma 6.19.3 (both engines) and 7.10.1 |
+| SQL Server, Oracle, CockroachDB, MongoDB, others | — | refused, `unsupported-database` | | | | |
+
+A Prisma query names no client, so with more than one Prisma client recorded
+a Prisma query is refused (`several-prisma-clients`); TypeORM queries name
+their DataSource. Prisma 6.13 and earlier record operation names
+(`User.findMany`), not SQL, and those have no plan.
 
 ### Filtering Noisy Queries
 

@@ -42,6 +42,36 @@ async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> 
   return response.json();
 }
 
+/** A recorded query's plan, as `GET queries/:id/explain` answers it. */
+export interface QueryPlan {
+  entryId?: number;
+  database: 'postgres' | 'mysql' | 'mariadb' | 'sqlite';
+  statement: string;
+  format: 'json' | 'text';
+  plan: string;
+  generic: boolean;
+  truncated: boolean;
+  note?: string;
+}
+
+/**
+ * Asks the database for a recorded query's plan.
+ *
+ * A refusal is an answer, not a failure: the API says why — not a SELECT,
+ * masked parameters, off in production — and the reader needs those words.
+ */
+export async function explainQuery(
+  id: number,
+): Promise<{ ok: true; result: QueryPlan } | { ok: false; message: string }> {
+  const response = await fetch(`${API_BASE}/queries/${id}/explain`);
+  const body = (await response.json().catch(() => undefined)) as
+    | { data?: QueryPlan; error?: { message?: string } }
+    | undefined;
+
+  if (response.ok && body?.data) return { ok: true, result: body.data };
+  return { ok: false, message: body?.error?.message ?? `API error: ${response.status}` };
+}
+
 export async function getEntry(id: number): Promise<ApiResponse<Entry>> {
   return fetchApi(`/entries/${id}`);
 }
