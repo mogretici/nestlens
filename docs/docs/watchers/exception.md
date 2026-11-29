@@ -68,11 +68,17 @@ interface ExceptionEntry {
     message: string;              // Error message
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
-    context?: string;             // 'HTTP': only HTTP exceptions are recorded
+    context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
     request?: {                   // The request that threw
       method: string;
       url: string;
       body?: unknown;
+    };
+    origin?: {                    // The message or gateway event that threw
+      type: 'message' | 'websocket';
+      pattern: string;            // The message pattern, or the event name
+      transport?: string;         // 'tcp', 'kafka', ...; absent for a gateway
+      data?: unknown;
     };
   };
 }
@@ -309,10 +315,29 @@ To be told about exceptions as they happen, send them to a webhook: see
 
 ## Context Types
 
-Only exceptions from HTTP handlers are recorded, so `context` is always
-`HTTP`. An exception in a microservice (`rpc`) or a WebSocket gateway (`ws`)
-is handed back to Nest unrecorded, and one thrown by a GraphQL resolver is
-recorded by the [GraphQL watcher](./graphql) instead.
+`context` says where the exception was thrown: `HTTP` for a route, `RPC` for a
+microservice handler, `WebSocket` for a gateway. One a GraphQL resolver throws
+is recorded by the [GraphQL watcher](./graphql) instead.
+
+## Microservices and gateways
+
+With the [message watcher](./message) or the [WebSocket watcher](./websocket)
+on, an exception their handlers throw is recorded here, with `origin` naming
+the message or event and the same `requestId` as the message's entry. What the
+caller receives is what it receives without NestLens.
+
+Where Nest gives a microservice the global filters — a standalone one, or a
+hybrid one connected with `app.connectMicroservice(options, { inheritAppConfig:
+true })` — this filter also sees what is thrown before a handler runs, such as
+a guard's refusal, records it, and answers with Nest's own reply for a
+microservice: an `RpcException`'s error, or `Internal server error`. It used to
+rethrow those, which a microservice does not read as an answer: an
+`RpcException` meant for the caller reached it as `Internal server error` on
+NestJS 12, and as the thrown value itself on NestJS 9. An exception reaching
+both the handler's watcher and this filter is recorded once.
+
+A gateway gets no global filter at all, so a guard's refusal there is not
+recorded. The exception watcher switched off records neither.
 
 ## Immediate Collection
 

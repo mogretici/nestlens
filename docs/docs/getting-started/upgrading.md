@@ -29,6 +29,40 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.x → 0.21.0
+
+Nothing to edit. Two watchers are new, both off until switched on, and the
+exception watcher records microservice and gateway exceptions.
+
+### Microservice messages and WebSocket gateways
+
+[`watchers.message`](../watchers/message.md) records what a `@MessagePattern`
+or `@EventPattern` handler receives, on every transport and whether the
+microservice is hybrid or standalone; [`watchers.websocket`](../watchers/websocket.md)
+records what a gateway's `@SubscribeMessage` handler receives, on Socket.IO and
+`ws`. Each gets a dashboard page, filters and its `requestId`, so what its
+handler did is listed beside it.
+
+### An exception in a microservice is answered as Nest answers it
+
+An application connected with `inheritAppConfig: true`, or a standalone
+microservice, hands its exceptions to NestLens's global filter. The filter used
+to rethrow them, and a microservice does not read that as an answer: an
+`RpcException` meant for the caller arrived as `Internal server error` on
+NestJS 12, and as the thrown value on NestJS 9. It now records the exception
+and answers with Nest's own reply, so the caller receives what it receives
+without NestLens. `context` on an exception entry is `RPC` or `WebSocket` for
+these, with an `origin` naming the message or event.
+
+### An error's class name, when it never set its own
+
+An exception whose class extends `Error` without setting `name` —
+`RpcException`, `WsException`, `class OutOfStock extends Error {}` — was
+recorded as `Error`. It is recorded under its class name now, so the
+Exceptions page groups each class apart and `ignoreExceptions` matches it by
+that name: `ignoreExceptions: ['OutOfStock']` now ignores it, and `['Error']`
+no longer does.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry

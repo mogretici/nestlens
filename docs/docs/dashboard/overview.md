@@ -25,7 +25,7 @@ into:
 - Background jobs and scheduled tasks
 - Cache operations
 - Event dispatching
-- And 19 entry types in all
+- And 21 entry types in all
 
 ### Entry Type Groups
 
@@ -52,7 +52,7 @@ Each entry type has a tailored display showing relevant information:
 - **Queries** - SQL/query text, parameters, execution time, and slow query indicator
 - **Exceptions** - Error type, message, stack trace, and context
 - **Jobs** - Queue name, status, attempts, and processing duration
-- **And more** - Each of the 19 entry types has optimized visualization
+- **And more** - Each of the 21 entry types has optimized visualization
 
 ## Dashboard Layout
 
