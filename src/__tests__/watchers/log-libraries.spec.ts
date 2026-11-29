@@ -11,7 +11,7 @@
  *
  * Following AAA (Arrange-Act-Assert).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Writable } from 'node:stream';
 import pino, { Logger as PinoLogger, LoggerOptions } from 'pino';
 import { createLogger, format, Logger as WinstonLogger, transports } from 'winston';
@@ -227,6 +227,24 @@ describe('pinoHooks()', () => {
       logger.child({ requestId: 'r-1' }).info({ orderId: 7 }, 'Placed');
 
       expect(recorded[0].metadata).toEqual({ orderId: 7 });
+    });
+
+    it('parses no line that has no fields to read', () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger } = pinoAs({}, nestLens.pinoHooks());
+      const parse = vi.spyOn(JSON, 'parse');
+
+      let parsed: number;
+      try {
+        logger.info('Order %s placed', 'A-7');
+        logger.info({ orderId: 7 }, 'Placed');
+        parsed = parse.mock.calls.length;
+      } finally {
+        parse.mockRestore();
+      }
+
+      expect(parsed).toBe(1);
+      expect(recorded.map(({ message }) => message)).toEqual(['Order A-7 placed', 'Placed']);
     });
 
     it("records what the application's own streamWrite leaves", () => {

@@ -135,6 +135,7 @@ interface PendingLine {
   args: unknown[];
   level: LogLevelName;
   written?: Record<string, unknown>;
+  /** Whether the line has been read, or there is nothing in it to read. */
   seen: boolean;
 }
 
@@ -171,7 +172,10 @@ export const pinoHooks = (
         }
 
         const outer = pending;
-        const call: PendingLine = { args: written, level: recorded, seen: false };
+        // Without a merging object or an error there is no field to read: no parse.
+        const first = written[0];
+        const seen = !(first instanceof Error || isRecord(first));
+        const call: PendingLine = { args: written, level: recorded, seen };
         pending = call;
         try {
           Reflect.apply(method, this, written);
