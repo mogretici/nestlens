@@ -125,7 +125,12 @@ pino, winston, nestjs-pino, any logger object rather than `logger: false` —
 Nest's `ExceptionsHandler` logs every 5xx it answers at `error`, and so does a
 catch-all filter that logs, under the request's id; that line paged a second
 time, as *New log entry*. An `error` or `fatal` line logged by a request is now
-part of that request's one failure. A request that answered fine but logged an
+part of that request's one failure. Whichever of a request's entries arrives
+first is the page — often that line, since the exception is written once the
+answer is out — so each now says what failed: a log line gives its level,
+context and first line (`Error: <message>` for Nest's), a request its method,
+path and status, an operation its name, status and first error. A message adds
+at most 500 characters to a page. A request that answered fine but logged an
 error still pages once; a line logged outside any request pages as before.
 
 ### A rate beside `failures-only` keeps what it picks

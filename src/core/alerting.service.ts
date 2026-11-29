@@ -107,6 +107,23 @@ const failedRequestOf = (entry: Entry): string | undefined =>
  */
 const FAILED_REQUEST_MEMORY_MS = 60_000;
 
+/**
+ * The most a message adds to a page. Telegram refuses a message over 4096
+ * characters, so an unbounded one cost the alert itself; a line or two says
+ * what failed, and the rest is on the dashboard.
+ */
+const MAX_DESCRIPTION = 500;
+
+/** The first line of `text`, bounded to {@link MAX_DESCRIPTION}. */
+const firstLine = (text: string | undefined): string => {
+  const line = (text ?? '').split('\n', 1)[0].trim();
+  return line.length > MAX_DESCRIPTION ? `${line.slice(0, MAX_DESCRIPTION - 1)}…` : line;
+};
+
+/** `text` bounded to {@link MAX_DESCRIPTION}. */
+const bounded = (text: string): string =>
+  text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}…` : text;
+
 /** Concise, safe summary of an entry used to build webhook payloads. */
 interface AlertSummary {
   type: EntryType;
@@ -345,7 +362,50 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
       return {
         type: entry.type,
         title: payload.name ?? 'Exception',
-        description: `${payload.message ?? ''}${route}`.trim(),
+        description: `${bounded(payload.message ?? '')}${route}`.trim(),
+        id: entry.id,
+        requestId: entry.requestId,
+      };
+    }
+
+    // A request's one page is whichever of its entries arrives first, and the
+    // line Nest's ExceptionsHandler logs usually arrives before the exception,
+    // which is written once the answer is out. Each says what failed. The
+    // message is the masked one, its first line: Nest logs the stack there.
+    if (entry.type === 'log') {
+      const { level, context, message } = entry.payload;
+      return {
+        type: entry.type,
+        title: `${level.toUpperCase()} log${context ? ` (${context})` : ''}`,
+        description: firstLine(message),
+        id: entry.id,
+        requestId: entry.requestId,
+      };
+    }
+
+    if (entry.type === 'request') {
+      const { method, path, url, statusCode } = entry.payload;
+      return {
+        type: entry.type,
+        title: 'Request failed',
+        description: bounded(`${method ?? ''} ${path ?? url ?? ''} → ${statusCode ?? ''}`.trim()),
+        id: entry.id,
+        requestId: entry.requestId,
+      };
+    }
+
+    if (entry.type === 'graphql') {
+      const { operationType, operationName, statusCode, errors } = entry.payload;
+      const operation = [operationType, operationName].filter(Boolean).join(' ');
+      return {
+        type: entry.type,
+        title: 'GraphQL operation failed',
+        description: [
+          `${operation || 'operation'} → ${statusCode ?? ''}`.trim(),
+          firstLine(errors?.[0]?.message),
+        ]
+          .filter(Boolean)
+          .join('\n'),
         id: entry.id,
         requestId: entry.requestId,
       };

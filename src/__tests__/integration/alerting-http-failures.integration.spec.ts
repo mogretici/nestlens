@@ -49,7 +49,7 @@ import request from 'supertest';
 import { NestLensModule } from '../../nestlens.module';
 import { CollectorService } from '../../core/collector.service';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
-import { ExceptionEntry } from '../../types';
+import { ExceptionEntry, LogEntry } from '../../types';
 
 const SENTINEL = 'alerting probe: sentinel';
 
@@ -74,7 +74,7 @@ class AllExceptionsFilter implements ExceptionFilter {
         : (exception as { code?: unknown }).code === 'P2025'
           ? 404
           : 500;
-    if (status >= 500) this.logger.error(`answered ${status}`, (exception as Error).stack);
+    if (status >= 500) this.logger.error((exception as Error).message, (exception as Error).stack);
     response.status(status).json({ statusCode: status });
   }
 }
@@ -247,12 +247,21 @@ describe.each(
     return posts.filter((text) => !text.includes(SENTINEL));
   };
 
-  it('pages once for a route that fails unexpectedly', async () => {
-    expect(await pagesFor('/probe/server-failure', 500)).toHaveLength(1);
+  // The one page says what failed, whichever entry of the request opened it:
+  // the exception, or the line Nest's ExceptionsHandler (or the application's
+  // filter) logged with the error's message.
+  it('pages once for a route that fails unexpectedly, with its message', async () => {
+    const pages = await pagesFor('/probe/server-failure', 500);
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toContain('alerting probe: a route failed');
   });
 
-  it('pages once for a database error answered with a 500', async () => {
-    expect(await pagesFor('/probe/database-failure', 500)).toHaveLength(1);
+  it('pages once for a database error answered with a 500, with its message', async () => {
+    const pages = await pagesFor('/probe/database-failure', 500);
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toContain('connection lost');
   });
 
   it('never pages for a bad request', async () => {
@@ -260,10 +269,31 @@ describe.each(
   });
 
   if (logging === "the application's logger") {
-    it('pages once for an error logged by a request that succeeded', async () => {
+    it('pages once for an error logged by a request that succeeded, with the line', async () => {
       const pages = await pagesFor('/probe/logged-failure', 200);
 
       expect(pages).toHaveLength(1);
+      expect(pages[0]).toContain('alerting probe: the cache is unreachable');
+    });
+
+    // What the page is made from when that line arrives first: Nest's own
+    // ExceptionsHandler line, or the application filter's, as recorded.
+    it("records the error line a 5xx is logged with, under the request's id", async () => {
+      await pagesFor('/probe/server-failure', 500);
+
+      const storage = app!.get<StorageInterface>(STORAGE);
+      const exceptions = (await storage.find({ type: 'exception', limit: 10 })) as ExceptionEntry[];
+      const routed = exceptions.find((entry) => entry.payload.request !== undefined);
+      const lines = (await storage.find({ type: 'log', limit: 100 })) as LogEntry[];
+      const line = lines.find((entry) => entry.payload.level === 'error');
+      expect(routed?.requestId).toBeDefined();
+      expect(line?.requestId).toBe(routed?.requestId);
+      // Nest 11's ExceptionsHandler logs the stack as the message, first line
+      // `Error: <message>`; a filter of the application's logs what it chose.
+      expect(line?.payload.context).toBe(
+        order === "NestLens's filter alone" ? 'ExceptionsHandler' : 'AllExceptionsFilter',
+      );
+      expect(line?.payload.message.split('\n')[0]).toContain('alerting probe: a route failed');
     });
   }
 
