@@ -218,4 +218,60 @@ describe('a watched cron job', () => {
       expect(entries.map((e) => e.status)).toEqual(['started', 'completed']);
     });
   });
+
+  // cron 4.4 (what @nestjs/schedule 6 and 12 pin) calls `catch` on a thenable a
+  // callback returns when it does not wait for it, and hands the rejection to
+  // its errorHandler (job.js:126-139). The thenable runs either way, so its
+  // outcome is watched, through what cron calls, and it runs once.
+  describe('on cron 4, which calls catch on a returned thenable', () => {
+    class Cron4Job extends Cron35Job {
+      errorHandler?: (error: unknown) => void;
+
+      async fireOnTick(): Promise<void> {
+        if (this.waitForCompletion && this._isCallbackRunning) return;
+        this._isCallbackRunning = true;
+        try {
+          for (const callback of this._callbacks) {
+            const result = callback.call(this.context) as { then?: unknown; catch?: unknown };
+            if (result && typeof result === 'object' && typeof result.then === 'function') {
+              if (this.waitForCompletion) await result;
+              else
+                (result as Promise<unknown>).catch((error: unknown) => this.errorHandler?.(error));
+            }
+          }
+        } catch (error) {
+          this.errorHandler?.(error);
+        } finally {
+          this._isCallbackRunning = false;
+        }
+      }
+    }
+
+    it('records a lazy thenable that rejects as failed, runs it once, and cron still gets the error', async () => {
+      let ran = 0;
+      const rejecting = {
+        then(ok: (v: unknown) => unknown, fail: (e: unknown) => unknown) {
+          ran += 1;
+          return Promise.reject(new Error('query failed')).then(ok, fail);
+        },
+        catch(fail: (e: unknown) => unknown) {
+          return this.then((v) => v, fail);
+        },
+      };
+      const handled: unknown[] = [];
+      const job = new Cron4Job(() => rejecting);
+      job.errorHandler = (error) => void handled.push(error);
+      jobs.set('cron4', job);
+      watcher.onApplicationBootstrap();
+
+      await job.fireOnTick();
+      await settle();
+
+      expect(ran).toBe(1);
+      expect(handled).toEqual([expect.objectContaining({ message: 'query failed' })]);
+      expect(entries.filter((e) => e.status !== 'started')).toEqual([
+        expect.objectContaining({ status: 'failed', error: 'query failed' }),
+      ]);
+    });
+  });
 });

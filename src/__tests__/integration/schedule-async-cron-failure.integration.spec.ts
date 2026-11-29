@@ -122,4 +122,36 @@ describe('an async cron job added to the registry', () => {
 
     expect(callbacks).toEqual([onTick]);
   });
+
+  // The installed cron is 4.4.0, as @nestjs/schedule pins it.
+  it('records a lazy thenable that rejects as failed on the real cron 4, running it once', async () => {
+    moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    await moduleRef.init();
+    let ran = 0;
+    const handled: unknown[] = [];
+    const lazy = {
+      then(ok: (v: unknown) => unknown, fail: (e: unknown) => unknown) {
+        ran += 1;
+        return Promise.reject(new Error('lazy query failed')).then(ok, fail);
+      },
+      catch(fail: (e: unknown) => unknown) {
+        return this.then((v) => v, fail);
+      },
+    };
+    const job = CronJob.from({
+      cronTime: '0 0 1 1 *',
+      onTick: (() => lazy) as unknown as () => void,
+      errorHandler: (error) => void handled.push(error),
+    });
+    moduleRef.get(SchedulerRegistry).addCronJob('lazy-cron4', job);
+
+    await job.fireOnTick();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(ran).toBe(1);
+    expect(handled).toEqual([expect.objectContaining({ message: 'lazy query failed' })]);
+    expect(await runs('lazy-cron4')).toEqual([
+      expect.objectContaining({ status: 'failed', error: 'lazy query failed' }),
+    ]);
+  });
 });
