@@ -118,6 +118,15 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
   /** What the client last said of a lost connection, until it says it is ready. */
   private lost?: string;
+  /** Whether the client has ever said it is ready. */
+  private everReady = false;
+
+  connectionState(): 'settling' | 'settled' {
+    if (this.hostStatus().state !== 'recording' || this.lost || this.everReady) return 'settled';
+    const { status } = (this.redisClient ?? {}) as { status?: unknown };
+    if (status === 'ready') this.everReady = true;
+    return status === 'connecting' || status === 'connect' ? 'settling' : 'settled';
+  }
   /** The connection listeners put on the client, to take off again. */
   private readonly connectionListeners: [string, () => void][] = [];
 
@@ -148,6 +157,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     }
     follow('ready', () => {
       this.lost = undefined;
+      this.everReady = true;
     });
   }
 

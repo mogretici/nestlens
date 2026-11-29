@@ -132,6 +132,12 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * the reason either way — with the error's code, never its address — so one
    * queue that records does not hide another that does not.
    */
+  connectionState(): 'settling' | 'settled' {
+    return this.bullmqQueues.some((q) => q.state === 'connecting' && q.code === undefined)
+      ? 'settling'
+      : 'settled';
+  }
+
   watcherStatus(): WatcherStatus {
     if (!this.config.enabled) return switchedOff(watcherDocs('watchers/job'));
 

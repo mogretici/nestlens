@@ -1,4 +1,11 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap, Type } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+  Type,
+} from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ENTRY_TYPES, EntryType } from '../types';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
@@ -18,6 +25,12 @@ export interface WatcherStatusSource {
 }
 
 export type WatcherStatusSources = Record<EntryType, WatcherStatusSource>;
+
+/** How long the startup report waits for first connections to settle. */
+const SETTLE_MS = 2_000;
+const SETTLE_POLL_MS = 50;
+/** How often a connection watcher's status is read after startup. */
+const FOLLOW_MS = 1_000;
 
 /** The table in `watcher-status.registry.ts`, provided as a value so this file imports no watcher. */
 export const WATCHER_STATUS_SOURCES = Symbol('NESTLENS_WATCHER_STATUS_SOURCES');
@@ -47,11 +60,13 @@ export interface WatcherStatusReport extends WatcherStatus {
  * run, and lets go when its own hook is done; the last to let go prints it.
  */
 @Injectable()
-export class WatcherStatusService implements OnApplicationBootstrap {
+export class WatcherStatusService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('NestLens');
   /** This service's own hold is the first. */
   private holds = 1;
   private reported = false;
+  /** The settling poll, then the follow interval; one at a time. */
+  private timer?: NodeJS.Timeout;
   private reporters?: Map<EntryType, ReportsWatcherStatus | undefined>;
 
   constructor(
@@ -96,11 +111,94 @@ export class WatcherStatusService implements OnApplicationBootstrap {
     if (this.holds > 0 || this.reported) return;
 
     this.reported = true;
+    this.reportWhenSettled(Date.now());
+  }
 
-    const waiting = this.statuses().filter((status) => status.state === 'waiting');
+  /**
+   * The startup report, once no watcher is still making a first connection.
+   *
+   * At the end of bootstrap a Redis client and a queue's QueueEvents are
+   * still connecting, which is not a fault and reads as recording — so a
+   * Redis that was down at boot was not in the report: it had not failed yet.
+   * The report now waits for those to connect or fail, polling on an unref'd
+   * timer and never holding the bootstrap, at most `SETTLE_MS`; one still
+   * connecting then is listed as not having connected. With nothing
+   * settling it prints at once, as before.
+   */
+  private reportWhenSettled(started: number): void {
+    const settling = this.connectionWatchers().filter(
+      ({ reporter }) => reporter.connectionState?.() === 'settling',
+    );
+    if (settling.length > 0 && Date.now() - started < SETTLE_MS) {
+      this.timer = setTimeout(() => this.reportWhenSettled(started), SETTLE_POLL_MS);
+      this.timer.unref?.();
+      return;
+    }
+
+    const stillSettling = new Set(settling.map(({ type }) => type));
+    const statuses = this.statuses().map((status) =>
+      stillSettling.has(status.type)
+        ? {
+            ...status,
+            state: 'waiting' as const,
+            reason: `${status.reason} It has not connected within ${SETTLE_MS / 1000} s.`,
+          }
+        : status,
+    );
+
+    const waiting = statuses.filter((status) => status.state === 'waiting');
     if (waiting.length > 0) {
       this.logger.warn(waitingWatchersWarning(waiting, this.config));
     }
+
+    this.follow(statuses);
+  }
+
+  /**
+   * After the report: a connection watcher that starts recording nothing says
+   * so once, and once more when it records again. Read on an unref'd timer;
+   * a watcher that stays as it is says nothing more.
+   */
+  private follow(reported: WatcherStatusReport[]): void {
+    const watched = new Set(this.connectionWatchers().map(({ type }) => type));
+    if (watched.size === 0) return;
+
+    const last = new Map(
+      reported.filter(({ type }) => watched.has(type)).map(({ type, state }) => [type, state]),
+    );
+
+    const check = (): void => {
+      for (const status of this.statuses()) {
+        if (!watched.has(status.type)) continue;
+        const before = last.get(status.type);
+        last.set(status.type, status.state);
+        if (before === 'recording' && status.state === 'waiting') {
+          this.logger.warn(
+            `${status.option} is recording nothing now: ${status.reason} Fix: ${status.docs}`,
+          );
+        } else if (before === 'waiting' && status.state === 'recording') {
+          this.logger.log(`${status.option} is recording again.`);
+        }
+      }
+    };
+
+    this.timer = setInterval(check, FOLLOW_MS);
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  /** The watchers whose status follows a connection. */
+  private connectionWatchers(): { type: EntryType; reporter: ReportsWatcherStatus }[] {
+    return [...this.resolveReporters()]
+      .filter(
+        (entry): entry is [EntryType, ReportsWatcherStatus] =>
+          typeof entry[1]?.connectionState === 'function',
+      )
+      .map(([type, reporter]) => ({ type, reporter }));
   }
 
   /**

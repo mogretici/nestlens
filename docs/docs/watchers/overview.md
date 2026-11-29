@@ -157,6 +157,22 @@ There are three places to read it:
   makes during `onApplicationBootstrap`, such as a queue registered there, may
   not be in it: Nest does not promise an order between modules' bootstrap
   hooks. A call made later is not. With `enabled: false` nothing is printed.
+
+  A Redis client and a BullMQ queue's `QueueEvents` are usually still making
+  their first connection when bootstrap ends, which is not a fault. So when one
+  is, the warning waits — after bootstrap, never holding it or `app.listen()`,
+  at most two seconds — for it to connect or fail, and a Redis that was down at
+  boot is in it; one still connecting after two seconds is listed as not
+  having connected. After that, a Redis or job watcher that starts recording
+  nothing because its connection was lost says so once, and once more when it
+  records again:
+
+  ```text
+  WARN [NestLens] watchers.redis is recording nothing now: The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (reconnecting): its commands wait until it connects. Fix: …
+  LOG  [NestLens] watchers.redis is recording again.
+  ```
+
+  Neither names the server's address.
 - **`GET /nestlens/__nestlens__/api/watchers`** answers every watcher as it is
   now, behind the same access control as the rest of the API, and AI agents
   reach it through the [MCP server](../integrations/mcp.md) as
