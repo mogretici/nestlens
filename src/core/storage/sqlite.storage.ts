@@ -762,6 +762,11 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       params.push(filters.requestId);
     }
 
+    if (filters.traceId) {
+      conditions.push("json_extract(e.payload, '$.traceId') = ?");
+      params.push(filters.traceId);
+    }
+
     // How long it took. `json_extract` gives NULL for an entry that measures
     // nothing, and a NULL comparison is not true, so those are excluded — the
     // same answer the other two backends give.

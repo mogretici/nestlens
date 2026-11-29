@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Filtering
 
-The API accepts 51 filter parameters, and the dashboard reaches them from the
+The API accepts 52 filter parameters, and the dashboard reaches them from the
 header, the search box and the values in each table.
 
 ## Filter Types
@@ -41,6 +41,10 @@ Available on every list:
 - **Request** (`requestId`) - Everything one request produced, which is what an
   entry's detail page shows. API only, except on the Queries page, where a
   request's N+1 callout links with it
+- **Trace** (`traceId`) - Everything recorded inside one OpenTelemetry trace,
+  of every type when no `type` is given: 32 hex characters, capitals accepted.
+  API only; an entry's page lists the rest of its trace. See
+  [OpenTelemetry](../integrations/opentelemetry.md)
 
 ### Request Filters
 

@@ -2,8 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { parseDate } from '../utils/date';
-import { ArrowLeft } from 'lucide-react';
-import { getEntry } from '../api';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { getEntriesWithCursor, getEntry } from '../api';
 import {
   Entry,
   JsonValue,
@@ -26,6 +26,7 @@ import {
   isBatchEntry,
   isDumpEntry,
   isGraphQLEntry,
+  traceOf,
 } from '../types';
 import Tabs from '../components/Tabs';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -35,6 +36,7 @@ import { ControlledInlineJson } from '../components/JsonViewerWithToolbar';
 import { useJsonToolbar } from '../components/useJsonToolbar';
 import ClickableBadge from '../components/ClickableBadge';
 import { getEntryTypeConfig } from '../config/entryTypes';
+import CopyButton from '../components/CopyButton';
 
 /**
  * One chunk per detail view, fetched when an entry of that type is opened.
@@ -318,6 +320,118 @@ function EntryTagsCard({ entry }: { entry: Entry }) {
   );
 }
 
+/**
+ * A link the page may render: http or https only.
+ *
+ * The server refuses any other `traceUrl` at startup, and builds the link
+ * from ids it has checked. It is checked again here because an `href` is
+ * where a `javascript:` URL becomes script, and the response is the only
+ * thing between the two.
+ */
+function safeHref(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:' ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The OpenTelemetry trace the entry was recorded in: its ids, a way into the
+ * tracing backend, and what else NestLens recorded in it.
+ */
+function TraceCard({ entry, traceUrl }: { entry: Entry; traceUrl?: string }) {
+  const trace = traceOf(entry);
+  const traceId = trace?.traceId;
+  const [inTrace, setInTrace] = useState<{ traceId?: string; entries: Entry[] }>({ entries: [] });
+
+  useEffect(() => {
+    if (!traceId) return;
+    let current = true;
+
+    getEntriesWithCursor({ limit: 50, filters: { traceId } })
+      .then((response) => {
+        if (current) setInTrace({ traceId, entries: response.data ?? [] });
+      })
+      .catch(() => {
+        // The ids and the link are what the card is for; the list is extra.
+        if (current) setInTrace({ traceId, entries: [] });
+      });
+
+    return () => {
+      current = false;
+    };
+  }, [traceId]);
+
+  if (!trace) return null;
+
+  const href = safeHref(traceUrl);
+  const others =
+    inTrace.traceId === trace.traceId
+      ? inTrace.entries.filter((other) => other.id !== entry.id)
+      : [];
+
+  return (
+    <div className="card" data-testid="entry-trace">
+      <div className="p-4 space-y-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="text-sm font-medium text-gray-500 dark:text-gray-400">Trace</span>
+          <code className="text-sm font-mono text-gray-900 dark:text-white break-all">
+            {trace.traceId}
+          </code>
+          <CopyButton text={trace.traceId} iconOnly label="Copy trace ID" successMessage="Trace ID copied" />
+          {href && (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm text-primary-600 hover:text-primary-700"
+            >
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              Open trace
+            </a>
+          )}
+        </div>
+        {trace.spanId && (
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-medium text-gray-500 dark:text-gray-400">Span</span>
+            <code className="text-sm font-mono text-gray-700 dark:text-gray-300">{trace.spanId}</code>
+          </div>
+        )}
+        {trace.traceSampled === false && (
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            Not sampled: the tracing backend has no record of this trace, though logs that carry
+            its id still do.
+          </p>
+        )}
+      </div>
+      {others.length > 0 && (
+        <div className="border-t border-gray-200 dark:border-gray-700">
+          <h2 className="px-4 pt-3 text-sm font-semibold text-gray-900 dark:text-white">
+            In the same trace ({others.length})
+          </h2>
+          <div className="divide-y divide-gray-200 dark:divide-gray-700">
+            {others.map((other) => (
+              <Link
+                key={other.id}
+                to={getEntryRoute(other)}
+                className="px-4 py-2 flex items-center space-x-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+              >
+                <ClickableBadge clickable={false}>{other.type.toUpperCase()}</ClickableBadge>
+                <span className="text-sm text-gray-600 dark:text-gray-300">
+                  {getEntrySummary(other)}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The heading for an entry whose payload does not carry what its type declares. */
 function PlainHeading({ entry }: { entry: Entry }) {
   return (
@@ -417,6 +531,7 @@ export default function EntryDetailPage() {
     id?: string;
     entry: Entry | null;
     related: Entry[];
+    traceUrl?: string;
     /** Set when the request failed for a reason other than the entry not existing. */
     failure?: Error;
   }>({ entry: null, related: [] });
@@ -436,7 +551,14 @@ export default function EntryDetailPage() {
 
       try {
         const response = await getEntry(parseInt(id, 10));
-        if (current) setLoaded({ id, entry: response.data, related: response.related ?? [] });
+        if (current) {
+          setLoaded({
+            id,
+            entry: response.data,
+            related: response.related ?? [],
+            traceUrl: response.traceUrl,
+          });
+        }
       } catch (error) {
         console.error('Failed to fetch entry:', error);
         // Settled even so — the spinner has to stop — but not as "not found".
@@ -616,6 +738,9 @@ export default function EntryDetailPage() {
 
       {/* Tags — one place, for every type */}
       <EntryTagsCard entry={entry} />
+
+      {/* The OpenTelemetry trace, when the entry was recorded inside one */}
+      <TraceCard key={`trace-${entry.id}`} entry={entry} traceUrl={loaded.traceUrl} />
 
       {/* Type-specific Detail View */}
       <ErrorBoundary key={entry.id} fallback={<RawPayload entry={entry} />}>

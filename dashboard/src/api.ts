@@ -155,6 +155,8 @@ export interface CursorFilters {
   // Common
   /** Everything one request produced. */
   requestId?: string;
+  /** Everything recorded inside one OpenTelemetry trace. */
+  traceId?: string;
   tags?: string[];
   search?: string;
   /** ISO 8601 instant; only entries recorded at or after it. */
@@ -245,6 +247,7 @@ export async function getEntriesWithCursor(params: {
     if (f.nPlusOne !== undefined) searchParams.set('nPlusOne', f.nPlusOne.toString());
     // Common filters
     if (f.requestId) searchParams.set('requestId', f.requestId);
+    if (f.traceId) searchParams.set('traceId', f.traceId);
     if (f.tags && f.tags.length > 0) searchParams.set('tags', f.tags.join(','));
     if (f.search) searchParams.set('search', f.search);
     if (f.from) searchParams.set('from', f.from);

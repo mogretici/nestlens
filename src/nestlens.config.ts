@@ -237,6 +237,31 @@ export interface HttpClientWatcherConfig {
   diagnosticsChannels?: boolean; // default: true - record fetch and node:http(s) calls through Node's diagnostics channels
 }
 
+/**
+ * Trace correlation with OpenTelemetry.
+ *
+ * Each entry is given the trace and span ids of the span active when it was
+ * recorded — read through `@opentelemetry/api`, an optional peer, resolved
+ * once at startup. Without it installed, or with `enabled: false`, collecting
+ * an entry does no OpenTelemetry work at all.
+ */
+export interface OpenTelemetryConfig {
+  /** @default true — when `@opentelemetry/api` is installed */
+  enabled?: boolean;
+  /**
+   * Where an entry's trace opens in your tracing backend: an `http:` or
+   * `https:` URL with `{traceId}` in it, and `{spanId}` if the backend takes
+   * one. Each is replaced with the entry's id, URL-encoded. Anything else —
+   * another scheme, no `{traceId}` — stops the application starting.
+   *
+   * ```ts
+   * traceUrl: 'https://grafana.example.com/explore?traceId={traceId}'
+   * traceUrl: 'https://jaeger.example.com/trace/{traceId}?uiFind={spanId}'
+   * ```
+   */
+  traceUrl?: string;
+}
+
 export interface CommandWatcherConfig {
   enabled?: boolean;
   capturePayload?: boolean; // default: true
@@ -695,6 +720,15 @@ export interface NestLensConfig {
    */
   server?: DashboardServerConfig;
 
+  /**
+   * Put the active OpenTelemetry trace on every entry, and link to it.
+   *
+   * On by default whenever `@opentelemetry/api` is installed; with no span
+   * active, nothing is added. `false` turns it off. See
+   * {@link OpenTelemetryConfig}.
+   */
+  openTelemetry?: boolean | OpenTelemetryConfig;
+
   // Authorization
   authorization?: AuthorizationConfig;
 
@@ -777,6 +811,7 @@ export const DEFAULT_CONFIG: Required<
     | 'alerting'
     | 'server'
     | 'sampling'
+    | 'openTelemetry'
   >
 > & {
   authorization: AuthorizationConfig;
@@ -787,6 +822,7 @@ export const DEFAULT_CONFIG: Required<
   server?: DashboardServerConfig;
   sampling?: SamplingConfig;
   preset?: NestLensPreset;
+  openTelemetry?: boolean | OpenTelemetryConfig;
 } = {
   enabled: true,
   path: '/nestlens',
@@ -796,6 +832,8 @@ export const DEFAULT_CONFIG: Required<
   server: undefined,
   // Absent likewise: everything is recorded until somebody asks for less.
   sampling: undefined,
+  // Absent: on whenever `@opentelemetry/api` is installed.
+  openTelemetry: undefined,
   authorization: {
     allowedEnvironments: ['development', 'local', 'test'],
     environmentVariable: 'NODE_ENV',

@@ -1,4 +1,5 @@
 import { GraphQLEntry } from './graphql.types';
+import { TraceCorrelation } from './trace.types';
 
 /**
  * Every kind of entry there is, at runtime.
@@ -70,7 +71,7 @@ export interface NPlusOneFinding {
 
 export interface RequestEntry extends BaseEntry {
   type: 'request';
-  payload: {
+  payload: TraceCorrelation & {
     method: string;
     url: string;
     path: string;
@@ -116,7 +117,7 @@ export interface RequestEntry extends BaseEntry {
 
 export interface QueryEntry extends BaseEntry {
   type: 'query';
-  payload: {
+  payload: TraceCorrelation & {
     query: string;
     parameters?: unknown[];
     duration: number;
@@ -134,7 +135,7 @@ export interface QueryEntry extends BaseEntry {
 
 export interface ExceptionEntry extends BaseEntry {
   type: 'exception';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     message: string;
     stack?: string;
@@ -150,7 +151,7 @@ export interface ExceptionEntry extends BaseEntry {
 
 export interface LogEntry extends BaseEntry {
   type: 'log';
-  payload: {
+  payload: TraceCorrelation & {
     level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
     message: string;
     context?: string;
@@ -162,7 +163,7 @@ export interface LogEntry extends BaseEntry {
 
 export interface CacheEntry extends BaseEntry {
   type: 'cache';
-  payload: {
+  payload: TraceCorrelation & {
     operation: 'get' | 'set' | 'del' | 'clear';
     key: string;
     hit?: boolean;
@@ -174,7 +175,7 @@ export interface CacheEntry extends BaseEntry {
 
 export interface EventEntry extends BaseEntry {
   type: 'event';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     payload: unknown;
     listeners: string[];
@@ -184,7 +185,7 @@ export interface EventEntry extends BaseEntry {
 
 export interface JobEntry extends BaseEntry {
   type: 'job';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     queue: string;
     data: unknown;
@@ -198,7 +199,7 @@ export interface JobEntry extends BaseEntry {
 
 export interface ScheduleEntry extends BaseEntry {
   type: 'schedule';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     cron?: string;
     interval?: number;
@@ -212,7 +213,7 @@ export interface ScheduleEntry extends BaseEntry {
 
 export interface MailEntry extends BaseEntry {
   type: 'mail';
-  payload: {
+  payload: TraceCorrelation & {
     to: string | string[];
     cc?: string | string[];
     bcc?: string | string[];
@@ -228,7 +229,7 @@ export interface MailEntry extends BaseEntry {
 
 export interface HttpClientEntry extends BaseEntry {
   type: 'http-client';
-  payload: {
+  payload: TraceCorrelation & {
     method: string;
     url: string;
     hostname?: string;
@@ -245,7 +246,7 @@ export interface HttpClientEntry extends BaseEntry {
 
 export interface RedisEntry extends BaseEntry {
   type: 'redis';
-  payload: {
+  payload: TraceCorrelation & {
     command: string;
     args: unknown[];
     duration: number;
@@ -258,7 +259,7 @@ export interface RedisEntry extends BaseEntry {
 
 export interface ModelEntry extends BaseEntry {
   type: 'model';
-  payload: {
+  payload: TraceCorrelation & {
     action: 'find' | 'create' | 'update' | 'delete' | 'save';
     entity: string;
     source: 'typeorm' | 'prisma';
@@ -272,7 +273,7 @@ export interface ModelEntry extends BaseEntry {
 
 export interface NotificationEntry extends BaseEntry {
   type: 'notification';
-  payload: {
+  payload: TraceCorrelation & {
     type: 'email' | 'sms' | 'push' | 'socket' | 'webhook';
     recipient: string | string[];
     title?: string;
@@ -286,7 +287,7 @@ export interface NotificationEntry extends BaseEntry {
 
 export interface ViewEntry extends BaseEntry {
   type: 'view';
-  payload: {
+  payload: TraceCorrelation & {
     template: string;
     format: 'html' | 'json' | 'xml' | 'pdf';
     duration: number;
@@ -301,7 +302,7 @@ export interface ViewEntry extends BaseEntry {
 
 export interface CommandEntry extends BaseEntry {
   type: 'command';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     handler?: string;
     status: 'executing' | 'completed' | 'failed';
@@ -315,7 +316,7 @@ export interface CommandEntry extends BaseEntry {
 
 export interface GateEntry extends BaseEntry {
   type: 'gate';
-  payload: {
+  payload: TraceCorrelation & {
     gate: string;
     action: string;
     subject?: string;
@@ -329,7 +330,7 @@ export interface GateEntry extends BaseEntry {
 
 export interface BatchEntry extends BaseEntry {
   type: 'batch';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     operation: string;
     totalItems: number;
@@ -345,7 +346,7 @@ export interface BatchEntry extends BaseEntry {
 
 export interface DumpEntry extends BaseEntry {
   type: 'dump';
-  payload: {
+  payload: TraceCorrelation & {
     operation: 'export' | 'import' | 'backup' | 'restore' | 'migrate';
     format: 'sql' | 'json' | 'csv' | 'binary';
     source?: string;
@@ -442,6 +443,11 @@ export interface CursorPaginationParams {
     maxDuration?: number;
     /** Everything one request produced. */
     requestId?: string;
+    /**
+     * Everything recorded inside one OpenTelemetry trace, of any type: the
+     * `traceId` the collector put on each entry.
+     */
+    traceId?: string;
     // Logs
     levels?: string[];
     contexts?: string[];

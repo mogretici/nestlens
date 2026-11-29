@@ -459,7 +459,13 @@ describe('package contract', () => {
 
   it('keeps optional integrations out of module-scope imports', () => {
     // These must stay lazily required so consumers without them can boot.
-    const optionalOnly = ['@nestjs/swagger', '@nestjs/cache-manager', 'bullmq', '@nestjs/graphql'];
+    const optionalOnly = [
+      '@nestjs/swagger',
+      '@nestjs/cache-manager',
+      'bullmq',
+      '@nestjs/graphql',
+      '@opentelemetry/api',
+    ];
 
     const leaked = sourceFiles
       .flatMap(collectStaticImports)

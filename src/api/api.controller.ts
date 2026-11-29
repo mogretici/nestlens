@@ -41,6 +41,7 @@ import { NestLensApiExceptionFilter } from '@/api/filters';
 import { NestLensApiResponseInterceptor } from '@/api/interceptors';
 import { NestLensApiException } from '@/api/exceptions';
 import { NestLensTool, NestLensToolManifest, buildToolManifest } from './tools';
+import { traceLinkFor, traceUrlTemplate } from '@/core/trace-context';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
 
@@ -148,7 +149,7 @@ export class NestLensApiController {
    */
   @NestLensTool({
     description:
-      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
+      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `traceId` takes an OpenTelemetry trace id and, without `type`, returns every entry recorded in that trace. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
   })
   @Get('entries/cursor')
   async getEntriesWithCursor(
@@ -226,7 +227,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'One entry in full by id. For a request entry it also returns what that request produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why a request was slow or failed.',
+      'One entry in full by id. For a request entry it also returns what that request produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why a request was slow or failed. An entry recorded inside an OpenTelemetry span carries `payload.traceId`; pass it to get_entries_with_cursor as `traceId` for the rest of the trace, and `traceUrl`, when configured, is where the trace opens in the tracing backend.',
   })
   @Get('entries/:id')
   async getEntry(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
@@ -235,6 +236,12 @@ export class NestLensApiController {
     if (!entry) {
       throw NestLensApiException.entryNotFound(id);
     }
+
+    // Where its trace opens in the application's tracing backend, made here
+    // so the template is checked and the ids encoded in one place, for the
+    // dashboard and for an agent alike.
+    const traceUrl = traceLinkFor(traceUrlTemplate(this.config.openTelemetry), entry.payload);
+    const link = traceUrl ? { traceUrl } : {};
 
     // If it's a request entry, also get related queries, exceptions, logs
     if (entry.type === 'request' && entry.requestId) {
@@ -246,10 +253,11 @@ export class NestLensApiController {
       return {
         data: entry,
         related: related.filter((e) => e.id !== entry.id),
+        ...link,
       };
     }
 
-    return { data: entry };
+    return { data: entry, ...link };
   }
 
   @NestLensTool({

@@ -114,6 +114,7 @@ const sidebars: SidebarsConfig = {
         'integrations/prisma',
         'integrations/bull-bullmq',
         'integrations/redis',
+        'integrations/opentelemetry',
         'integrations/mcp',
         'integrations/custom-integrations',
       ],

@@ -131,6 +131,7 @@ export const matchesEntryFilters = (
   if (filters.to && entry.createdAt > filters.to) return false;
 
   if (filters.requestId && entry.requestId !== filters.requestId) return false;
+  if (filters.traceId && payload.traceId !== filters.traceId) return false;
 
   // How long it took. An entry that measures nothing — a log line, a cache
   // read that records no duration — cannot satisfy a bound on one, so asking

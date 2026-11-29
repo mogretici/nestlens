@@ -15,6 +15,8 @@ export {
   DashboardServerConfig,
   // Recording a fraction of traffic
   SamplingConfig,
+  // Linking entries to an OpenTelemetry trace
+  OpenTelemetryConfig,
   // Watcher configs
   RequestWatcherConfig,
   QueryWatcherConfig,

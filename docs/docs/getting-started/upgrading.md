@@ -63,6 +63,24 @@ NestLensModule.forRoot({
 })
 ```
 
+### Entries carry the OpenTelemetry trace
+
+If `@opentelemetry/api` is installed, an entry recorded inside a span now has
+`payload.traceId`, `payload.spanId` and `payload.traceSampled`. Its page shows
+the ids and the other entries of the same trace, and `GET entries/cursor` takes
+`traceId`. Add `openTelemetry.traceUrl` to link each entry to its trace in
+your backend:
+
+```typescript
+NestLensModule.forRoot({
+  openTelemetry: { traceUrl: 'https://grafana.example.com/explore?traceId={traceId}' },
+})
+```
+
+`openTelemetry: false` turns it off. A `filter` or `filterBatch` that compares
+whole payloads now sees the three fields as well. See
+[OpenTelemetry](../integrations/opentelemetry.md).
+
 ### Outgoing calls the HTTP client tab did not show before
 
 With `watchers.httpClient` on, the tab records every outgoing `fetch`,

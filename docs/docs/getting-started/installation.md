@@ -80,6 +80,8 @@ the ranges are the ones npm checks when they are present — except
 - `ioredis` ^5.0.0 — Redis storage driver
 - `bullmq` ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 — Job watcher on BullMQ queues
 - `@nestjs/cache-manager` ^1.0.0 || ^2.0.0 || ^3.0.0 || ^12.0.0 — Cache watcher
+- `@opentelemetry/api` ^1.0.0 — trace ids on every entry, read from the active
+  span (see [OpenTelemetry](../integrations/opentelemetry.md))
 - `graphql` ^15.0.0 || ^16.0.0 || ^17.0.0 — GraphQL watcher, with one of the two
   servers below
 - `@nestjs/graphql` ^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0

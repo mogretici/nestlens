@@ -5,6 +5,7 @@ import { DataMaskerService } from './data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from './entry-payload-shapes';
 import { createSampler, Sampler } from './sampling';
 import { currentRequestId } from './request-context';
+import { ActiveTraceReader, resolveTraceReader } from './trace-context';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { TagService } from './tag.service';
 import { FamilyHashService } from './family-hash.service';
@@ -86,7 +87,28 @@ export class CollectorService implements OnModuleDestroy {
     private readonly familyHashService?: FamilyHashService,
   ) {
     this.sampler = createSampler(this.config.sampling);
+    this.readTrace = resolveTraceReader(this.config.openTelemetry);
     this.startFlushTimer();
+  }
+
+  /**
+   * The active OpenTelemetry span's ids, read as each entry arrives.
+   *
+   * `undefined` without `@opentelemetry/api`, or with `openTelemetry` off, so
+   * an application that does not trace pays for one property read per entry.
+   */
+  private readonly readTrace?: ActiveTraceReader;
+
+  /**
+   * The payload with the active trace on it, as a copy: the watcher's object
+   * is its own, and some keep it after handing it over.
+   *
+   * Read here, while the watcher's call is still in the context of the work it
+   * recorded — an entry buffered and written a second later is past it.
+   */
+  private traced<E extends Entry>(entry: E): E {
+    const trace = this.readTrace?.();
+    return trace ? ({ ...entry, payload: { ...entry.payload, ...trace } } as E) : entry;
   }
 
   /**
@@ -214,7 +236,7 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     // Entry construction is type-safe: type and payload are correlated via the generic constraint
-    const entry = {
+    const entry = this.traced({
       type,
       payload,
       // Stamped here, where the thing happened, rather than wherever it is
@@ -227,7 +249,7 @@ export class CollectorService implements OnModuleDestroy {
       // the ambient context, which is how a query recorded by TypeORM's logger
       // ends up on the detail page of the request that ran it.
       requestId: requestId ?? currentRequestId(),
-    } as Extract<Entry, { type: T }>;
+    } as Extract<Entry, { type: T }>);
 
     if (this.sampler && !this.sampler.shouldRecord(entry)) {
       this.droppedBySampling += 1;
@@ -280,12 +302,12 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     // Entry construction is type-safe: type and payload are correlated via the generic constraint
-    const entry = {
+    const entry = this.traced({
       type,
       payload,
       createdAt: new Date().toISOString(),
       requestId: requestId ?? currentRequestId(),
-    } as Extract<Entry, { type: T }>;
+    } as Extract<Entry, { type: T }>);
 
     if (this.sampler && !this.sampler.shouldRecord(entry)) {
       this.droppedBySampling += 1;

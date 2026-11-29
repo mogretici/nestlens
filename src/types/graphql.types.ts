@@ -1,4 +1,5 @@
 import { BaseEntry, RequestUser } from './entry.types';
+import { TraceCorrelation } from './trace.types';
 
 /**
  * GraphQL operation types
@@ -189,7 +190,7 @@ export interface GraphQLPayload {
  */
 export interface GraphQLEntry extends BaseEntry {
   type: 'graphql';
-  payload: GraphQLPayload;
+  payload: TraceCorrelation & GraphQLPayload;
 }
 
 /**

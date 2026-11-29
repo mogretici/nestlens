@@ -110,6 +110,7 @@
     "@nestjs/core": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
     "@nestjs/graphql": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
     "@nestjs/mercurius": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
+    "@opentelemetry/api": "^1.0.0",
     "better-sqlite3": "^12.0.0",
     "bullmq": "^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0",
     "graphql": "^15.0.0 || ^16.0.0 || ^17.0.0",
@@ -135,6 +136,9 @@
       "optional": true
     },
     "@nestjs/mercurius": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
       "optional": true
     },
     "better-sqlite3": {
@@ -177,6 +181,9 @@
     "@nestjs/schedule": "^12.0.4",
     "@nestjs/testing": "^12.0.0",
     "@nestjs/typeorm": "^12.0.3",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@playwright/test": "^1.57.0",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/commit-analyzer": "^13.0.1",
