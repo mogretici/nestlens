@@ -68,15 +68,16 @@ describe.skipIf(!REDIS_URL)('setupBullMQQueue against Redis', () => {
     closers.push(() => watcher.onModuleDestroy());
 
     await watcher.setupBullMQQueue(queue);
-    expect(watcher.watcherStatus().state).toBe('recording');
+
+    // Added straight away, before the QueueEvents has necessarily connected:
+    // it reads on from where the stream stood when setup began.
+    await queue.add('send-invoice', { orderId: 7 });
 
     const worker = new Worker('invoices', async () => ({ sent: true }), {
       connection,
       prefix: PREFIX,
     });
     closers.push(() => worker.close());
-
-    await queue.add('send-invoice', { orderId: 7 });
 
     await vi.waitFor(() => expect(statusesOf(collector, 'send-invoice')).toContain('completed'), {
       timeout: 10_000,
@@ -85,11 +86,67 @@ describe.skipIf(!REDIS_URL)('setupBullMQQueue against Redis', () => {
     expect(statusesOf(collector, 'send-invoice')).toEqual(
       expect.arrayContaining(['waiting', 'active', 'completed']),
     );
+    expect(watcher.watcherStatus().state).toBe('recording');
+  });
+
+  it('records one queue and names the other that cannot connect', async () => {
+    const connection = { url: withDatabase(REDIS_URL as string, 13) };
+    const reachable = new Queue('reachable', { connection, prefix: PREFIX });
+    const unreachable = new Queue('unreachable', { connection: { host: '127.0.0.1', port: 1 } });
+    unreachable.on('error', () => undefined);
+    closers.push(async () => {
+      await reachable.obliterate({ force: true });
+      await reachable.close();
+    });
+    closers.push(() => unreachable.close());
+    const { watcher } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+
+    await watcher.setupBullMQQueue(reachable);
+    await watcher.setupBullMQQueue(unreachable);
+
+    await vi.waitFor(() => expect(watcher.watcherStatus().state).toBe('recording'), {
+      timeout: 5_000,
+    });
+    const { reason } = watcher.watcherStatus();
+    expect(reason).toContain('1 queue');
+    expect(reason).toContain('unreachable');
+    expect(reason).not.toContain('127.0.0.1');
   });
 });
 
 describe('setupBullMQQueue without a server to reach', () => {
-  it('stays waiting, and says why, when the QueueEvents cannot connect', async () => {
+  const silenced = (watcher: JobWatcher): void => {
+    const logger = (watcher as unknown as { logger: Record<string, () => void> }).logger;
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'debug').mockImplementation(() => undefined);
+  };
+
+  // ioredis's default retry strategy retries for ever, and the client a
+  // queue's lookups wait for never arrives. Awaited in onModuleInit, as the
+  // documentation shows, a setup that waited for it held the application's
+  // bootstrap for ever (measured in review on BullMQ 6).
+  it('resolves promptly with the default retry strategy, and says it is still connecting', async () => {
+    const queue = new Queue('unreachable', { connection: { host: '127.0.0.1', port: 1 } });
+    queue.on('error', () => undefined);
+    closers.push(() => queue.close());
+    const { watcher } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+    silenced(watcher);
+
+    const started = Date.now();
+    await watcher.setupBullMQQueue(queue);
+
+    expect(Date.now() - started).toBeLessThan(3_000);
+    await vi.waitFor(() => expect(watcher.watcherStatus().reason).toContain('ECONNREFUSED'));
+    const status = watcher.watcherStatus();
+    expect(status.state).toBe('waiting');
+    expect(status.reason).toContain('unreachable');
+    expect(status.reason).toContain('still connecting');
+    expect(status.reason).not.toContain('127.0.0.1');
+  });
+
+  it('stays waiting, and says why, when the QueueEvents gives up connecting', async () => {
     const connection = {
       host: '127.0.0.1',
       port: 1,
@@ -97,19 +154,20 @@ describe('setupBullMQQueue without a server to reach', () => {
       retryStrategy: (): null => null,
     };
     const queue = new Queue('unreachable', { connection, prefix: PREFIX });
+    queue.on('error', () => undefined);
     closers.push(() => queue.close().catch(() => undefined));
     const { watcher } = await watcherWith();
     closers.push(() => watcher.onModuleDestroy());
-    vi.spyOn(
-      (watcher as unknown as { logger: { error: () => void } }).logger,
-      'error',
-    ).mockImplementation(() => undefined);
+    const logged = vi
+      .spyOn((watcher as unknown as { logger: { error: (m: string) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
 
     await watcher.setupBullMQQueue(queue);
 
+    await vi.waitFor(() => expect(watcher.watcherStatus().reason).toContain('could not connect'));
     const status = watcher.watcherStatus();
     expect(status.state).toBe('waiting');
-    expect(status.reason).toContain('setupBullMQQueue() could not open the QueueEvents');
     expect(status.reason).not.toContain('127.0.0.1');
+    expect(logged.mock.calls.flat().join(' ')).not.toContain('127.0.0.1');
   });
 });

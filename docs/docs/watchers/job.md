@@ -104,7 +104,9 @@ BullMQ emits job lifecycle events through a separate `QueueEvents` instance rath
 
 #### Simplified API: `setupBullMQQueue()`
 
-`setupBullMQQueue(queue, queueName?)` is the easiest option. It opens a `QueueEvents` with what the queue itself was built with — its `connection` and its `prefix` — so a queue in another database, on another host or under a prefix of its own is read where it lives, on BullMQ 3, 4, 5 and 6 alike. It reads on from the newest event already in the queue's stream, so a job added straight after it returns is not missed, and it resolves once the `QueueEvents` is connected. Until then, or if it cannot connect, the watcher reports `waiting` and says why:
+`setupBullMQQueue(queue, queueName?)` is the easiest option. It opens a `QueueEvents` with what the queue itself was built with — its `connection` and its `prefix` — so a queue in another database, on another host or under a prefix of its own is read where it lives, on BullMQ 3, 4, 5 and 6 alike. It reads on from the newest event already in the queue's stream, so a job added straight after it returns is not missed.
+
+It never waits on Redis: it resolves once the `QueueEvents` is opened and listened to — after at most a second spent learning where the stream ends — so awaiting it in `onModuleInit` cannot hold up your application's bootstrap, even when Redis is unreachable and ioredis keeps retrying. The queue counts as recorded once its `QueueEvents` has connected. The watcher reports `recording` while any queue is recorded, and `waiting` while none is; either way, a queue handed over that is still connecting, or could not connect, is named in the reason with the error's code. Closing the application closes what it opened, and does not wait on an unreachable Redis to do it either:
 
 ```typescript
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
