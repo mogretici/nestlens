@@ -87,7 +87,10 @@ Two things are outside its reach:
   NestLens application sends is recorded by the one that receives it.
 
 A handler in a module loaded with `LazyModuleLoader` did not exist when the
-watcher was bound, and is not recorded.
+watcher was bound, and is not recorded. The binding is on the handler's class,
+so two applications open at once in one process — a test suite that boots a
+second before closing the first — share it: the one started later records its
+messages in both.
 
 ## Configuration
 
