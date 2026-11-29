@@ -128,6 +128,21 @@ describe('the path a replay may ask for', () => {
     expect(() => checkReplayPath('/__nestlens__/api/entries', '', '')).toThrow('NestLens itself');
   });
 
+  // Express matches routes case-insensitively unless `caseSensitive` is set.
+  it.each([
+    ['/NESTLENS/__nestlens__/api/entries', '/nestlens', ''],
+    ['/NestLens/__NESTLENS__/api/entries', '/nestlens', ''],
+    ['/__NESTLENS__/api/entries', '', ''],
+    ['/API/NestLens/__nestlens__/api/entries', '/nestlens', 'api'],
+    ['/%4EESTLENS/__nestlens__/api/entries', '/nestlens', ''],
+  ])('refuses NestLens in another case: %s', (path, mount, prefix) => {
+    expect(() => checkReplayPath(path, mount, prefix)).toThrow('NestLens itself');
+  });
+
+  it('still lets a path that only resembles NestLens through', () => {
+    expect(checkReplayPath('/NESTLENS-admin/x', '/nestlens', '')).toBe('/NESTLENS-admin/x');
+  });
+
   it('refuses a path a URL parser would rewrite', () => {
     expect(() => checkReplayPath('/orders/{id}', '/nestlens', '')).toThrow('percent-encode');
   });

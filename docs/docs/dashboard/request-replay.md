@@ -181,6 +181,9 @@ side effects happen anyway.
   the server in process as a plain HTTP connection, which those servers do not
   take; the API answers `503 ERR_REPLAY_UNAVAILABLE`.
 - It does not reach NestLens itself, another application, or any host at all.
+  A path under NestLens's mount or its `__nestlens__` API is refused in any
+  letter case and percent-encoded, as Express routes `/NESTLENS/...` to
+  NestLens too.
 
 ## The recorded replay
 
