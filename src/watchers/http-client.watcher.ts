@@ -10,13 +10,19 @@ import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
 import { createTermMatcher } from '../core/data-masker.service';
-import { markStructure, OMITTED_VALUE } from '../core/payload-structure';
-import { HttpClientWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
+import { markStructure, OMITTED_VALUE, structureOf } from '../core/payload-structure';
+import {
+  HttpClientWatcherConfig,
+  NestLensConfig,
+  NESTLENS_API_PREFIX,
+  NESTLENS_CONFIG,
+} from '../nestlens.config';
 import { HttpClientEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
-import { readTextBody } from './http-client-body';
+import { decodeBody, readTextBody } from './http-client-body';
+import { ChannelCall, subscribeToOutgoingCalls } from './http-client-channels';
 
 /**
  * The axios surface this watcher touches.
@@ -32,6 +38,7 @@ interface RequestConfigLike {
   url?: string;
   headers?: Record<string, unknown>;
   data?: unknown;
+  transformRequest?: unknown;
 }
 
 interface ResponseLike {
@@ -58,6 +65,76 @@ interface AxiosLike {
     request: InterceptorManager<RequestConfigLike>;
     response: InterceptorManager<ResponseLike>;
   };
+  /** The URL a config resolves to, `baseURL` and `params` included. */
+  getUri?(config: RequestConfigLike): string;
+}
+
+/**
+ * An axios call in flight, which the diagnostics channels are to leave to the
+ * interceptors.
+ *
+ * axios on Node sends through `node:http` (or undici, with its `fetch`
+ * adapter), so a handed-over instance's call is seen twice: by its interceptors
+ * and by the channels. The interceptors' entry is the one kept — it has the
+ * bodies, which `node:http`'s channels do not carry, and it is what a reader
+ * who handed an instance over has always seen. The claim is made from a
+ * `transformRequest` step, which axios runs after every request interceptor,
+ * so the URL is final; the first channel call with the same method and URL
+ * takes it, and the interceptors give back one nothing took.
+ */
+interface Claim {
+  method: string;
+  url: string;
+}
+
+/** Claims left untaken past this are the oldest, from calls that never sent. */
+const MAX_CLAIMS = 1000;
+
+const comparableUrl = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url;
+  }
+};
+
+/** A call to a NestLens API — this one's or another application's, as the MCP server makes. */
+const isNestLensApi = (url: string): boolean => {
+  try {
+    return new URL(url).pathname.split('/').includes(NESTLENS_API_PREFIX);
+  } catch {
+    return false;
+  }
+};
+
+const hostnameOf = (url: string): string | undefined => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+};
+
+const contentTypeOf = (headers: Record<string, unknown> | undefined): string | undefined => {
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (name.toLowerCase() === 'content-type' && typeof value === 'string') return value;
+  }
+  return undefined;
+};
+
+/** What one entry is built from, whichever path saw the call. */
+interface OutgoingCall {
+  method: string;
+  url: string;
+  requestHeaders?: Record<string, unknown>;
+  requestBody?: unknown;
+  statusCode?: number;
+  responseHeaders?: Record<string, unknown>;
+  responseBody?: unknown;
+  duration: number;
+  error?: string;
+  requestId?: string;
 }
 
 /** An interceptor this watcher installed, and where to take it off. */
@@ -93,13 +170,6 @@ function hasInterceptors(value: unknown): value is AxiosLike {
   );
 }
 
-const contentTypeOf = (headers: Record<string, unknown> | undefined): string | undefined => {
-  for (const [name, value] of Object.entries(headers ?? {})) {
-    if (name.toLowerCase() === 'content-type' && typeof value === 'string') return value;
-  }
-  return undefined;
-};
-
 // Token for injecting custom axios instance
 export const NESTLENS_HTTP_CLIENT = Symbol('NESTLENS_HTTP_CLIENT');
 
@@ -116,6 +186,14 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   private readonly installed: InstalledInterceptor[] = [];
   private matchesRequestParam?: (fieldName: string) => boolean;
   private matchesResponseParam?: (fieldName: string) => boolean;
+  /** Unsubscribes from the diagnostics channels; set while subscribed. */
+  private stopChannels?: () => void;
+  /** A sibling records its host through interceptors; the channels are the first watcher's. */
+  private ownsChannels = true;
+  /** Shared with the siblings, whose interceptors claim calls from the same channels. */
+  private claims: Claim[] = [];
+  private readonly claimByConfig = new WeakMap<object, Claim>();
+  private faultReported = false;
 
   constructor(
     private readonly collector: CollectorService,
@@ -137,13 +215,24 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       return;
     }
 
+    if (this.ownsChannels && this.usesChannels() && !this.stopChannels) {
+      this.stopChannels = subscribeToOutgoingCalls(this.channelSink(), (error) =>
+        this.reportFault(error),
+      );
+    }
+
     const attached = attachHosts({
       injected: this.axiosInstance,
       moduleRef: this.moduleRef,
       token: NESTLENS_HTTP_CLIENT,
       logger: this.logger,
       watcher: 'HttpClientWatcher',
-      sibling: (host) => new HttpClientWatcher(this.collector, this.nestlensConfig, host as never),
+      sibling: (host) => {
+        const sibling = new HttpClientWatcher(this.collector, this.nestlensConfig, host as never);
+        sibling.ownsChannels = false;
+        sibling.claims = this.claims;
+        return sibling;
+      },
       // Installed on `axiosRef` when there is one, so that is what is claimed.
       identify: (host) => (host as { axiosRef?: unknown } | undefined)?.axiosRef ?? host,
     });
@@ -151,12 +240,13 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     this.siblings = attached.siblings;
     this.releaseHosts = attached.release;
 
-    // Check if axios instance was provided
     if (!this.axiosInstance) {
-      this.logger.debug(
-        'HttpClientWatcher: No axios instance provided. ' +
-          'To enable HTTP client tracking, provide your axios/HttpService instance with NESTLENS_HTTP_CLIENT token.',
-      );
+      if (!this.stopChannels) {
+        this.logger.debug(
+          'HttpClientWatcher: diagnosticsChannels is off and no axios instance was provided. ' +
+            'Provide your axios/HttpService instance with the NESTLENS_HTTP_CLIENT token.',
+        );
+      }
       return;
     }
 
@@ -164,23 +254,113 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   }
 
   watcherStatus(): WatcherStatus {
+    const channels = this.stopChannels !== undefined;
+    const interceptors = this.isIntercepting();
+
     return hostWatcherStatus({
       enabled: this.config.enabled === true,
       page: 'watchers/http-client',
       section: 'provide-an-http-client-to-nestlens',
-      recording: this.isRecording()
-        ? 'Recording the outgoing requests of the axios instance it was handed.'
-        : undefined,
+      recording:
+        channels && interceptors
+          ? "Recording outgoing fetch and node:http(s) calls through Node's diagnostics channels, and the axios instance it was handed through its interceptors."
+          : channels
+            ? "Recording outgoing fetch and node:http(s) calls through Node's diagnostics channels."
+            : interceptors
+              ? 'Recording the outgoing requests of the axios instance it was handed.'
+              : undefined,
       unusable: this.axiosInstance
-        ? 'The object provided under NESTLENS_HTTP_CLIENT is neither an axios instance nor an HttpService.'
+        ? 'diagnosticsChannels is false, and the object provided under NESTLENS_HTTP_CLIENT is neither an axios instance nor an HttpService.'
         : undefined,
       missing:
-        'No axios instance or HttpService is provided under NESTLENS_HTTP_CLIENT, and setupInterceptors() has not been called.',
+        'diagnosticsChannels is false, no axios instance or HttpService is provided under NESTLENS_HTTP_CLIENT, and setupInterceptors() has not been called.',
     });
   }
 
-  private isRecording(): boolean {
-    return this.installed.length > 0 || this.siblings.some((sibling) => sibling.isRecording());
+  private isIntercepting(): boolean {
+    return this.installed.length > 0 || this.siblings.some((sibling) => sibling.isIntercepting());
+  }
+
+  private usesChannels(): boolean {
+    return this.config.diagnosticsChannels !== false;
+  }
+
+  private channelSink(): Parameters<typeof subscribeToOutgoingCalls>[0] {
+    return {
+      accepts: (method, url) => this.acceptsChannelCall(method, url),
+      requestBodyLimit: this.config.captureRequestBody !== false ? this.maxBodySize : undefined,
+      responseBodyLimit: this.config.captureResponseBody !== false ? this.maxBodySize : undefined,
+      record: (call) => this.recordChannelCall(call),
+    };
+  }
+
+  private acceptsChannelCall(method: string, url: string): boolean {
+    if (isNestLensApi(url) || this.isIgnoredHost(hostnameOf(url))) return false;
+
+    const comparable = comparableUrl(url);
+    const index = this.claims.findIndex(
+      (claim) => claim.method === method && claim.url === comparable,
+    );
+    if (index < 0) return true;
+
+    this.claims.splice(index, 1);
+    return false;
+  }
+
+  private recordChannelCall(call: ChannelCall): void {
+    this.record({
+      method: call.method,
+      url: call.url,
+      requestHeaders: call.requestHeaders,
+      requestBody:
+        call.requestBody && decodeBody(call.requestBody, call.requestHeaders, this.maxBodySize),
+      statusCode: call.statusCode,
+      responseHeaders: call.responseHeaders,
+      responseBody:
+        call.responseBody && decodeBody(call.responseBody, call.responseHeaders, this.maxBodySize),
+      duration: call.duration,
+      error: call.error,
+      requestId: call.requestId,
+    });
+  }
+
+  /** Once per watcher: a fault repeats on every call, and the log is the application's. */
+  private reportFault(error: unknown): void {
+    if (this.faultReported) return;
+    this.faultReported = true;
+    this.logger.warn(
+      `An outgoing call could not be recorded: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  /** Marks this axios call as the interceptors' own, for the channels to leave alone. */
+  private claim(instance: AxiosLike, config: RequestConfigLike): void {
+    let url = config.url ?? '';
+    try {
+      url = instance.getUri?.(config) ?? url;
+    } catch {
+      // The URL as written, then: a claim that matches nothing costs a duplicate, never an entry.
+    }
+
+    const claim = { method: (config.method ?? 'GET').toUpperCase(), url: comparableUrl(url) };
+    this.claims.push(claim);
+    if (this.claims.length > MAX_CLAIMS) this.claims.shift();
+    this.claimByConfig.set(config, claim);
+  }
+
+  private releaseClaim(config: RequestConfigLike | undefined): void {
+    const claim = config && this.claimByConfig.get(config);
+    if (!claim) return;
+
+    this.claimByConfig.delete(config);
+    const index = this.claims.indexOf(claim);
+    if (index >= 0) this.claims.splice(index, 1);
+  }
+
+  private isIgnoredHost(hostname: string | undefined): boolean {
+    return (
+      hostname !== undefined && this.config.ignoreHosts?.some((h) => hostname.includes(h)) === true
+    );
   }
 
   /**
@@ -200,6 +380,13 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       return;
     }
 
+    // Read off the config axios dispatches, after every request interceptor.
+    const claim = (config: RequestConfigLike): void => this.claim(candidate, config);
+    function claimForInterceptors(this: RequestConfigLike, data: unknown): unknown {
+      claim(this);
+      return data;
+    }
+
     // Request interceptor - capture start time
     this.installed.push({
       instance: candidate,
@@ -210,6 +397,13 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
             ...config.metadata,
             nestlensStartTime: Date.now(),
           };
+          if (this.usesChannels()) {
+            const steps = config.transformRequest;
+            config.transformRequest = [
+              ...(Array.isArray(steps) ? steps : steps ? [steps] : []),
+              claimForInterceptors,
+            ];
+          }
           return config;
         },
         (error: unknown) => Promise.reject(error),
@@ -222,12 +416,14 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       kind: 'response',
       id: candidate.interceptors.response.use(
         (response) => {
+          this.releaseClaim(response.config);
           this.collectEntry(response.config, response.status, response.headers, response.data);
           return response;
         },
         (error: unknown) => {
           const { config, response, message } = (error ?? {}) as RequestErrorLike;
 
+          this.releaseClaim(config);
           this.collectEntry(config, response?.status, response?.headers, response?.data, message);
 
           return Promise.reject(error);
@@ -250,6 +446,9 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
    * one instance.
    */
   onModuleDestroy(): void {
+    this.stopChannels?.();
+    this.stopChannels = undefined;
+
     for (const sibling of this.siblings) sibling.onModuleDestroy();
     this.siblings = [];
     this.releaseHosts();
@@ -263,15 +462,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   }
 
   private collectEntry(
-    config:
-      | {
-          metadata?: { nestlensStartTime?: number };
-          method?: string;
-          url?: string;
-          headers?: Record<string, unknown>;
-          data?: unknown;
-        }
-      | undefined,
+    config: RequestConfigLike | undefined,
     statusCode?: number,
     responseHeaders?: Record<string, unknown>,
     responseData?: unknown,
@@ -280,24 +471,40 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     if (!config) return;
 
     const startTime = config.metadata?.nestlensStartTime ?? Date.now();
-    const duration = Date.now() - startTime;
 
-    // Parse URL
+    this.record({
+      method: config.method || 'GET',
+      url: config.url || '',
+      requestHeaders: config.headers,
+      requestBody:
+        typeof config.data === 'string'
+          ? readTextBody(config.data, contentTypeOf(config.headers))
+          : config.data,
+      statusCode,
+      responseHeaders,
+      responseBody:
+        typeof responseData === 'string'
+          ? readTextBody(responseData, contentTypeOf(responseHeaders))
+          : responseData,
+      duration: Date.now() - startTime,
+      error: errorMessage,
+    });
+  }
+
+  private record(call: OutgoingCall): void {
     let hostname: string | undefined;
     let path: string | undefined;
-    const fullUrl = config.url || '';
 
     try {
-      const url = new URL(fullUrl);
+      const url = new URL(call.url);
       hostname = url.hostname;
       path = url.pathname + url.search;
     } catch {
       // Relative URL or invalid
-      path = fullUrl;
+      path = call.url;
     }
 
-    // Check if host should be ignored
-    if (hostname && this.config.ignoreHosts?.some((h) => hostname?.includes(h))) {
+    if (this.isIgnoredHost(hostname)) {
       return;
     }
 
@@ -313,36 +520,31 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     ]));
 
     const payload: HttpClientEntry['payload'] = {
-      method: (config.method || 'GET').toUpperCase(),
-      url: fullUrl,
+      method: call.method.toUpperCase(),
+      url: call.url,
       hostname,
       path,
-      requestHeaders: this.captureHeaders(config.headers),
+      requestHeaders: this.captureHeaders(call.requestHeaders),
       requestBody:
         this.config.captureRequestBody !== false
-          ? this.captureBody(
-              typeof config.data === 'string'
-                ? readTextBody(config.data, contentTypeOf(config.headers))
-                : config.data,
-              matchesRequestParam,
-            )
+          ? this.captureBody(call.requestBody, matchesRequestParam)
           : undefined,
-      statusCode,
-      responseHeaders: this.captureHeaders(responseHeaders),
+      statusCode: call.statusCode,
+      responseHeaders: this.captureHeaders(call.responseHeaders),
       responseBody:
         this.config.captureResponseBody !== false
-          ? this.captureBody(
-              typeof responseData === 'string'
-                ? readTextBody(responseData, contentTypeOf(responseHeaders))
-                : responseData,
-              matchesResponseParam,
-            )
+          ? this.captureBody(call.responseBody, matchesResponseParam)
           : undefined,
-      duration,
-      error: errorMessage,
+      duration: call.duration,
+      error: call.error,
     };
 
-    this.collector.collect('http-client', payload);
+    if (call.requestId === undefined) {
+      this.collector.collect('http-client', payload);
+    } else {
+      // Read when the call was made: a channel's last message can arrive outside it.
+      this.collector.collect('http-client', payload, call.requestId);
+    }
   }
 
   // Default sensitive headers to mask
@@ -460,6 +662,10 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
 
   private captureBody(body: unknown, matches: (fieldName: string) => boolean): unknown {
     if (body === undefined || body === null) return undefined;
+
+    // What the watcher wrote in place of a body it did not keep: masking would
+    // copy it, and the copy would lose the mark that keeps `_size` NestLens's.
+    if (typeof body === 'object' && structureOf(body)) return body;
 
     // Masked first, so what is measured is what would be recorded.
     return capturePayload(this.maskSensitiveData(body, matches), this.maxBodySize);

@@ -16,6 +16,7 @@ import {
 } from '../nestlens.config';
 import { Entry, EntryType } from '../types';
 import { CollectorService } from './collector.service';
+import { withoutRecording } from './unrecorded-calls';
 
 const DEFAULT_EVENTS: EntryType[] = ['exception'];
 const DEFAULT_THROTTLE_MS = 60_000;
@@ -250,12 +251,15 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      // NestLens's own delivery, not a call of the application's.
+      const response = await withoutRecording(() =>
+        fetch(webhook.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        }),
+      );
       if (!response.ok) {
         this.logger.warn(`${describeWebhook(webhook, index)} responded ${response.status}`);
       }

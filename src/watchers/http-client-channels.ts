@@ -1,0 +1,271 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { performance } from 'node:perf_hooks';
+import { currentRequestId } from '../core/request-context';
+import { isUnrecorded } from '../core/unrecorded-calls';
+import { BoundedBody, HeaderMap } from './http-client-body';
+
+/** One outgoing call, as the channels described it. */
+export interface ChannelCall {
+  method: string;
+  url: string;
+  requestHeaders: HeaderMap;
+  requestBody?: BoundedBody;
+  statusCode?: number;
+  responseHeaders?: HeaderMap;
+  responseBody?: BoundedBody;
+  /** Milliseconds from the request being made to the response being read, or failing. */
+  duration: number;
+  error?: string;
+  /** The request the code that made the call was serving. */
+  requestId?: string;
+}
+
+export interface ChannelCallSink {
+  /** Asked when a call starts. `false` and nothing more is kept about it. */
+  accepts(method: string, url: string): boolean;
+  /** Bytes of each body to keep, or `undefined` to keep none. */
+  readonly requestBodyLimit: number | undefined;
+  readonly responseBodyLimit: number | undefined;
+  record(call: ChannelCall): void;
+}
+
+interface InFlight {
+  call: ChannelCall;
+  startedAt: number;
+  done: boolean;
+}
+
+/** The parts of undici's request object this reads. */
+interface UndiciRequest {
+  method?: string;
+  origin?: string | URL;
+  path?: string;
+  headers?: unknown;
+}
+
+interface UndiciResponse {
+  statusCode?: number;
+  headers?: unknown;
+}
+
+/** The parts of `http.ClientRequest` and `http.IncomingMessage` this reads. */
+interface NodeRequest {
+  method?: string;
+  protocol?: string;
+  host?: string;
+  path?: string;
+  getHeader?(name: string): unknown;
+  getHeaders?(): Record<string, unknown>;
+}
+
+interface NodeResponse {
+  statusCode?: number;
+  headers?: Record<string, unknown>;
+  complete?: boolean;
+  once?(event: 'end' | 'close', listener: () => void): unknown;
+}
+
+const asText = (value: unknown): string | undefined => {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('latin1');
+  return undefined;
+};
+
+const addHeader = (headers: HeaderMap, name: unknown, value: unknown): void => {
+  const key = asText(name)?.toLowerCase();
+  if (!key) return;
+
+  const values = (Array.isArray(value) ? value : [value])
+    .map(asText)
+    .filter((text): text is string => text !== undefined);
+  if (values.length === 0) return;
+
+  const existing = headers[key];
+  const merged = existing === undefined ? values : [...[existing].flat(), ...values];
+  headers[key] = merged.length === 1 ? merged[0] : merged;
+};
+
+/**
+ * Headers in any of the forms undici has published them in: a flat
+ * `[name, value, …]` array of strings or buffers (undici 6 and later), or one
+ * `name: value\r\n` string (undici 5, which an application can still install).
+ */
+const undiciHeaders = (raw: unknown): HeaderMap => {
+  const headers: HeaderMap = {};
+
+  if (Array.isArray(raw)) {
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      addHeader(headers, raw[index], raw[index + 1]);
+    }
+  } else if (typeof raw === 'string') {
+    for (const line of raw.split('\r\n')) {
+      const colon = line.indexOf(':');
+      if (colon > 0) addHeader(headers, line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+    }
+  }
+
+  return headers;
+};
+
+const objectHeaders = (raw: Record<string, unknown> | undefined): HeaderMap => {
+  const headers: HeaderMap = {};
+  for (const [name, value] of Object.entries(raw ?? {})) addHeader(headers, name, value);
+  return headers;
+};
+
+const nodeRequestUrl = (request: NodeRequest): string => {
+  const path = request.path ?? '/';
+  // Through a forward proxy the path is the whole URL.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
+
+  const host = asText(request.getHeader?.('host')) ?? request.host ?? 'localhost';
+  return `${request.protocol ?? 'http:'}//${host}${path}`;
+};
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error ?? 'Request failed');
+
+/**
+ * Records outgoing calls from Node's diagnostics channels, until the returned
+ * function is called.
+ *
+ * Two families, both Stability 1 (Experimental) in Node's documentation:
+ *
+ * - undici, which the global `fetch` runs on: `undici:request:create`,
+ *   `:headers`, `:trailers` (the response read to its end), `:error`, and —
+ *   from undici 7, Node 24 — `:bodyChunkSent` and `:bodyChunkReceived`.
+ * - `node:http` and `node:https`: `http.client.request.start`,
+ *   `http.client.response.finish` and `http.client.request.error`. They carry
+ *   no body.
+ *
+ * Subscribing to a channel nothing publishes on is not an error, so on a Node
+ * that lacks one — the body channels on Node 22 — the rest still records and
+ * that part is simply absent. Nothing is patched: the channels are how Node
+ * and undici offer this, and unsubscribing is the whole of giving it back.
+ *
+ * A subscriber that throws has its error rethrown on the next tick, where it
+ * is an uncaught exception, so every handler here is guarded: a fault in
+ * recording costs the entry, never the application.
+ */
+export const subscribeToOutgoingCalls = (
+  sink: ChannelCallSink,
+  onFault: (error: unknown) => void,
+): (() => void) => {
+  const inFlight = new WeakMap<object, InFlight>();
+
+  const begin = (key: object, method: string, url: string, requestHeaders: HeaderMap): void => {
+    if (isUnrecorded() || !sink.accepts(method, url)) return;
+
+    inFlight.set(key, {
+      startedAt: performance.now(),
+      done: false,
+      call: {
+        method,
+        url,
+        requestHeaders,
+        requestBody:
+          sink.requestBodyLimit === undefined ? undefined : new BoundedBody(sink.requestBodyLimit),
+        responseBody:
+          sink.responseBodyLimit === undefined
+            ? undefined
+            : new BoundedBody(sink.responseBodyLimit),
+        duration: 0,
+        requestId: currentRequestId(),
+      },
+    });
+  };
+
+  const finish = (key: object, error?: unknown): void => {
+    const state = inFlight.get(key);
+    if (!state || state.done) return;
+
+    state.done = true;
+    inFlight.delete(key);
+    state.call.duration = Math.round(performance.now() - state.startedAt);
+    if (error !== undefined) state.call.error = messageOf(error);
+    sink.record(state.call);
+  };
+
+  const guarded =
+    <M>(handle: (message: M) => void) =>
+    (message?: unknown): void => {
+      try {
+        handle(message as M);
+      } catch (error) {
+        onFault(error);
+      }
+    };
+
+  const handlers: Record<string, (message: unknown) => void> = {
+    'undici:request:create': guarded<{ request: UndiciRequest }>(({ request }) => {
+      const origin = String(request.origin ?? '').replace(/\/+$/, '');
+      begin(
+        request,
+        (request.method ?? 'GET').toUpperCase(),
+        `${origin}${request.path ?? '/'}`,
+        undiciHeaders(request.headers),
+      );
+    }),
+    'undici:request:bodyChunkSent': guarded<{ request: object; chunk: Uint8Array | string }>(
+      ({ request, chunk }) => inFlight.get(request)?.call.requestBody?.add(chunk),
+    ),
+    'undici:request:headers': guarded<{ request: object; response: UndiciResponse }>(
+      ({ request, response }) => {
+        const state = inFlight.get(request);
+        if (!state) return;
+        state.call.statusCode = response.statusCode;
+        state.call.responseHeaders = undiciHeaders(response.headers);
+      },
+    ),
+    'undici:request:bodyChunkReceived': guarded<{ request: object; chunk: Uint8Array | string }>(
+      ({ request, chunk }) => inFlight.get(request)?.call.responseBody?.add(chunk),
+    ),
+    'undici:request:trailers': guarded<{ request: object }>(({ request }) => finish(request)),
+    'undici:request:error': guarded<{ request: object; error: unknown }>(({ request, error }) =>
+      finish(request, error),
+    ),
+    'http.client.request.start': guarded<{ request: NodeRequest }>(({ request }) => {
+      begin(
+        request,
+        (request.method ?? 'GET').toUpperCase(),
+        nodeRequestUrl(request),
+        objectHeaders(request.getHeaders?.()),
+      );
+    }),
+    'http.client.response.finish': guarded<{ request: object; response: NodeResponse }>(
+      ({ request, response }) => {
+        const state = inFlight.get(request);
+        if (!state) return;
+        state.call.statusCode = response.statusCode;
+        state.call.responseHeaders = objectHeaders(response.headers);
+
+        // Published when the response's head has arrived; the call is over
+        // when its body has been read, or the connection under it has gone.
+        if (response.complete || !response.once) {
+          finish(request);
+          return;
+        }
+        response.once(
+          'end',
+          guarded(() => finish(request)),
+        );
+        response.once(
+          'close',
+          guarded(() =>
+            finish(request, response.complete ? undefined : new Error('Response aborted')),
+          ),
+        );
+      },
+    ),
+    'http.client.request.error': guarded<{ request: object; error: unknown }>(
+      ({ request, error }) => finish(request, error),
+    ),
+  };
+
+  for (const [name, handler] of Object.entries(handlers)) subscribe(name, handler);
+
+  return () => {
+    for (const [name, handler] of Object.entries(handlers)) unsubscribe(name, handler);
+  };
+};

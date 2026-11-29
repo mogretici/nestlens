@@ -213,6 +213,7 @@ export interface HttpClientWatcherConfig {
   sensitiveHeaders?: string[]; // headers to mask (e.g., ['authorization', 'x-api-key'])
   sensitiveRequestParams?: string[]; // request body params to mask (e.g., ['password', 'credit_card'])
   sensitiveResponseParams?: string[]; // response body params to mask (e.g., ['access_token', 'api_key'])
+  diagnosticsChannels?: boolean; // default: true - record fetch and node:http(s) calls through Node's diagnostics channels
 }
 
 export interface CommandWatcherConfig {
