@@ -389,6 +389,16 @@ NestLens's filter is the one Nest hands it to. The exception watcher's status
 says which filter is ahead of it and what that leaves unrecorded; see
 [Exception Filters Integration](../watchers/exception.md#exception-filters-integration).
 
+### A GraphQL operation and what its resolvers did share a request
+
+The Apollo and Mercurius adapters gave each operation a request id of its own,
+while the queries, log lines and outgoing calls its resolvers made carried the
+HTTP request's. None of them could be found from the operation. An operation
+now takes the HTTP request's id, so they sit together on its detail page and
+under its request filter. Several operations batched into one HTTP request
+share it, as they share the request. A subscription, which has no HTTP request,
+keeps an id of its own.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

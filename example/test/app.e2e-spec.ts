@@ -490,6 +490,31 @@ describe('the example application', () => {
     ).toBe(true);
   });
 
+  it("records what the orders resolvers did under the operation's request", async () => {
+    // Apollo gave each operation an id of its own, while the queries and log
+    // lines its resolvers wrote carried the HTTP request's: none of them could
+    // be found from the operation.
+    const operation = (
+      await entries<{ operationType?: string; query?: string }>('graphql')
+    ).find(({ payload }) =>
+      payload.query?.includes('items { product { name } }'),
+    );
+    expect(operation?.requestId).toEqual(expect.any(String));
+
+    const requestId = operation?.requestId;
+    const queries = await entries('query');
+    const logs = await entries<{ message?: string }>('log');
+
+    expect(queries.some((query) => query.requestId === requestId)).toBe(true);
+    expect(
+      logs.some(
+        (log) =>
+          log.requestId === requestId &&
+          log.payload.message?.startsWith('Fetching orders'),
+      ),
+    ).toBe(true);
+  });
+
   it('names the statement GET /orders/lines ran per line, and tags each run N+1', async () => {
     const requests = await http()
       .get(`${API}/requests`)

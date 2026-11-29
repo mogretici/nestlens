@@ -6,6 +6,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import { currentRequestId } from '../../../core/request-context';
 import { MAX_RECORDED_ERRORS, GraphQLPayload } from '../../../types';
 import {
   hashQuery,
@@ -233,9 +234,10 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
           return;
         }
 
-        // Initialize tracking data
+        // Initialize tracking data, under the HTTP request's id: the one its
+        // resolvers' queries, log lines and outgoing calls carry.
         const tracking: RequestTrackingData = {
-          requestId: uuidv4(),
+          requestId: currentRequestId() ?? uuidv4(),
           startTime: process.hrtime.bigint(),
           query,
           queryHash: hashQuery(query),
