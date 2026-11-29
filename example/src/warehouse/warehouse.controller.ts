@@ -16,11 +16,18 @@ export interface StockLevel {
   warehouse: string;
 }
 
+export interface ShippingQuote {
+  productId: number;
+  carrier: string;
+  days: number;
+}
+
 /**
  * The warehouse's stock API.
  *
  * In a real deployment this is another service; here it is served by the same
- * process so that `InventoryClient` has something on localhost to call.
+ * process so that `InventoryClient` and `ShippingClient` have something on
+ * localhost to call.
  */
 @ApiTags('warehouse')
 @Controller('warehouse')
@@ -39,5 +46,21 @@ export class WarehouseController {
       throw new NotFoundException(`The warehouse has no product ${productId}`);
     }
     return { productId, available: product.stock, warehouse: 'eu-central' };
+  }
+
+  @Get('shipping/:productId')
+  @ApiOperation({ summary: 'A shipping quote for a product' })
+  async shipping(
+    @Param('productId', ParseIntPipe) productId: number,
+  ): Promise<ShippingQuote> {
+    const product = await this.products.findOneBy({ id: productId });
+    if (!product) {
+      throw new NotFoundException(`The warehouse has no product ${productId}`);
+    }
+    return {
+      productId,
+      carrier: 'parcel-post',
+      days: product.stock > 0 ? 2 : 9,
+    };
   }
 }

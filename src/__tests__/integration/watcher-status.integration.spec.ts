@@ -107,9 +107,20 @@ describe('a watcher with nothing handed over', () => {
     expect(booted.status('redis').state).toBe('waiting');
   });
 
-  it('reports the HTTP client as waiting, then recording through the token', async () => {
-    const without = await boot({ watchers: { httpClient: true } });
-    const withClient = await boot({ watchers: { httpClient: true } }, [
+  it('reports the HTTP client as recording through the diagnostics channels, with nothing handed over', async () => {
+    const booted = await boot({ watchers: { httpClient: true } });
+
+    expect(booted.status('http-client')).toMatchObject({
+      state: 'recording',
+      option: 'watchers.httpClient',
+      reason: expect.stringContaining('diagnostics channels'),
+    });
+  });
+
+  it('reports the HTTP client as waiting without the channels, then recording through the token', async () => {
+    const httpClient = { enabled: true, diagnosticsChannels: false };
+    const without = await boot({ watchers: { httpClient } });
+    const withClient = await boot({ watchers: { httpClient } }, [
       { provide: NESTLENS_HTTP_CLIENT, useValue: axios.create() },
     ]);
 
@@ -122,7 +133,9 @@ describe('a watcher with nothing handed over', () => {
 
   it('turns the HTTP client to recording the moment setupInterceptors is called', async () => {
     // Arrange
-    const booted = await boot({ watchers: { httpClient: true } });
+    const booted = await boot({
+      watchers: { httpClient: { enabled: true, diagnosticsChannels: false } },
+    });
     expect(booted.status('http-client').state).toBe('waiting');
 
     // Act
@@ -296,7 +309,9 @@ describe('the log watcher', () => {
 
 describe('the startup warning', () => {
   it('names each waiting watcher, its reason and its fix, once', async () => {
-    const booted = await boot({ watchers: { redis: true, httpClient: true } });
+    const booted = await boot({
+      watchers: { redis: true, httpClient: { enabled: true, diagnosticsChannels: false } },
+    });
 
     const lines = waitingWarnings(booted.warnings);
 

@@ -57,7 +57,7 @@ phone number), three posts, four products and four orders.
 | model | `ModelEventsSubscriber` under `NESTLENS_MODEL_SUBSCRIBER` | every entity loaded, inserted, updated or removed |
 | cache | `@nestjs/cache-manager`, in memory | `GET /users/:id`, `GET /products/:id`, `DELETE /admin/cache` |
 | event | `EventEmitter2` under `NESTLENS_EVENT_EMITTER` | `user.created`, `order.created`, `order.shipped`, `order.cancelled`, `product.viewed` |
-| http-client | `HttpService` under `NESTLENS_HTTP_CLIENT` | `GET /products/:id/stock` calls the app's own `/warehouse` API; webhooks |
+| http-client | `HttpService` under `NESTLENS_HTTP_CLIENT`; the global `fetch` through Node's diagnostics channels, with nothing handed over | `GET /products/:id/stock` calls the app's own `/warehouse` API through `HttpService`, `GET /products/:id/shipping` through `fetch`; webhooks |
 | mail | a nodemailer `jsonTransport` under `NESTLENS_MAILER_SERVICE` | welcome, order confirmation and invoice mail; nothing leaves the machine |
 | notification | `NotificationService` under `NESTLENS_NOTIFICATION_SERVICE` | shipping or cancelling an order: email, SMS (logged), GraphQL subscription, webhook |
 | command | `CommandBus` under `NESTLENS_COMMAND_BUS` | `POST /orders`, `POST /orders/:id/ship`, `POST /orders/:id/cancel`, `placeOrder` |

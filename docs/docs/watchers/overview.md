@@ -208,7 +208,7 @@ added to the request path.
 | Job | `setupQueue()`, `setupBullMQQueue()` or `setupQueueWithEvents()` has registered a queue. | `waiting`, also while `setupBullMQQueue()` waits for its Redis connection. |
 | Schedule | `ScheduleModule.forRoot()` from `@nestjs/schedule` is imported. | `waiting` |
 | Mail | A mailer under `NESTLENS_MAILER_SERVICE` was wrapped, or `setupMailer()` was called. | `waiting` |
-| HTTP Client | An axios instance or `HttpService` under `NESTLENS_HTTP_CLIENT` was wrapped, or `setupInterceptors()` was called. | `waiting` |
+| HTTP Client | It is switched on: it subscribes to Node's diagnostics channels for `fetch` and `node:http(s)`. With `diagnosticsChannels: false`, an axios instance or `HttpService` under `NESTLENS_HTTP_CLIENT` was wrapped, or `setupInterceptors()` was called. | `waiting`, only with `diagnosticsChannels: false`. |
 | Redis | A client under `NESTLENS_REDIS_CLIENT` had a command it records. | `waiting` |
 | Model | An entity subscriber under `NESTLENS_MODEL_SUBSCRIBER` was wrapped, or `setupPrismaClient()` was called. | `waiting` |
 | Notification | A service under `NESTLENS_NOTIFICATION_SERVICE` had a send method. | `waiting` |
