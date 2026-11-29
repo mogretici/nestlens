@@ -336,6 +336,35 @@ describe('setupBullMQQueue without a server to reach', () => {
     expect(status.reason).not.toContain('127.0.0.1');
   });
 
+  // Each setup waits up to a second for Redis. Awaited one after another, as
+  // an application registers its queues, that was a second per queue with
+  // Redis down (two queues, 2001 ms); queues on one Redis now share it.
+  it.each(['one after another', 'together'])(
+    'sets up three queues on an unreachable Redis in about a second, %s',
+    async (how) => {
+      const queues = ['one', 'two', 'three'].map((name) => {
+        const queue = new Queue(name, { connection: { host: '127.0.0.1', port: 1 } });
+        queue.on('error', () => undefined);
+        closers.push(() => queue.close());
+        return queue;
+      });
+      const { watcher } = await watcherWith();
+      closers.push(() => watcher.onModuleDestroy());
+      silenced(watcher);
+
+      const started = Date.now();
+      if (how === 'together') {
+        await Promise.all(queues.map((queue) => watcher.setupBullMQQueue(queue)));
+      } else {
+        for (const queue of queues) await watcher.setupBullMQQueue(queue);
+      }
+      const took = Date.now() - started;
+
+      expect(took).toBeLessThan(1_500);
+      expect(watcher.watcherStatus().reason).toContain('3 queue(s)');
+    },
+  );
+
   it('stays waiting, and says why, when the QueueEvents gives up connecting', async () => {
     const connection = {
       host: '127.0.0.1',
