@@ -1,3 +1,36 @@
+## [0.20.2](https://github.com/mogretici/nestlens/compare/v0.20.1...v0.20.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **batch:** record a wrapped method's partial and failed outcomes ([afe3181](https://github.com/mogretici/nestlens/commit/afe3181976feb87e91def2e22635f62b979ea8a5))
+* **command:** pass every execute() argument through to the CommandBus ([0ddc28e](https://github.com/mogretici/nestlens/commit/0ddc28e25e93f98743f095a5c4fb9242c3300fc9))
+* **event:** name an @OnEvent listener by its class and method ([8f9818e](https://github.com/mogretici/nestlens/commit/8f9818e0996ac51230b143a657e65f31f13fb49f))
+* **event:** never name a listener after a handler it may not be ([0b29646](https://github.com/mogretici/nestlens/commit/0b296462e17108fd8727a14418a35638f434cf1c))
+* **event:** read the declared handlers again only when a module was added ([729a3ff](https://github.com/mogretici/nestlens/commit/729a3ff0e50994afd4fb54c312f743bd3d52fc3a))
+* **job:** count a queue as recorded again once Redis is back ([88d68ec](https://github.com/mogretici/nestlens/commit/88d68ecdda6fcee616cf86fa4fd162d178b28aac))
+* **job:** honour a closeQueueEvents() made while setup still waits ([bb1bbf2](https://github.com/mogretici/nestlens/commit/bb1bbf2ff6b508576bd911ce431a9b40309baa92))
+* **job:** never hold the bootstrap on Redis, and report every queue ([71b4d9f](https://github.com/mogretici/nestlens/commit/71b4d9f9b4a140b59077aa071e9b3209b8b4e5da))
+* **job:** no gap behind a slow Redis, and no warning for a first connection ([268e64a](https://github.com/mogretici/nestlens/commit/268e64a9dbe548e0ca79f85360ca35b105cc7fe0))
+* **job:** read a BullMQ queue's events where the queue keeps them ([9433d99](https://github.com/mogretici/nestlens/commit/9433d992a77e012184f492bee32c1c638110fd42))
+* **mail:** record the default sender of a mail sent without from ([86e0438](https://github.com/mogretici/nestlens/commit/86e0438c4c35c09e3eb606a446686732d489e1f7))
+* **notification:** record a webhook as sent to its URL's origin ([b6796d1](https://github.com/mogretici/nestlens/commit/b6796d1782ca40312555145ec3fc846a5577fd8f))
+* **query:** bound a failed query's error, and keep lone slow reports ([4ef7169](https://github.com/mogretici/nestlens/commit/4ef7169ca44007b6915da7804e09daf6ea9714f0))
+* **query:** compare parameters by reference, and read 1.x orders too ([5ce70d5](https://github.com/mogretici/nestlens/commit/5ce70d54ab83764295ab1f75614347646ec37358))
+* **query:** read each execution's reports in its driver's order ([42e91c6](https://github.com/mogretici/nestlens/commit/42e91c660eccc4f2b97450b90265ba14502748e4))
+* **query:** record a broadcast query at once, pairing reports as they come ([ab71341](https://github.com/mogretici/nestlens/commit/ab713419d4be0eb50f0904d50d01f12cba2b6463))
+* **query:** record a query once, and a failed one as failed ([0c60f72](https://github.com/mogretici/nestlens/commit/0c60f72ab007f1a02809699203422ba00932659f))
+* **query:** record a slow query that failed once, as failed ([7464ffb](https://github.com/mogretici/nestlens/commit/7464ffbeab68d772da24a6360e7f626ab1427e3c))
+* **redis:** call a client down only once its connection has failed ([9ec1957](https://github.com/mogretici/nestlens/commit/9ec195783615b8705a227466b86d1b58a9d9ebd5))
+* **redis:** follow the client's connection events, not only its status ([56993c2](https://github.com/mogretici/nestlens/commit/56993c2d7431fbe35debd6ac4fc597485c22838b))
+* **redis:** report a Redis client that is not connected as waiting ([c09a91d](https://github.com/mogretici/nestlens/commit/c09a91d63283597db138dc1a51dad60cd10b1af3))
+* **schedule:** leave a cron callback's rejection as unhandled as it was ([1fd87e1](https://github.com/mogretici/nestlens/commit/1fd87e14e96ad7aebfd0f331fd84d164227b17b8))
+* **schedule:** never run a lazy thenable that cron would not ([bdde7e4](https://github.com/mogretici/nestlens/commit/bdde7e4f278895d2c3c957b766700fad9c4fb28a))
+* **schedule:** record an async cron job's failure without waitForCompletion ([e85d4fb](https://github.com/mogretici/nestlens/commit/e85d4fbff1c38df44b7ccdec01bee7990d0b96d2))
+* **schedule:** tell cron releases apart by version, not by a field ([f6f5864](https://github.com/mogretici/nestlens/commit/f6f586490a1a84051ef1f4fb5ab67dffd0a5d3bf))
+* **schedule:** watch a thenable wherever cron itself runs it ([8d284ff](https://github.com/mogretici/nestlens/commit/8d284ff3947efe8859a1ea27c34fbfeab4a0f498))
+* **view:** take the Express instance from HttpAdapterHost when attaching ([f6ccfa7](https://github.com/mogretici/nestlens/commit/f6ccfa7d85b9e680a9cdd6feac5583eba4409e8d))
+
 ## [0.20.1](https://github.com/mogretici/nestlens/compare/v0.20.0...v0.20.1) (2026-11-28)
 
 
