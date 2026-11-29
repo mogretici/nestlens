@@ -76,7 +76,21 @@ const boot = async (connection: unknown) => {
     ],
   }).compile();
   moduleRef.get(QueryWatcher).onApplicationBootstrap();
-  const explain = moduleRef.get(QueryExplainService);
+  const explainer = moduleRef.get(QueryExplainService);
+  // Every plan is asked for here, and none of its statements may be recorded
+  // as the application's: what was recorded is the same after as before.
+  const explain = {
+    explain: async (entry: QueryEntry) => {
+      const before = recorded.length;
+      try {
+        return await explainer.explain(entry);
+      } finally {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const own = recorded.slice(before).map((recordedEntry) => recordedEntry.payload.query);
+        expect(own, 'statements recorded while planning').toEqual([]);
+      }
+    },
+  };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
   const last = (pattern: RegExp): QueryEntry => {
     const found = [...recorded].reverse().find((entry) => pattern.test(entry.payload.query));

@@ -30,6 +30,7 @@ import {
 } from './explain/query-explain.service';
 import { sqlFingerprint } from './sql-fingerprint';
 import { currentRequestId } from '../../core/request-context';
+import { isUnrecorded } from '../../core/unrecorded-calls';
 import { MongoCommandMonitor } from './mongodb';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
@@ -803,6 +804,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   }
 
   private handleQuery(data: QueryData): void {
+    // NestLens's own statements — a query plan's — are not the application's.
+    if (isUnrecorded() || this.explainer?.isOwnStatement(data.query)) return;
     if (this.isIgnored(data.query)) {
       return;
     }

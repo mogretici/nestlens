@@ -122,6 +122,23 @@ describe('GET queries/:id/explain (TypeORM on better-sqlite3, real HTTP)', () =>
     expect(response.body.data.plan).toMatch(/^QUERY PLAN\n`--SCAN book/i);
   });
 
+  // The plan is NestLens's own statement. Recorded, it sat among the
+  // application's queries, was tagged SLOW, fed alerting and N+1 detection.
+  it('records none of its own statements as the application queries', async () => {
+    const select = (await queriesOf(app)).find(
+      (entry) =>
+        entry.payload.query.startsWith('SELECT') && entry.payload.query.includes('"title" = ?'),
+    );
+    const before = (await queriesOf(app)).length;
+
+    await explain(select!.id!).expect(200);
+    await explain(select!.id!).expect(200);
+
+    const after = await queriesOf(app);
+    expect(after.length).toBe(before);
+    expect(after.some((entry) => entry.payload.query.startsWith('EXPLAIN'))).toBe(false);
+  });
+
   it('refuses an INSERT, and never sends it', async () => {
     const insert = (await queriesOf(app)).find((entry) => entry.payload.query.startsWith('INSERT'));
 

@@ -339,6 +339,13 @@ so what reaches it is narrow:
   cross-site` or `same-site` and a foreign `Origin` are refused with `403`
   ([Cross-Site Requests](../security/access-control.md#cross-site-requests)).
   `curl`, scripts and `nestlens-mcp` send neither header and pass.
+- **Not recorded.** A plan's own statements — the transaction around it, the
+  `EXPLAIN` — are NestLens's, and are kept out of the Queries tab, slow tags,
+  alerting and N+1 detection. Where a driver reports them outside the call
+  that sent them — Prisma 6's Rust engine, TypeORM on `mysql2` — they are
+  recognised by their text for the second the plan takes, so an application
+  statement with the same text at that moment (a `COMMIT`, a `ROLLBACK`) may be
+  left out in their place.
 - **Two at a time.** A third plan asked for while two are in flight is refused
   with `429`; each holds a connection of your pool for up to 5 seconds.
 - **Only where the environment allows it.** On in `development`, `local` and

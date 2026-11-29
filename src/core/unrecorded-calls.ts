@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
- * Outgoing calls NestLens makes itself, kept out of the HTTP client tab.
+ * Work NestLens does itself, kept out of what it records: the outgoing calls
+ * it makes, kept out of the HTTP client tab, and the statements of a query
+ * plan it asks for, kept out of the Queries tab.
  *
  * The HTTP client watcher records every `fetch` and `node:http` call in the
  * process through Node's diagnostics channels, and an alerting webhook is one
@@ -13,7 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 const storage = new AsyncLocalStorage<true>();
 
-/** Runs `work` with every outgoing call it makes left unrecorded. */
+/** Runs `work` with every outgoing call and query it makes left unrecorded. */
 export const withoutRecording = <T>(work: () => T): T => storage.run(true, work);
 
 /** Whether the code running now is inside `withoutRecording`. */

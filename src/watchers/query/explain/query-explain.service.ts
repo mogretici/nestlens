@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataMaskerService } from '../../../core/data-masker.service';
+import { withoutRecording } from '../../../core/unrecorded-calls';
 import { InternalLogger } from '../../../core/internal-logger';
 import { NESTLENS_CONFIG, NestLensConfig, QueryExplainConfig } from '../../../nestlens.config';
 import { EnvironmentGate, environmentGate } from '../../../core/environment-gate';
@@ -326,6 +327,12 @@ export class QueryExplainService {
   private readonly prismaClients = new Set<ExplainPrismaClient>();
   private readonly maskReplacement: string;
   private inFlight = 0;
+  /**
+   * Statements sent through a client whose query events arrive outside the
+   * call's async context — Prisma 6's Rust query engine — told apart by their
+   * text, one event each, while the plan is running and a second after.
+   */
+  private readonly ownStatements: { text: string; taken: boolean }[] = [];
 
   constructor(
     @Inject(NESTLENS_CONFIG) config: NestLensConfig,
@@ -337,6 +344,33 @@ export class QueryExplainService {
     this.switchedOn = query.enabled && explain.enabled;
     this.enabled = this.switchedOn && this.gate.allowed;
     this.maskReplacement = masker?.getMaskReplacement() ?? '***REDACTED***';
+  }
+
+  /**
+   * Whether a query the watcher is about to record is one of a plan's own,
+   * on an engine that reports it outside the scope `withoutRecording` marks.
+   * Each one claimed is taken once.
+   */
+  isOwnStatement(query: string): boolean {
+    const claim = this.ownStatements.find(({ text, taken }) => !taken && text === query);
+    if (!claim) return false;
+    claim.taken = true;
+    return true;
+  }
+
+  /** Marks the statements a plan is about to send, until it is done and a second after. */
+  private expectStatements(statements: string[]): () => void {
+    const claims = statements.map((text) => ({ text, taken: false }));
+    this.ownStatements.push(...claims);
+    return () => {
+      const timer = setTimeout(() => {
+        for (const claim of claims) {
+          const index = this.ownStatements.indexOf(claim);
+          if (index >= 0) this.ownStatements.splice(index, 1);
+        }
+      }, 1000);
+      timer.unref?.();
+    };
   }
 
   /** A DataSource the query watcher records, under the name its entries carry. */
@@ -392,7 +426,10 @@ export class QueryExplainService {
     this.inFlight += 1;
     let plan: Awaited<ReturnType<QueryExplainService['plan']>>;
     try {
-      plan = await this.plan(target, request, values.missing);
+      // In a scope the query watcher skips: the plan's statements are
+      // NestLens's, not the application's, and recorded they were tagged
+      // SLOW, reached alerting and were counted for N+1.
+      plan = await withoutRecording(() => this.plan(target, request, values.missing));
     } finally {
       this.inFlight -= 1;
     }
@@ -542,6 +579,7 @@ export class QueryExplainService {
     }
 
     const runner = dataSource.createQueryRunner();
+    let releaseClaims: () => void = () => undefined;
     const work = (async () => {
       try {
         const connection = await runner.connect?.();
@@ -573,15 +611,18 @@ export class QueryExplainService {
           return { format: 'json' as const, text: jsonText(firstColumn(rows, 'QUERY PLAN')) };
         }
 
+        // mysql2 answers in a callback outside the call's async context, so
+        // TypeORM reports these where `withoutRecording` cannot mark them:
+        // they are claimed by their text instead.
+        const explain = `EXPLAIN FORMAT=JSON ${request.statement}`;
+        releaseClaims = this.expectStatements(['START TRANSACTION READ ONLY', explain, 'ROLLBACK']);
         await runner.query('START TRANSACTION READ ONLY');
-        const rows = await runner.query(
-          `EXPLAIN FORMAT=JSON ${request.statement}`,
-          request.parameters,
-        );
+        const rows = await runner.query(explain, request.parameters);
         return { format: 'json' as const, text: jsonText(firstColumn(rows, 'EXPLAIN')) };
       } finally {
         await Promise.resolve(runner.query('ROLLBACK')).catch(() => undefined);
         await Promise.resolve(runner.release()).catch(() => undefined);
+        releaseClaims();
       }
     })();
     work.catch(() => undefined);
@@ -596,20 +637,41 @@ export class QueryExplainService {
     missing: string | undefined,
     refuseMissing: () => never,
   ): Promise<{ format: 'json' | 'text'; text: string }> {
+    // Prisma 6's Rust query engine reports its statements outside the call's
+    // async context, where `withoutRecording` cannot mark them, so they are
+    // claimed by their text. Its transaction's BEGIN and COMMIT or ROLLBACK
+    // are claimed too: an application's own, at the same moment, could be
+    // left out in their place.
+    const rustEngine = !client._engineConfig?.compilerWasm;
+    const sent = (statements: string[]): (() => void) =>
+      rustEngine ? this.expectStatements(statements) : () => undefined;
+
     if (database === 'sqlite') {
-      const rows = await withDeadline(
-        client.$queryRawUnsafe(`EXPLAIN QUERY PLAN ${request.statement}`, ...request.parameters),
-        EXPLAIN_TIMEOUT_MS,
-      );
-      return { format: 'text', text: sqliteTree(rows) };
+      const sql = `EXPLAIN QUERY PLAN ${request.statement}`;
+      const done = sent([sql]);
+      try {
+        const rows = await withDeadline(
+          client.$queryRawUnsafe(sql, ...request.parameters),
+          EXPLAIN_TIMEOUT_MS,
+        );
+        return { format: 'text', text: sqliteTree(rows) };
+      } finally {
+        done();
+      }
     }
 
     if (database !== 'postgres') {
-      const rows = await withDeadline(
-        client.$queryRawUnsafe(`EXPLAIN FORMAT=JSON ${request.statement}`, ...request.parameters),
-        EXPLAIN_TIMEOUT_MS,
-      );
-      return { format: 'json', text: jsonText(firstColumn(rows, 'EXPLAIN')) };
+      const sql = `EXPLAIN FORMAT=JSON ${request.statement}`;
+      const done = sent([sql]);
+      try {
+        const rows = await withDeadline(
+          client.$queryRawUnsafe(sql, ...request.parameters),
+          EXPLAIN_TIMEOUT_MS,
+        );
+        return { format: 'json', text: jsonText(firstColumn(rows, 'EXPLAIN')) };
+      } finally {
+        done();
+      }
     }
 
     // Prisma's client engine hands a raw statement to the driver adapter,
@@ -619,44 +681,60 @@ export class QueryExplainService {
     // second statement is refused. The Rust engine prepares every raw
     // statement (measured on 6.19.3). A generic plan's PREPARE takes no
     // parameters, so it is the Rust engine's only.
-    const clientEngine = Boolean(client._engineConfig?.compilerWasm);
-    if (clientEngine && (missing || request.parameters.length === 0)) {
+    if (!rustEngine && (missing || request.parameters.length === 0)) {
       throw refused('unprepared-statement');
     }
     if (missing) {
-      const version = Number(
-        firstColumn(await client.$queryRawUnsafe('SHOW server_version_num'), 'server_version_num'),
-      );
+      const show = 'SHOW server_version_num';
+      const shown = sent([show]);
+      let version: number;
+      try {
+        version = Number(firstColumn(await client.$queryRawUnsafe(show), 'server_version_num'));
+      } finally {
+        shown();
+      }
       if (!(version >= GENERIC_PLAN_SINCE)) refuseMissing();
       request.generic = true;
     }
     if (!client.$transaction) throw refused('unsupported-database');
 
     const name = `nestlens_explain_${(preparedStatements += 1)}`;
-    const work = client.$transaction(
-      async (tx) => {
-        await tx.$executeRawUnsafe?.('SET TRANSACTION READ ONLY');
-        await tx.$executeRawUnsafe?.(`SET LOCAL statement_timeout = ${EXPLAIN_TIMEOUT_MS}`);
-        if (!request.generic) {
-          return tx.$queryRawUnsafe(
-            `EXPLAIN (FORMAT JSON) ${request.statement}`,
-            ...request.parameters,
-          );
-        }
-        await tx.$executeRawUnsafe?.('SET LOCAL plan_cache_mode = force_generic_plan');
-        await tx.$executeRawUnsafe?.(`PREPARE ${name} AS ${request.statement}`);
-        try {
-          return await tx.$queryRawUnsafe(
-            `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${nulls(request.placeholders)})`,
-          );
-        } finally {
-          await tx.$executeRawUnsafe?.(`DEALLOCATE ${name}`);
-        }
-      },
-      { maxWait: EXPLAIN_TIMEOUT_MS, timeout: EXPLAIN_TIMEOUT_MS },
-    );
-    work.catch(() => undefined);
-    const rows = await withDeadline(work, EXPLAIN_TIMEOUT_MS);
-    return { format: 'json', text: jsonText(firstColumn(rows, 'QUERY PLAN')) };
+    const timeout = `SET LOCAL statement_timeout = ${EXPLAIN_TIMEOUT_MS}`;
+    const plain = `EXPLAIN (FORMAT JSON) ${request.statement}`;
+    const prepare = `PREPARE ${name} AS ${request.statement}`;
+    const execute = `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${nulls(request.placeholders)})`;
+    const deallocate = `DEALLOCATE ${name}`;
+    const forceGeneric = 'SET LOCAL plan_cache_mode = force_generic_plan';
+    const done = sent([
+      'BEGIN',
+      'SET TRANSACTION READ ONLY',
+      timeout,
+      ...(request.generic ? [forceGeneric, prepare, execute, deallocate] : [plain]),
+      'COMMIT',
+      'ROLLBACK',
+    ]);
+
+    try {
+      const work = client.$transaction(
+        async (tx) => {
+          await tx.$executeRawUnsafe?.('SET TRANSACTION READ ONLY');
+          await tx.$executeRawUnsafe?.(timeout);
+          if (!request.generic) return tx.$queryRawUnsafe(plain, ...request.parameters);
+          await tx.$executeRawUnsafe?.(forceGeneric);
+          await tx.$executeRawUnsafe?.(prepare);
+          try {
+            return await tx.$queryRawUnsafe(execute);
+          } finally {
+            await tx.$executeRawUnsafe?.(deallocate);
+          }
+        },
+        { maxWait: EXPLAIN_TIMEOUT_MS, timeout: EXPLAIN_TIMEOUT_MS },
+      );
+      work.catch(() => undefined);
+      const rows = await withDeadline(work, EXPLAIN_TIMEOUT_MS);
+      return { format: 'json', text: jsonText(firstColumn(rows, 'QUERY PLAN')) };
+    } finally {
+      done();
+    }
   }
 }
