@@ -30,6 +30,7 @@ import {
 } from './explain/query-explain.service';
 import { sqlFingerprint } from './sql-fingerprint';
 import { currentRequestId } from '../../core/request-context';
+import { MongoCommandMonitor } from './mongodb';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
@@ -198,6 +199,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   private readonly waitingOn: Holding[] = [];
   /** What it handed the explain service, taken back when it closes. */
   private readonly explainable: (() => void)[] = [];
+  private readonly mongo = new MongoCommandMonitor((data) => this.handleQuery(data), this.logger);
 
   constructor(
     private readonly collector: CollectorService,
@@ -216,26 +218,38 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   watcherStatus(): WatcherStatus {
     if (!this.config.enabled) return switchedOff(watcherDocs('watchers/query'));
 
-    const { dataSources, prismaClients, unloggedPrismaClients, heldElsewhere } = this.attached;
+    const { dataSources, prismaClients, unloggedPrismaClients } = this.attached;
+    const mongo = this.mongo.counts;
+    const heldElsewhere = this.attached.heldElsewhere + mongo.heldElsewhere;
 
-    if (dataSources + prismaClients > 0) {
+    if (dataSources + prismaClients + mongo.clients > 0) {
       const found = [
         dataSources > 0 ? `${dataSources} TypeORM DataSource${dataSources === 1 ? '' : 's'}` : '',
         prismaClients > 0 ? `${prismaClients} Prisma client${prismaClients === 1 ? '' : 's'}` : '',
-      ];
+        mongo.clients > 0 ? `${mongo.clients} MongoDB client${mongo.clients === 1 ? '' : 's'}` : '',
+      ].filter(Boolean);
+      const listed =
+        found.length > 1
+          ? `${found.slice(0, -1).join(', ')} and ${found[found.length - 1]}`
+          : found[0];
       const outside = this.attached.prismaClientsOutsideRequests;
+      // A client that reports nothing, or reports outside its request, is
+      // said beside what is recorded.
+      const silent = [
+        mongo.unmonitored > 0 ? MongoCommandMonitor.unmonitoredReason(mongo.unmonitored) : '',
+        mongo.unopened > 0 ? MongoCommandMonitor.unopenedReason(mongo.unopened) : '',
+        outside > 0
+          ? `${outside} of the Prisma clients run${outside === 1 ? 's' : ''} Prisma's Rust query ` +
+            'engine, which reports each query outside the request that ran it: those queries ' +
+            'belong to no request, and N+1 detection cannot count them. Prisma 7 keeps them ' +
+            'together, as does Prisma 6 with engineType = "client" in the generator block and ' +
+            'a driver adapter.'
+          : '',
+      ].filter(Boolean);
 
       return {
         state: 'recording',
-        reason:
-          `Recording the queries of ${found.filter(Boolean).join(' and ')}.` +
-          (outside > 0
-            ? ` ${outside} of them run${outside === 1 ? 's' : ''} Prisma's Rust query engine, which ` +
-              'reports each query outside the request that ran it: those queries belong to no ' +
-              'request, and N+1 detection cannot count them. Prisma 7 keeps them together, as ' +
-              'does Prisma 6 with engineType = "client" in the generator block and a driver ' +
-              'adapter.'
-            : ''),
+        reason: [`Recording the queries of ${listed}.`, ...silent].join(' '),
         docs: watcherDocs(
           outside > 0
             ? 'integrations/prisma#requests-and-n1-detection'
@@ -244,10 +258,10 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       };
     }
 
-    if (this.attached.failed > 0) {
+    if (this.attached.failed + mongo.failed > 0) {
       return {
         state: 'waiting',
-        reason: `NestLens found ${this.attached.failed} DataSource(s) or Prisma client(s) and could not attach to them: ${this.lastAttachError ?? 'unknown error'}.`,
+        reason: `NestLens found ${this.attached.failed + mongo.failed} DataSource(s) or database client(s) and could not attach to them: ${this.lastAttachError ?? this.mongo.lastError ?? 'unknown error'}.`,
         docs: watcherDocs('watchers/query#usage-example'),
       };
     }
@@ -255,7 +269,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     if (heldElsewhere > 0) {
       return {
         state: 'waiting',
-        reason: `${heldElsewhere} DataSource(s) or Prisma client(s) are recorded by another application's NestLens in this process, so this one records none of them.`,
+        reason: `${heldElsewhere} DataSource(s) or database client(s) are recorded by another application's NestLens in this process, so this one records none of them.`,
         docs: watcherDocs('watchers/query#usage-example'),
       };
     }
@@ -268,9 +282,26 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       };
     }
 
+    if (mongo.unmonitored > 0) {
+      return {
+        state: 'waiting',
+        reason: MongoCommandMonitor.unmonitoredReason(mongo.unmonitored),
+        docs: watcherDocs('integrations/mongodb#monitorcommands'),
+      };
+    }
+
+    if (mongo.unopened > 0) {
+      return {
+        state: 'waiting',
+        reason: MongoCommandMonitor.unopenedReason(mongo.unopened),
+        docs: watcherDocs('integrations/mongodb#setup'),
+      };
+    }
+
     return {
       state: 'waiting',
-      reason: "No TypeORM DataSource or Prisma client was found among the application's providers.",
+      reason:
+        "No TypeORM DataSource, Prisma client or MongoDB client was found among the application's providers.",
       docs: watcherDocs('watchers/query#usage-example'),
     };
   }
@@ -324,6 +355,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       this.handOver(attachment);
     }
     this.ownedPrismaClients.length = 0;
+
+    this.mongo.release();
   }
 
   /**
@@ -394,6 +427,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
      */
     this.attachTypeORM();
     this.attachPrisma();
+    this.mongo.attachAll(this.discoveryService.getProviders());
   }
 
   private attachTypeORM(): void {

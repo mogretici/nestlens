@@ -174,6 +174,17 @@ Exceptions page groups each class apart and `ignoreExceptions` matches it by
 that name: `ignoreExceptions: ['OutOfStock']` now ignores it, and `['Error']`
 no longer does.
 
+### MongoDB clients are found, and one that cannot be recorded is named
+
+At bootstrap the query watcher now looks for Mongoose connections and
+`MongoClient`s among the providers as well, and records the commands of each
+client created with `monitorCommands: true` — see
+[MongoDB Integration](../integrations/mongodb.md). An application whose only
+database is MongoDB used to see `watchers.query` in the startup warning as
+*No TypeORM DataSource or Prisma client was found*; it now sees that its client
+was created without `monitorCommands`, with the option to pass. Add it to
+record the commands, or switch the watcher off with `watchers: { query: false }`.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry

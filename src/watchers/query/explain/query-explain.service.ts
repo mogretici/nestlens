@@ -324,6 +324,12 @@ export class QueryExplainService {
   ):
     | { kind: 'typeorm'; dataSource: ExplainDataSource; database: ExplainResult['database'] }
     | { kind: 'prisma'; client: ExplainPrismaClient; database: ExplainResult['database'] } {
+    if (source === 'mongodb') {
+      throw refused(
+        'unsupported-database',
+        "A MongoDB command has no SQL plan, and NestLens does not run MongoDB's explain command.",
+      );
+    }
     if (source === 'prisma') {
       if (this.prismaClients.size === 0) throw refused('unknown-connection');
       if (this.prismaClients.size > 1) throw refused('several-prisma-clients');

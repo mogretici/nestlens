@@ -123,9 +123,9 @@ export interface QueryEntry extends BaseEntry {
     parameters?: unknown[];
     duration: number;
     slow: boolean;
-    /** `'typeorm'` or `'prisma'` from the watcher; whatever a custom integration sets. */
+    /** `'typeorm'`, `'prisma'` or `'mongodb'` from the watcher; whatever a custom integration sets. */
     source?: string;
-    /** The TypeORM `DataSource` name. Prisma queries carry none. */
+    /** The TypeORM `DataSource` name, or a MongoDB command's database. Prisma queries carry none. */
     connection?: string;
     /** The driver's message, when the query failed; absent when it succeeded. */
     error?: string;

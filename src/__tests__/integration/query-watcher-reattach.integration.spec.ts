@@ -408,7 +408,7 @@ describe('the query watcher across applications', () => {
     expect(queryStatus(second)).toMatchObject({
       state: 'waiting',
       reason: expect.stringMatching(
-        /found 1 DataSource\(s\) or Prisma client\(s\) and could not attach.*not extensible/,
+        /found 1 DataSource\(s\) or database client\(s\) and could not attach.*not extensible/,
       ),
     });
     await second.close();

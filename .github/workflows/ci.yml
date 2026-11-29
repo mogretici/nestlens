@@ -53,6 +53,18 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # The MongoDB suite runs Mongoose and the native driver against a real
+      # server: command monitoring, request correlation under concurrency and
+      # the write errors a reply carries are what a mocked client cannot show.
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       # The whole history and its tags: the release-type check below reads
@@ -126,6 +138,7 @@ jobs:
         run: npm test
         env:
           REDIS_URL: redis://127.0.0.1:6379
+          MONGODB_URL: mongodb://127.0.0.1:27017
 
       # nestlens-mcp has no build and no suite of its own. Packing both
       # packages and starting the wrapper from the tarballs — npm install, then

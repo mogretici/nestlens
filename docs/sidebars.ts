@@ -120,6 +120,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'integrations/typeorm',
         'integrations/prisma',
+        'integrations/mongodb',
         'integrations/bull-bullmq',
         'integrations/redis',
         'integrations/mcp',

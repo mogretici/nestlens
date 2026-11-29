@@ -31,7 +31,7 @@ NestLens captures and visualizes everything happening in your NestJS application
 | **21 Watchers** | Complete visibility into every aspect of your app |
 | **Beautiful Dashboard** | Modern React UI with dark mode support |
 | **Family Tracking** | Group related entries by request or operation |
-| **Automatic ORM Detection** | TypeORM and Prisma found on their own; Prisma 6.14+ needs query logging on the client |
+| **Automatic ORM Detection** | TypeORM, Prisma and MongoDB found on their own; Prisma 6.14+ needs query logging on the client, a MongoDB client `monitorCommands: true` |
 | **Express & Fastify** | Works with both NestJS HTTP adapters, no extra setup |
 | **TypeScript Native** | Full type safety throughout |
 | **Production Ready** | Tested on NestJS 9–12 and Node 22, 24 and 26, on Express and Fastify; every release is installed from npm and booted before it counts |

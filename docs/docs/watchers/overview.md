@@ -26,7 +26,7 @@ NestLens provides 21 different watchers to cover various aspects of your applica
 | Watcher | Type | Default | Description |
 |---------|------|---------|-------------|
 | [Request](./request) | `request` | Enabled | Tracks HTTP requests and responses |
-| [Query](./query) | `query` | Enabled | Monitors database queries (TypeORM, Prisma) |
+| [Query](./query) | `query` | Enabled | Monitors database queries (TypeORM, Prisma, MongoDB) |
 | [Exception](./exception) | `exception` | Enabled | Captures unhandled exceptions and errors |
 | [Log](./log) | `log` | Enabled | Collects application logs |
 | [Cache](./cache) | `cache` | Disabled | Tracks cache operations (get, set, delete) |
@@ -203,7 +203,7 @@ added to the request path.
 | --- | --- | --- |
 | Request | It is switched on: it is a global interceptor. | — |
 | Exception | No global filter of the application's that takes every exception is tried before it. | `waiting`: a `@Catch()`, `@Catch(Error)` or `@Catch(Object)` filter registered after it — `app.useGlobalFilters()` before the application starts, or `APP_FILTER` in a module imported after `NestLensModule` — takes them first. |
-| Query | A TypeORM `DataSource` or a Prisma client was among the providers at bootstrap: a client of Prisma 6.13 or earlier through its `$use` middleware, with or without logging; from 6.14 on, one built with a query log option. | `waiting`: none was; every Prisma client from 6.14 on was built without query logging; or each is recorded by another application in the same process, until that application closes and this one takes it over. A client made with `$extends` is not found: it has neither `$on` nor `$use`. |
+| Query | A TypeORM `DataSource`, a Prisma client or a MongoDB client was among the providers at bootstrap: a client of Prisma 6.13 or earlier through its `$use` middleware, with or without logging; from 6.14 on, one built with a query log option, a client made with `$extends` through the client it extends; a `MongoClient` or Mongoose connection created with `monitorCommands: true`. | `waiting`: none was; every Prisma client from 6.14 on was built without query logging; every MongoDB client was created without `monitorCommands`, or a Mongoose connection had not been opened; or each is recorded by another application in the same process, until that application closes and this one takes it over. A MongoDB client without `monitorCommands` beside one that records is named in the `recording` reason. |
 | Log | `NestLensLogger` is the application logger (`app.useLogger(app.get(NestLensLogger))`); the application's own logger is wrapped — when the application initialises, or by `wrap()`; `pinoHooks()` or `winstonTransport()` was handed out; or something has called `NestLensLogger`. | `waiting`: the application prints with Nest's own console logger or `@nestjs/testing`'s, which are not wrapped; logs nothing (`logger: false`); or installed a logger after the application initialised. |
 | Cache | A cache manager under `CACHE_MANAGER` was wrapped. | `waiting` |
 | Event | An emitter under `NESTLENS_EVENT_EMITTER` was wrapped. | `waiting` |

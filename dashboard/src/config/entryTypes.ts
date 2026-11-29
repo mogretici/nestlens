@@ -112,7 +112,7 @@ export const ENTRY_TYPES = {
       sources: {
         urlKey: 'sources',
         displayName: 'Source',
-        values: ['typeorm', 'prisma', 'mongoose', 'sequelize', 'knex', 'mikro-orm', 'drizzle'],
+        values: ['typeorm', 'prisma', 'mongodb', 'sequelize', 'knex', 'mikro-orm', 'drizzle'],
       },
     },
   },

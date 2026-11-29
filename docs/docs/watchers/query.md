@@ -4,16 +4,16 @@ sidebar_position: 3
 
 # Query Watcher
 
-The Query Watcher monitors database queries executed by your application, supporting TypeORM and Prisma. It tracks query performance, identifies slow queries, and provides insights into database operations.
+The Query Watcher monitors database queries executed by your application, supporting TypeORM, Prisma and MongoDB — Mongoose and the native driver. It tracks query performance, identifies slow queries, and provides insights into database operations.
 
 ## What Gets Captured
 
-- SQL query or operation name
-- Query parameters
+- SQL query, operation name, or MongoDB command with its values left out
+- Query parameters, or the MongoDB command document
 - Execution duration (milliseconds)
 - Slow query flag (configurable threshold)
-- ORM source (TypeORM or Prisma)
-- Database connection name
+- Source (TypeORM, Prisma or MongoDB)
+- TypeORM connection name, or the MongoDB database
 - Request correlation ID
 - N+1s: a statement one request ran over and over, [tagged and named](#n1-detection)
 
@@ -57,8 +57,8 @@ interface QueryEntry {
     parameters?: unknown[];     // Query parameters
     duration: number;           // Execution time (ms)
     slow: boolean;              // True if duration > slowThreshold
-    source?: string;            // 'typeorm' or 'prisma'
-    connection?: string;        // TypeORM DataSource name; Prisma has none
+    source?: string;            // 'typeorm', 'prisma' or 'mongodb'
+    connection?: string;        // TypeORM DataSource name; MongoDB database; Prisma has none
     stack?: string;             // Never set by the watcher; for a custom integration
     error?: string;             // When it failed: the message's first line (≤ 500 chars)
   };
@@ -155,6 +155,24 @@ export class UserService {
 A Prisma 6.14+ or 7 client built without query logging records nothing, and
 NestLens says so once at startup with the option to add. See
 [Prisma Integration](../integrations/prisma.md).
+
+### MongoDB Integration
+
+Mongoose and the native driver are recorded from the driver's command
+monitoring, which the client has to be created with:
+
+```typescript
+MongooseModule.forRoot('mongodb://localhost:27017/app', { monitorCommands: true })
+// or
+new MongoClient(uri, { monitorCommands: true })
+```
+
+Every Mongoose connection and `MongoClient` among the providers is then found
+at bootstrap, and each command recorded as its collection, command and shape —
+`users.find({ email: ? })` — with the command document in `parameters` and the
+database in `connection`. A client created without the option is reported, at
+startup and in the watcher's status. Authentication and the driver's own
+heartbeats are never recorded. See [MongoDB Integration](../integrations/mongodb.md).
 
 ### Identifying Slow Queries
 
@@ -324,7 +342,8 @@ Buffer, a JSON column — cannot be sent back as it was, and is refused too.
 | MySQL | TypeORM `mysql`, Prisma `mysql` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` (TypeORM) | 5 s, NestLens's side | refused | 8.4: TypeORM with `mysql2`. Prisma on MySQL against driver-shaped fakes only |
 | MariaDB | TypeORM `mariadb` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` | 5 s, NestLens's side | refused | 11.4: TypeORM with `mysql2` |
 | SQLite | TypeORM `sqlite`, `better-sqlite3`; Prisma `sqlite` | `EXPLAIN QUERY PLAN`, drawn as the sqlite3 shell draws it | not needed: it does not run the statement | 5 s, NestLens's side | refused | TypeORM with better-sqlite3; Prisma 6.19.3 (both engines) and 7.10.1 |
-| SQL Server, Oracle, CockroachDB, MongoDB, others | — | refused, `unsupported-database` | | | | |
+| SQL Server, Oracle, CockroachDB, others | — | refused, `unsupported-database` | | | | |
+| MongoDB | the query watcher's MongoDB integration | refused, `unsupported-database`: a command has no SQL plan, and MongoDB's `explain` is not run | | | | |
 
 A Prisma query names no client, so with more than one Prisma client recorded
 a Prisma query is refused (`several-prisma-clients`); TypeORM queries name
@@ -372,7 +391,7 @@ In the NestLens dashboard, query entries appear in the Queries tab showing:
 
 - **Slow Queries** (`slow`) - Over the watcher's `slowThreshold`
 - **N+1** (`nPlusOne`) - The runs of a statement one request repeated
-- **Sources** (`sources`) - `typeorm` or `prisma`
+- **Sources** (`sources`) - `typeorm`, `prisma` or `mongodb`
 - **Query Types** (`queryTypes`) - What the statement starts with
 - **Duration** (`slower`) - Over 100ms to over 5s
 - **Search** (`search`) - The query text and its parameters

@@ -111,6 +111,7 @@ describe('ENTRY_TYPES', () => {
       expect(query.filters.sources.urlKey).toBe('sources');
       expect(query.filters.sources.values).toContain('typeorm');
       expect(query.filters.sources.values).toContain('prisma');
+      expect(query.filters.sources.values).toContain('mongodb');
     });
   });
 

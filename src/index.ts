@@ -118,3 +118,4 @@ export { NESTLENS_GATE_SERVICE } from './watchers/gate.watcher';
 export { NESTLENS_COMMAND_BUS } from './watchers/command.watcher';
 export { NESTLENS_BATCH_PROCESSOR } from './watchers/batch.watcher';
 export { NESTLENS_DUMP_SERVICE } from './watchers/dump.watcher';
+export { NESTLENS_MONGO_CLIENT } from './watchers/query/mongodb';

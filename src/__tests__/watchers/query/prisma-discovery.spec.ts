@@ -334,7 +334,7 @@ describe('a Prisma 6.14+ or 7 client, which has no $use', () => {
       const status = watcher.watcherStatus();
       expect(status.state).toBe('recording');
       expect(status.reason).toContain('3 Prisma clients');
-      expect(status.reason).toContain("2 of them run Prisma's Rust query engine");
+      expect(status.reason).toContain("2 of the Prisma clients run Prisma's Rust query engine");
       expect(status.reason).toContain('engineType = "client"');
     } finally {
       warn.mockRestore();

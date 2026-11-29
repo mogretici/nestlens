@@ -174,6 +174,20 @@ describe('QueryExplainService', () => {
       },
     );
 
+    it('a MongoDB command, which has no SQL plan, whatever DataSource shares its name', async () => {
+      const pg = dataSource('postgres');
+      const subject = service();
+      subject.registerDataSource('shop', pg.source);
+
+      const error = await refusal(
+        subject.explain(entry({ source: 'mongodb', connection: 'shop', query: 'users.find' })),
+      );
+
+      expect(error).toMatchObject({ kind: 'refused', reason: 'unsupported-database' });
+      expect(error.message).toContain('MongoDB');
+      expect(pg.sent).toEqual([]);
+    });
+
     it('parameters that do not match the placeholders', async () => {
       const subject = service();
       subject.registerDataSource('default', dataSource('mysql').source);

@@ -62,7 +62,8 @@ Available on every list:
 
 - **Query Types** (`queryTypes`) - SELECT, INSERT, UPDATE, DELETE, CREATE,
   DROP, ALTER: what the statement starts with
-- **Sources** (`sources`) - `typeorm` or `prisma`, the two the watcher records
+- **Sources** (`sources`) - `typeorm`, `prisma` or `mongodb`, the three the
+  watcher records
 - **Slow Queries** (`slow`) - `true` for queries over the watcher's
   `slowThreshold`
 - **N+1** (`nPlusOne`) - `true` for the runs of a statement one request
