@@ -55,6 +55,7 @@ interface QueryEntry {
     source?: string;            // 'typeorm' or 'prisma'
     connection?: string;        // TypeORM DataSource name; Prisma has none
     stack?: string;             // Never set by the watcher; for a custom integration
+    error?: string;             // When it failed: the message's first line (≤ 500 chars)
   };
 }
 ```
@@ -67,13 +68,15 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 
 **How it works.** On `OnApplicationBootstrap`, the watcher walks the NestJS DI container via `DiscoveryService`, finds every `DataSource` instance, and attaches itself through TypeORM's official extension points:
 
-- A subscriber implementing `EntitySubscriberInterface.afterQuery` captures the success path with the exact `executionTime` reported by the QueryRunner.
-- A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError` and `logQuerySlow`, so error paths are recorded even on drivers whose error handling skips the broadcast.
+- A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
+- A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
+- Each execution is recorded once, whichever of its reports arrive: the broadcast, `logQuerySlow` past `maxQueryExecutionTime`, `logQueryError` on a failure. Drivers report in different orders — better-sqlite3, CockroachDB and sql.js log a slow query before the broadcast; MySQL and SQLite log it as slow before they look at its error, so a slow failure (on MySQL, every timeout) reports slow, error, failed broadcast; PostgreSQL, Oracle, SAP, SQL Server, Spanner and the mobile drivers broadcast first — and the watcher reads each DataSource's reports in its driver's order. Two executions, even of the same SQL with the same parameters run concurrently, are two records, and one never takes the other's failure. TypeORM broadcasts a failure without an execution time, so a failed query's duration is the slow report's when there is one, else 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`. TypeORM 0.3's SQL Server driver broadcasts a failed query as a success and logs its error after an `await`, so there it is recorded as both — every `afterQuery` subscriber sees the same two events; TypeORM 1.x broadcasts success only once the query has succeeded, so upgrading removes it; so is a SAP 0.3 INSERT whose `CURRENT_IDENTITY_VALUE()` follow-up fails. On Expo, which awaits between the broadcast and `logQuerySlow`, a slow query can be recorded twice when another query reports in between.
+- A failed query's entry has `error`: the first line of the error's message, cut at 500 characters (code points), with the error's code first for Prisma. Not the rest: Prisma's validation errors print the rejected call's argument values — a password among them — after the first line. The first line can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).
 
-**Driver caveat.** TypeORM 0.3.x's `better-sqlite3` driver raises prepare-statement failures (e.g. "no such table") outside its `try` block, so neither the broadcast nor `logQueryError` fires for that specific class of error. Runtime errors and every successful query are captured normally; the gap is upstream in TypeORM's better-sqlite3 driver and only affects that driver.
+**Driver caveat.** TypeORM 0.3.x's `better-sqlite3` driver raises prepare-statement failures (e.g. "no such table") outside its `try` block, so neither the broadcast nor `logQueryError` fires for that specific class of error. Runtime errors (a unique constraint, say) and every successful query are captured normally; the gap is upstream in TypeORM 0.3's better-sqlite3 driver, and TypeORM 1.x moved the prepare inside the `try`.
 
 **Usage:**
 

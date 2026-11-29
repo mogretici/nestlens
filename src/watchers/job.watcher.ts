@@ -24,7 +24,17 @@ type EventListener = (...args: never[]) => void;
 
 interface BullQueueLike {
   name?: string;
-  client?: unknown;
+  /**
+   * What the queue was built with. Every BullMQ major from 3 to 6 keeps the
+   * `connection` and `prefix` it was given here, unchanged.
+   */
+  opts?: { connection?: unknown; prefix?: string };
+  /** `keys.events` is the stream QueueEvents reads, in every major from 3 to 6. */
+  keys?: { events?: string };
+  /** BullMQ 3 to 5: the queue's Redis client. */
+  client?: Promise<unknown>;
+  /** BullMQ 6: the client moved here. */
+  backend?: { client?: Promise<unknown> };
   on?: (event: string, listener: EventListener) => unknown;
   getJob?: (id: string) => Promise<BullJobLike | undefined | null>;
 }
@@ -38,8 +48,9 @@ type JobLookupQueue = BullQueueLike & {
 };
 
 interface BullQueueEventsLike {
-  on(event: string, listener: EventListener): unknown;
+  on(event: string, listener: (...args: never[]) => void): unknown;
   close?: () => Promise<unknown>;
+  waitUntilReady?: () => Promise<unknown>;
 }
 
 function emitsEvents(value: unknown): value is EmittingQueue {
@@ -76,8 +87,16 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   private readonly jobTracking = new Map<string, { startedAt: number; name: string }>();
   private static readonly MAX_TRACKED_JOBS = 10_000;
   private readonly managedQueueEvents: BullQueueEventsLike[] = []; // QueueEvents created by setupBullMQQueue
-  /** `setupBullMQQueue()` calls still waiting for the queue's connection. */
-  private connecting = 0;
+  /** Each queue handed to `setupBullMQQueue()`, and how far its QueueEvents got. */
+  private readonly bullmqQueues: ManagedQueue[] = [];
+  /** Queues the application wired itself, with `setupQueue()` or `setupQueueWithEvents()`. */
+  private wiredQueues = 0;
+  /** The connection each managed QueueEvents was built from, as the caller passed it. */
+  private readonly callerConnections = new Map<BullQueueEventsLike, unknown>();
+  /** Set when the module closes: a QueueEvents still to be opened is not. */
+  private closed = false;
+  /** Counts `closeQueueEvents()` calls, so a QueueEvents still to be opened is not. */
+  private closeGeneration = 0;
   /** Every listener installed, so `onModuleDestroy` can remove it. */
   private readonly listeners: {
     emitter: EmittingQueue;
@@ -104,22 +123,48 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     );
   }
 
+  /**
+   * Recording while any queue is: one the application wired itself, or one
+   * handed to `setupBullMQQueue()` whose QueueEvents has connected. A queue
+   * handed over that is still connecting, or could not connect, is named in
+   * the reason either way — with the error's code, never its address — so one
+   * queue that records does not hide another that does not.
+   */
   watcherStatus(): WatcherStatus {
     if (!this.config.enabled) return switchedOff(watcherDocs('watchers/job'));
 
     const docs = watcherDocs('watchers/job#register-queue-with-nestlens');
+    // A queue still making its first connection, with no error seen, is not a
+    // fault: it is counted with the recorded ones. Only one whose connection
+    // has failed, or is failing, holds the watcher at `waiting`.
+    const failing = this.bullmqQueues.filter((q) => q.state === 'failed' || q.code !== undefined);
+    const connecting = this.bullmqQueues.filter(
+      (q) => q.state === 'connecting' && q.code === undefined,
+    );
+    const recorded =
+      this.wiredQueues +
+      this.bullmqQueues.filter((q) => q.state === 'recording').length +
+      connecting.length;
+    const notes = [
+      connecting.length > 0
+        ? `Connecting to Redis: ${connecting.map((q) => q.name).join(', ')}.`
+        : '',
+      failing.length > 0
+        ? `${failing.length} queue(s) handed to setupBullMQQueue() ${failing.length === 1 ? 'is' : 'are'} not recorded: ` +
+          failing.map(describeQueue).join('; ') +
+          '.'
+        : '',
+    ].filter(Boolean);
 
-    if (this.listeners.length > 0) {
-      return { state: 'recording', reason: 'Recording the queues it was handed.', docs };
-    }
-
-    if (this.connecting > 0) {
+    if (recorded > 0) {
       return {
-        state: 'waiting',
-        reason: 'A queue handed to setupBullMQQueue() is still waiting for its Redis connection.',
+        state: 'recording',
+        reason: ['Recording the queues it was handed.', ...notes].join(' '),
         docs,
       };
     }
+
+    if (failing.length > 0) return { state: 'waiting', reason: notes.join(' '), docs };
 
     return {
       state: 'waiting',
@@ -154,12 +199,25 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     );
     this.listen(queue, 'delayed', (jobId: string) => this.handleJobDelayed(name, jobId, queue));
 
+    this.wiredQueues += 1;
     this.logger.log(`Job interceptors installed for queue: ${name}`);
   }
 
   /**
-   * Setup interceptors on a BullMQ queue (simplified API).
-   * Automatically creates QueueEvents using the queue's Redis connection.
+   * Records a BullMQ queue, opening the `QueueEvents` it needs (simplified API).
+   *
+   * The `QueueEvents` is built from what the queue itself was built with —
+   * `queue.opts.connection` and `queue.opts.prefix` — which every BullMQ major
+   * from 3 to 6 keeps unchanged. It used to be built from
+   * `(await queue.client).options` alone: BullMQ 6 moved the client behind
+   * `queue.backend`, so that was `undefined` and the events were read from
+   * localhost, database 0, prefix `bull`; and on 3 to 5 the prefix was never
+   * passed. Either way a queue anywhere else recorded nothing while the watcher
+   * said it was recording.
+   *
+   * It resolves once the `QueueEvents` is connected, and only from then is the
+   * queue counted as recorded. A connection that fails is logged, closed and
+   * reported by `watcherStatus()`.
    *
    * @param queue - The BullMQ Queue instance
    * @param queueName - Optional queue name (defaults to queue.name)
@@ -173,28 +231,193 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       return;
     }
 
-    this.connecting += 1;
+    const name = queueName || queue.name || 'unknown';
+    const managed: ManagedQueue = { name, state: 'connecting' };
+    this.bullmqQueues.push(managed);
+    // Read now, before anything is awaited: closing — the module, or the
+    // caller's own closeQueueEvents() — at any point from here on means this
+    // QueueEvents is not to be opened.
+    const generation = this.closeGeneration;
+
     try {
-      const name = queueName || queue.name || 'unknown';
+      const { QueueEvents } = require('bullmq') as {
+        QueueEvents: new (name: string, opts: Record<string, unknown>) => BullQueueEventsLike;
+      };
 
-      // Get Redis connection from the queue
-      const client = (await queue.client) as { options?: unknown } | undefined;
-      const connection = client?.options;
+      // Asked now, on the queue's own client: a job the application adds after
+      // this returns is sent on that client after this read, so reading on from
+      // its answer misses nothing, however late the answer comes.
+      const startRead = this.lastEventIdOf(queue);
+      const start = await within(startRead, START_ID_WAIT_MS);
 
-      // Dynamically require bullmq to create QueueEvents
+      const open = (lastEventId: string | undefined): void => {
+        if (this.closed || this.closeGeneration !== generation) {
+          const index = this.bullmqQueues.indexOf(managed);
+          if (index >= 0) this.bullmqQueues.splice(index, 1);
+          return;
+        }
+        this.openQueueEvents(QueueEvents, queue, name, managed, lastEventId);
+      };
 
-      const { QueueEvents } = require('bullmq');
+      if (start !== TIMED_OUT) {
+        open(start);
+        return;
+      }
 
-      // Create QueueEvents with the same connection
-      const queueEvents = new QueueEvents(name, { connection });
-      this.managedQueueEvents.push(queueEvents);
-
-      // Use the existing setup method
-      this.setupQueueWithEvents(queue, queueEvents, name);
+      // Redis has not answered within the bound: return, and open the
+      // QueueEvents from the answer when it comes, rather than from `$` now.
+      // A healthy Redis answers in milliseconds, so no answer in a second is
+      // a connection that is failing, and is reported as one until it opens.
+      managed.code = NO_ANSWER;
+      void startRead.then(open, () => open(undefined));
     } catch (error) {
-      this.logger.error(`Failed to setup BullMQ queue: ${error}`);
-    } finally {
-      this.connecting -= 1;
+      managed.state = 'failed';
+      managed.code = describeFailure(error);
+      this.logger.error(`Failed to setup BullMQ queue ${name} (${managed.code})`);
+    }
+  }
+
+  /** Opens and follows the QueueEvents of a queue handed to `setupBullMQQueue()`. */
+  private openQueueEvents(
+    QueueEvents: new (name: string, opts: Record<string, unknown>) => BullQueueEventsLike,
+    queue: JobLookupQueue,
+    name: string,
+    managed: ManagedQueue,
+    lastEventId: string | undefined,
+  ): void {
+    try {
+      // The queue's own name, not the label: QueueEvents reads `<prefix>:<name>`.
+      const queueEvents = new QueueEvents(queue.name ?? name, {
+        connection: queue.opts?.connection,
+        ...(queue.opts?.prefix === undefined ? {} : { prefix: queue.opts.prefix }),
+        ...(lastEventId === undefined ? {} : { lastEventId }),
+      });
+      this.managedQueueEvents.push(queueEvents);
+      this.callerConnections.set(queueEvents, queue.opts?.connection);
+
+      // Without a listener an emitter throws its 'error' event; a connection
+      // retrying is not the application's crash. One line per new code.
+      let logged: string | undefined;
+      queueEvents.on('error', (error: unknown) => {
+        managed.code = describeFailure(error);
+        if (managed.code === logged) return;
+        logged = managed.code;
+        this.logger.warn(
+          `The QueueEvents for queue ${name} cannot reach Redis (${managed.code}); it keeps retrying.`,
+        );
+      });
+
+      // Connected again after a blip: the queue is recorded again, and a later
+      // failure is logged again. QueueEvents itself forwards errors but not
+      // `ready`; its connection emits it on every connect — `backend` on
+      // BullMQ 6, `connection` (a RedisConnection) on 3 to 5.
+      const connection =
+        (queueEvents as { backend?: ConnectionEvents; connection?: ConnectionEvents }).backend ??
+        (queueEvents as { connection?: ConnectionEvents }).connection;
+      connection?.on?.('ready', () => {
+        managed.state = 'recording';
+        managed.code = undefined;
+        logged = undefined;
+      });
+
+      // Listening from now on, so nothing is missed once it connects.
+      this.listenToQueueEvents(queue, queueEvents, name);
+
+      // Never awaited: with ioredis's default retry strategy an unreachable
+      // Redis is retried for ever, and setup is awaited in onModuleInit.
+      void Promise.resolve(queueEvents.waitUntilReady?.()).then(
+        () => {
+          managed.state = 'recording';
+          managed.code = undefined;
+        },
+        (error: unknown) => {
+          managed.state = 'failed';
+          managed.code = describeFailure(error);
+          this.logger.error(
+            `setupBullMQQueue(): the QueueEvents for queue ${name} could not connect (${managed.code})`,
+          );
+          void this.closeManaged(queueEvents);
+        },
+      );
+    } catch (error) {
+      managed.state = 'failed';
+      managed.code = describeFailure(error);
+      this.logger.error(`Failed to setup BullMQ queue ${name} (${managed.code})`);
+    }
+  }
+
+  /**
+   * The newest event already in the queue's stream, to read on from.
+   *
+   * A QueueEvents left to itself starts at `$`, the end of the stream as it is
+   * when its first blocking read reaches Redis — which is after
+   * `waitUntilReady()` resolves, not at it. A job added in between was never
+   * seen: measured on BullMQ 4, 5 and 6, a job added straight after setup lost
+   * its `waiting` event, and on 6 every event of it. Reading on from the id
+   * that is newest now loses nothing and replays nothing. Without a client to
+   * ask, it is left to start at `$` as before.
+   */
+  private async lastEventIdOf(queue: BullQueueLike): Promise<string | undefined> {
+    const stream = queue.keys?.events;
+    if (!stream) return undefined;
+
+    try {
+      const client = (await (queue.backend?.client ?? queue.client)) as
+        { xrevrange?: (...args: unknown[]) => Promise<[string, unknown][]> } | undefined;
+      if (typeof client?.xrevrange !== 'function') return undefined;
+
+      const [newest] = await client.xrevrange(stream, '+', '-', 'COUNT', 1);
+      return newest?.[0] ?? '0-0';
+    } catch (error) {
+      this.logger.debug(`Could not read where the events of ${stream} end: ${error}`);
+      return undefined;
+    }
+  }
+
+  /** Closes one QueueEvents this watcher opened, and forgets it. */
+  private async closeManaged(queueEvents: BullQueueEventsLike): Promise<void> {
+    const index = this.managedQueueEvents.indexOf(queueEvents);
+    if (index >= 0) this.managedQueueEvents.splice(index, 1);
+    await this.closeQueueEventsWithin(queueEvents);
+  }
+
+  /**
+   * `close()`, bounded. A QueueEvents that never connected does not finish
+   * closing — BullMQ 6 disconnects it first, and that waits for a connection
+   * that is not coming (measured: `close()` and `disconnect()` both still
+   * pending after 3 s against an unreachable port) — and an application
+   * shutting down must not wait on Redis either. Past the bound, the Redis
+   * client underneath is disconnected directly, which stops ioredis's retries
+   * so the process can exit: `backend.connection._client` on BullMQ 6,
+   * `connection._client` on 3 to 5.
+   */
+  private async closeQueueEventsWithin(queueEvents: BullQueueEventsLike): Promise<void> {
+    const closed = await within(
+      Promise.resolve(queueEvents.close?.()).then(
+        () => true,
+        (error: unknown) => {
+          this.logger.debug(`Failed to close QueueEvents (${describeFailure(error)})`);
+          return true;
+        },
+      ),
+      CLOSE_WAIT_MS,
+    );
+    const callerConnection = this.callerConnections.get(queueEvents);
+    this.callerConnections.delete(queueEvents);
+    if (closed === true) return;
+
+    const holder = queueEvents as {
+      backend?: { connection?: { _client?: { disconnect?: () => void } } };
+      connection?: { _client?: { disconnect?: () => void } };
+    };
+    try {
+      const client = (holder.backend?.connection ?? holder.connection)?._client;
+      // QueueEvents duplicates a client the application passed as the
+      // connection; were it ever the application's own, disconnecting it
+      // would cut the application's Redis, so it is left alone.
+      if (client !== undefined && client !== callerConnection) client.disconnect?.();
+    } catch (error) {
+      this.logger.debug(`Failed to disconnect QueueEvents (${describeFailure(error)})`);
     }
   }
 
@@ -229,6 +452,9 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       (emitter as { off?: (e: string, l: unknown) => void }).off?.(event, listener);
     }
     this.listeners.length = 0;
+    this.closed = true;
+    this.bullmqQueues.length = 0;
+    this.wiredQueues = 0;
 
     await this.closeQueueEvents();
   }
@@ -238,14 +464,9 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * Called automatically when the module closes; safe to call yourself.
    */
   async closeQueueEvents(): Promise<void> {
-    for (const queueEvents of this.managedQueueEvents) {
-      try {
-        await queueEvents.close?.();
-      } catch (error) {
-        this.logger.debug(`Failed to close QueueEvents: ${error}`);
-      }
-    }
-    this.managedQueueEvents.length = 0;
+    this.closeGeneration += 1;
+    const opened = this.managedQueueEvents.splice(0);
+    await Promise.all(opened.map((queueEvents) => this.closeQueueEventsWithin(queueEvents)));
   }
 
   /**
@@ -260,14 +481,19 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     // Off means off for the manual API too: it is injectable either way.
     if (!this.config.enabled) return;
 
+    if (this.listenToQueueEvents(queue, queueEvents, queueName)) this.wiredQueues += 1;
+  }
+
+  /** Listens to a BullMQ queue's events; answers whether it could. */
+  private listenToQueueEvents(queue: unknown, queueEvents: unknown, queueName?: string): boolean {
     if (!looksUpJobs(queue)) {
       this.logger.warn('Invalid BullMQ queue instance provided');
-      return;
+      return false;
     }
 
     if (!isQueueEvents(queueEvents)) {
       this.logger.warn('Invalid BullMQ QueueEvents instance provided');
-      return;
+      return false;
     }
 
     const getJob = queue.getJob.bind(queue);
@@ -346,6 +572,7 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     });
 
     this.logger.log(`BullMQ job interceptors installed for queue: ${name}`);
+    return true;
   }
 
   /** Remembers a job that has started, dropping the oldest if too many are open. */
@@ -494,3 +721,61 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     return capturePayload(data, 64 * 1024);
   }
 }
+
+/**
+ * What went wrong, without the address: a Redis error can carry the host and
+ * port, and a status is shown to whoever opens the dashboard.
+ */
+const describeFailure = (error: unknown): string => {
+  if (error && typeof error === 'object') {
+    const { code, name } = error as { code?: unknown; name?: unknown };
+    if (typeof code === 'string' && code !== '') return code;
+    if (typeof name === 'string' && name !== '') return name;
+  }
+  return 'unknown error';
+};
+
+/** How long `setupBullMQQueue()` waits to learn where the queue's events end. */
+const START_ID_WAIT_MS = 1_000;
+
+/** How long closing a QueueEvents may take before its client is disconnected. */
+const CLOSE_WAIT_MS = 1_000;
+
+/** What BullMQ's backend (6) or RedisConnection (3 to 5) emits. */
+interface ConnectionEvents {
+  on?: (event: string, listener: () => void) => unknown;
+}
+
+interface ManagedQueue {
+  name: string;
+  state: 'connecting' | 'recording' | 'failed';
+  /** The last connection error's code, while connecting or once failed. */
+  code?: string;
+}
+
+const describeQueue = ({ name, state, code }: ManagedQueue): string =>
+  state === 'failed'
+    ? `${name} (could not connect: ${code ?? 'unknown error'})`
+    : `${name} (cannot reach Redis: ${code ?? 'unknown error'}; retrying)`;
+
+const TIMED_OUT = Symbol('timed out');
+
+/** Said of a queue whose Redis has not answered within `START_ID_WAIT_MS`. */
+const NO_ANSWER = 'no answer from Redis within 1 s';
+
+/** `promise`'s value if it settles within `ms`, `TIMED_OUT` if not; never rejects. */
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined | typeof TIMED_OUT> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(TIMED_OUT), ms);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      },
+    );
+  });

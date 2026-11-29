@@ -112,12 +112,34 @@ one sat in `src/` unfixed. The dashboard's `lint` does the same.
 npm run build              # Required first — the example installs dist/, not src/
 cd example && rm -rf node_modules/nestlens && npm install   # After every rebuild
 cd example && npm start    # Run example NestJS app with NestLens
-cd example && ./test-requests.sh  # Generate test data for every entry type; needs the app
-                                   # running, curl and python3. Args: [base URL] [mount path]
+cd example && ./test-requests.sh  # Traffic for every tab through the app's real endpoints; needs
+                                   # the app running, curl and python3. Args: [base URL] [mount path]
+REDIS_URL=redis://127.0.0.1:6379 npm start  # (in example/) also records BullMQ jobs and Redis
 cd example && npm test     # Example's own Vitest specs (`unit` project, src/**/*.spec.ts)
 cd example && npm run test:e2e     # Boots AppModule in-process (`e2e` project, test/)
 cd example && npm run lint # Type-aware ESLint, fails on any warning; `lint:fix` rewrites
 ```
+
+**Every entry the example produces comes from a real integration** — the one
+each watcher's documentation tells a user to wire: TypeORM 1.x on in-memory
+better-sqlite3 (query, and model through an entity subscriber), the
+`@nestjs/cache-manager` store, `EventEmitter2`, `HttpService` calling the app's
+own `/warehouse` and `/webhooks` routes, `@nestjs/schedule`, a nodemailer
+`jsonTransport`, CQRS's `CommandBus`, and its own gate, batch, dump, view and
+notification services under NestLens's tokens. Nothing leaves localhost.
+`src/__tests__/example-records-through-integrations.spec.ts` fails if anything
+in `example/src` names `CollectorService` or calls `collect()`. The seed
+(`example/src/database/seed.service.ts`) is fixed data the E2E specs rely on:
+user 1 is an admin, 2 a member, 3 a member without a phone; `x-user-id` picks one.
+
+Jobs (a BullMQ queue) and Redis (an ioredis client) are wired only when
+`REDIS_URL` is set; without it the app says so at startup and the two watchers
+report `waiting`, which the E2E specs expect. The E2E workflow runs a Redis
+service and sets `REDIS_URL` for both jobs;
+`example-records-through-integrations.spec.ts` fails if either loses them.
+Keys are prefixed `nestlens-example:`; locally a spare database
+(`redis://127.0.0.1:6379/14`) keeps them apart from anything else.
+`example/README.md` lists what drives each watcher.
 
 The example has its own `vitest.config.mts`, built like the library's: SWC
 through `unplugin-swc`, and `resolve.extensions` with `.js` before `.mjs`

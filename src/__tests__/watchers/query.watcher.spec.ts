@@ -232,15 +232,18 @@ describe('QueryWatcher', () => {
         executionTime: 12,
         success: true,
       });
-      expect(handler).toHaveBeenCalledWith({
-        query: 'SELECT 1',
-        parameters: [],
-        duration: 12,
-        source: 'typeorm',
-        connection: 'main',
-        success: true,
-        error: undefined,
-      });
+      expect(handler).toHaveBeenCalledWith(
+        {
+          query: 'SELECT 1',
+          parameters: [],
+          duration: 12,
+          source: 'typeorm',
+          connection: 'main',
+          success: true,
+          error: undefined,
+        },
+        undefined,
+      );
     });
 
     it('ignores events without a query string', () => {
@@ -260,15 +263,18 @@ describe('QueryWatcher', () => {
       const error = new Error('boom');
       logger.logQueryError(error, 'SELECT * FROM missing', [1]);
 
-      expect(handler).toHaveBeenCalledWith({
-        query: 'SELECT * FROM missing',
-        parameters: [1],
-        duration: 0,
-        source: 'typeorm',
-        connection: 'default',
-        success: false,
-        error,
-      });
+      expect(handler).toHaveBeenCalledWith(
+        {
+          query: 'SELECT * FROM missing',
+          parameters: [1],
+          duration: 0,
+          source: 'typeorm',
+          connection: 'default',
+          success: false,
+          error,
+        },
+        undefined,
+      );
       expect(delegate.logQueryError).toHaveBeenCalledWith(
         error,
         'SELECT * FROM missing',
@@ -277,13 +283,19 @@ describe('QueryWatcher', () => {
       );
     });
 
-    it('records logQuerySlow with the reported execution time', () => {
+    // Paired with afterQuery by OneRecordPerQuery; on its own it is what
+    // Spanner's updateDDL reports of a slow statement.
+    it('reports logQuerySlow with its time and query runner, and delegates', () => {
       const handler = vi.fn();
-      const logger = new NestLensTypeOrmLogger(handler, 'default');
-      logger.logQuerySlow(450, 'SELECT * FROM big', []);
+      const delegate = { logQuerySlow: vi.fn() };
+      const logger = new NestLensTypeOrmLogger(handler, 'default', delegate);
+      const runner = {};
+      logger.logQuerySlow(450, 'SELECT * FROM big', [], runner);
       expect(handler).toHaveBeenCalledWith(
-        expect.objectContaining({ duration: 450, success: true }),
+        expect.objectContaining({ duration: 450, success: true, query: 'SELECT * FROM big' }),
+        runner,
       );
+      expect(delegate.logQuerySlow).toHaveBeenCalledWith(450, 'SELECT * FROM big', [], runner);
     });
 
     it('forwards delegate-only methods without invoking the handler', () => {

@@ -46,7 +46,7 @@ interface MailEntry {
     subject: string;            // Email subject
     html?: string;              // HTML content (truncated to 64KB)
     text?: string;              // Plain text content
-    from?: string;              // Sender address
+    from?: string;              // The mail's sender, else the mailer's default sender
     status: 'sent' | 'failed';  // Delivery status
     error?: string;             // Error message if failed
     duration: number;           // Send time (ms)
@@ -81,6 +81,11 @@ import { MailerModule } from '@nestjs-modules/mailer';
 })
 export class AppModule {}
 ```
+
+A mail sent without `from` goes out from the mailer's default sender, and that
+is what is recorded: nodemailer's `createTransport(transport, { from })`, or
+`defaults.from` of `MailerModule`. An address object is recorded as
+`"Name" <address>`.
 
 ### Provide Mailer Service to NestLens
 

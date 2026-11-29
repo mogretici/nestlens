@@ -70,7 +70,8 @@ calls back.
 ### Record `@Render()` and `res.render()` (Express)
 
 On Express, every `@Render()` and `res.render()` goes through the Express
-application's own `render`. Hand that to the watcher:
+application's own `render`. Hand the watcher Nest's `HttpAdapterHost`, and it
+records the Express instance it holds:
 
 ```typescript
 import { Module } from '@nestjs/common';
@@ -78,16 +79,16 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { NESTLENS_VIEW_ENGINE } from 'nestlens';
 
 @Module({
-  providers: [
-    {
-      provide: NESTLENS_VIEW_ENGINE,
-      useFactory: (host: HttpAdapterHost) => host.httpAdapter.getInstance(),
-      inject: [HttpAdapterHost],
-    },
-  ],
+  providers: [{ provide: NESTLENS_VIEW_ENGINE, useExisting: HttpAdapterHost }],
 })
 export class AppModule {}
 ```
+
+The watcher reads the instance when it attaches, so this works in the
+application and under `@nestjs/testing` alike. A factory returning
+`host.httpAdapter.getInstance()` does not: it runs while the module is
+compiled, and `Test.createTestingModule().compile()` attaches the HTTP adapter
+only later, in `createNestApplication()`, so the factory throws.
 
 Measured on NestJS 12.6 with an engine that took 25 ms: a `@Render('page')`
 handler was recorded as template `page`, `rendered`, 26 ms, with the output's

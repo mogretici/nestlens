@@ -8,7 +8,8 @@ const EXAMPLE_DIR = path.join(__dirname, '..', 'example');
 const APP_URL = 'http://localhost:3000';
 
 /**
- * Asking for queries rather than requests is the whole point of this URL.
+ * Asking for GraphQL operations rather than requests is the whole point of
+ * this URL.
  *
  * Playwright waits for the application to answer before running anything, and
  * that health check is itself an HTTP request the request watcher records. A
@@ -17,10 +18,12 @@ const APP_URL = 'http://localhost:3000';
  * long-lived dev server still held data from earlier runs. Restarting it turned
  * green into "element(s) not found".
  *
- * Nothing the harness does on its way in produces a query, so this answers the
- * question actually being asked: has the application done any real work yet?
+ * Queries answered this until the example moved to a real database: its seed
+ * and its scheduled tasks run SQL at startup, so a cold app has queries too.
+ * Nothing the application does on its own sends a GraphQL operation; only the
+ * generator does, so this still asks whether it has been run.
  */
-const QUERIES_URL = `${APP_URL}/nestlens/__nestlens__/api/entries?type=query&limit=1`;
+const SEEDED_URL = `${APP_URL}/nestlens/__nestlens__/api/entries?type=graphql&limit=1`;
 
 /**
  * Fills the example application with entries before the suite runs.
@@ -34,7 +37,7 @@ const QUERIES_URL = `${APP_URL}/nestlens/__nestlens__/api/entries?type=query&lim
  * so the data here matches what a developer sees.
  */
 async function seedExampleApp(): Promise<void> {
-  const response = await fetch(QUERIES_URL);
+  const response = await fetch(SEEDED_URL);
   if (!response.ok) {
     throw new Error(`Example app is not answering on ${APP_URL} (${response.status}).`);
   }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<receipt order="{{order.id}}" status="{{order.status}}">
+  {{#each lines}}
+  <line product="{{name}}" quantity="{{quantity}}" price="{{price}}" />
+  {{/each}}
+  <total>{{total}}</total>
+</receipt>

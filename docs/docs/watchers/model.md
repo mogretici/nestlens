@@ -61,26 +61,47 @@ interface ModelEntry {
 
 ### TypeORM Setup
 
-```typescript
-import { Module } from '@nestjs/common';
-import { NESTLENS_MODEL_SUBSCRIBER } from 'nestlens';
-import { EntitySubscriberInterface, EventSubscriber } from 'typeorm';
+Provide an entity subscriber under `NESTLENS_MODEL_SUBSCRIBER`, and add it to
+the DataSource yourself. TypeORM calls only the subscribers on its DataSource,
+and one listed in the DataSource's `subscribers` option is an instance TypeORM
+builds for itself — not the provider NestLens wraps, so nothing would be
+recorded. A provider that adds itself in its constructor, the way the NestJS
+documentation registers a subscriber, is the one TypeORM calls:
 
-@EventSubscriber()
-export class NestLensEntitySubscriber implements EntitySubscriberInterface {
-  // Implement TypeORM subscriber methods
+```typescript
+import { Injectable, Module } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntitySubscriberInterface } from 'typeorm';
+import { NESTLENS_MODEL_SUBSCRIBER } from 'nestlens';
+
+@Injectable()
+export class ModelEventsSubscriber implements EntitySubscriberInterface {
+  constructor(@InjectDataSource() dataSource: DataSource) {
+    dataSource.subscribers.push(this);
+  }
+
+  // The watcher wraps the hooks that exist, and times an insert, update or
+  // removal from its `before` hook to its `after` hook, so declare them all.
+  afterLoad(): void {}
+  beforeInsert(): void {}
+  afterInsert(): void {}
+  beforeUpdate(): void {}
+  afterUpdate(): void {}
+  beforeRemove(): void {}
+  afterRemove(): void {}
 }
 
 @Module({
   providers: [
-    {
-      provide: NESTLENS_MODEL_SUBSCRIBER,
-      useClass: NestLensEntitySubscriber,
-    },
+    ModelEventsSubscriber,
+    { provide: NESTLENS_MODEL_SUBSCRIBER, useExisting: ModelEventsSubscriber },
   ],
 })
-export class AppModule {}
+export class DatabaseModule {}
 ```
+
+Do not also list it in the DataSource's `subscribers`: TypeORM would call that
+second instance as well, unrecorded.
 
 ### Prisma Setup
 

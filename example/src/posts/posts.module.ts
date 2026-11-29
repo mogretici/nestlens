@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { User } from '../users/user.entity';
+import { Comment } from './comment.entity';
+import { Post } from './post.entity';
 import { PostsResolver } from './posts.resolver';
 
-import { DatabaseModule } from '../database/database.module';
-
 @Module({
-  imports: [DatabaseModule],
+  imports: [TypeOrmModule.forFeature([Post, Comment, User])],
   providers: [PostsResolver],
 })
 export class PostsModule {}

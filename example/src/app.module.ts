@@ -1,18 +1,46 @@
-import { Module } from '@nestjs/common';
-import { GraphQLModule } from '@nestjs/graphql';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
+import { CacheModule } from '@nestjs/cache-manager';
+import { Module, ValidationPipe } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
+import { CommandBus, CqrsModule } from '@nestjs/cqrs';
+import { EventEmitter2, EventEmitterModule } from '@nestjs/event-emitter';
+import { GraphQLModule } from '@nestjs/graphql';
+import { ScheduleModule } from '@nestjs/schedule';
+import {
+  NESTLENS_COMMAND_BUS,
+  NESTLENS_EVENT_EMITTER,
+  NestLensModule,
+} from 'nestlens';
+import { AdminController } from './admin/admin.controller';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AuthorizationModule } from './authorization/authorization.module';
 import { DatabaseModule } from './database/database.module';
-import { UsersModule } from './users/users.module';
+import { MailModule } from './mail/mail.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { OrdersModule } from './orders/orders.module';
 import { PostsModule } from './posts/posts.module';
 import { ProductsModule } from './products/products.module';
-import { OrdersModule } from './orders/orders.module';
-import { SimulationsModule } from './simulations/simulations.module';
+import { PubSubModule } from './pub-sub/pub-sub.module';
+import { RedisFeaturesModule } from './redis/redis-features.module';
+import { redisUrl } from './redis/redis-url';
+import { ReportsModule } from './reports/reports.module';
+import { MaintenanceModule } from './schedule/maintenance.module';
 import { StatusModule } from './status/status.module';
-import { NestLensModule } from 'nestlens';
+import { UsersModule } from './users/users.module';
+import { ViewsModule } from './views/views.module';
+import { HttpClientModule } from './warehouse/http-client.module';
+import { WarehouseModule } from './warehouse/warehouse.module';
 
-// NestLens module configuration
+const REDIS_URL = redisUrl();
+
+/**
+ * Every watcher on. Each one records through the integration its documentation
+ * describes — TypeORM, the cache manager, the event emitter, `HttpService`,
+ * `@nestjs/schedule`, nodemailer, CQRS, BullMQ, ioredis — and the hosts that
+ * need handing over are provided under NestLens's tokens in the module that
+ * owns them. Job and Redis need `REDIS_URL`; without it they stay `waiting`.
+ */
 const nestLensModule = NestLensModule.forRoot({
   enabled: true,
   path: '/nestlens',
@@ -21,12 +49,20 @@ const nestLensModule = NestLensModule.forRoot({
     exception: true,
     log: true,
     query: true,
+    model: true,
     cache: true,
     event: true,
     job: true,
     schedule: true,
     mail: true,
     httpClient: true,
+    redis: true,
+    notification: true,
+    gate: true,
+    batch: true,
+    dump: true,
+    command: true,
+    view: true,
     graphql: {
       enabled: true,
       captureVariables: true,
@@ -51,15 +87,36 @@ const nestLensModule = NestLensModule.forRoot({
         'graphql-ws': true,
       },
     }),
+    CacheModule.register({ isGlobal: true, ttl: 60_000 }),
+    EventEmitterModule.forRoot(),
+    ScheduleModule.forRoot(),
+    CqrsModule.forRoot(),
+    PubSubModule,
     DatabaseModule,
+    MailModule,
+    HttpClientModule,
+    ViewsModule,
+    NotificationsModule,
+    AuthorizationModule,
     UsersModule,
     PostsModule,
     ProductsModule,
     OrdersModule,
-    SimulationsModule,
+    WarehouseModule,
+    ReportsModule,
+    MaintenanceModule,
     StatusModule,
+    ...(REDIS_URL ? [RedisFeaturesModule.forRoot(REDIS_URL)] : []),
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: [AppController, AdminController],
+  providers: [
+    AppService,
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({ whitelist: true, transform: true }),
+    },
+    { provide: NESTLENS_EVENT_EMITTER, useExisting: EventEmitter2 },
+    { provide: NESTLENS_COMMAND_BUS, useExisting: CommandBus },
+  ],
 })
 export class AppModule {}

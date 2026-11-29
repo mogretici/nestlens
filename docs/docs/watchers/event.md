@@ -49,11 +49,27 @@ interface EventEntry {
   payload: {
     name: string;               // Event name
     payload: unknown;           // Event data (truncated to 64KB)
-    listeners: string[];        // Listener function names
+    listeners: string[];        // Listener names; an @OnEvent handler as Class.method
     duration: number;           // Time the listeners took (ms)
   };
 }
 ```
+
+## Listeners
+
+`@nestjs/event-emitter` registers each `@OnEvent` method as an anonymous
+function that calls it, and nothing on that function leads back to the method.
+The watcher names an event's anonymous listeners after its `@OnEvent`
+handlers — `OrderListener.confirm`, a handler a base class declares included —
+when there are exactly as many of each, which is when they are the same
+listeners. Where the counts differ, an anonymous listener of your own is among
+them, and every anonymous listener is left `anonymous` rather than risk
+calling yours a handler. A listener with a function name keeps it. A handler
+declared with a wildcard pattern (`order.*`) is not matched to the events it
+receives. Handlers are read once, and again only when an event has more anonymous
+listeners than handlers and a module has been loaded since — so a lazily
+loaded module's are found, and an event named per entity (`user.42.updated`)
+or a `once()` listener per emission costs no rescan.
 
 ## Duration
 

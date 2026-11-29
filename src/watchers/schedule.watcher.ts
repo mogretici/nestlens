@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
 import {
   Inject,
   Injectable,
@@ -36,7 +38,15 @@ interface CronJobLike {
   fireOnTick: () => unknown;
   cronTime?: { source?: unknown };
   nextDate?: () => unknown;
+  /** What `fireOnTick` calls, in `cron` 2, 3 and 4 alike. */
+  _callbacks?: unknown[];
+  /** cron 3 and 4: a tick returns early while one of these runs is going. */
+  waitForCompletion?: boolean;
+  _isCallbackRunning?: boolean;
 }
+
+/** How one callback of a tick ended; never a rejection. */
+type CallbackOutcome = { failed: false } | { failed: true; error: unknown };
 
 interface SchedulerRegistryLike {
   getCronJobs(): Map<string, CronJobLike>;
@@ -88,6 +98,8 @@ export class ScheduleWatcher
   private readonly wrappedErrorHandlers = new Map<CronJobLike, unknown>();
   /** Every cron job whose tick was replaced, so it can be put back. */
   private readonly wrappedTicks = new Map<CronJobLike, () => unknown>();
+  /** For every job, each wrapper put in its `_callbacks` and the callback it stands for. */
+  private readonly wrappedCallbacks = new Map<CronJobLike, Map<unknown, unknown>>();
   /** The registry is found during bootstrap, so the startup report waits for it. */
   private readonly releaseStartupReport: () => void;
 
@@ -362,6 +374,17 @@ export class ScheduleWatcher
       job.fireOnTick = fireOnTick as CronJobLike['fireOnTick'];
     }
 
+    // Slot by slot, and only where the wrapper still is: a callback the
+    // application added or removed since is left as it is.
+    for (const [job, wrappers] of this.wrappedCallbacks) {
+      const callbacks = job._callbacks;
+      if (!Array.isArray(callbacks)) continue;
+      callbacks.forEach((callback, index) => {
+        if (wrappers.has(callback)) callbacks[index] = wrappers.get(callback);
+      });
+    }
+    this.wrappedCallbacks.clear();
+
     for (const [job, handler] of this.wrappedErrorHandlers) {
       const holder = job as unknown as Record<string, unknown>;
       if (handler === undefined) delete holder.errorHandler;
@@ -376,16 +399,24 @@ export class ScheduleWatcher
   /**
    * Follows one cron job's ticks.
    *
-   * The tick's own error never escapes it. `cron` catches everything inside
-   * `fireOnTick` and hands it to the job's `errorHandler`, or prints it, so a
-   * watcher waiting for a rejection sees a clean return and records a failed
-   * run as a completed one — which is worse than not recording it. The handler
-   * is where the failure actually is, so that is chained too.
+   * The tick's own error never escapes it: `cron` catches everything inside
+   * `fireOnTick` and hands it to the job's `errorHandler`, or prints it. Worse,
+   * for an async callback it does that only once the callback settles, and
+   * without `waitForCompletion` — the default — `fireOnTick` has returned long
+   * before. Watching the tick and the handler, a failed async run was recorded
+   * `completed` in a millisecond and its error was lost.
+   *
+   * So the outcome is taken from the callbacks themselves. Each one `cron`
+   * holds is wrapped to report how it ended, synchronously or when its promise
+   * settles, without changing what it returns or throws; the run is recorded
+   * when every callback of that tick has settled, failed if one failed, and
+   * timed to then. A job whose callbacks cannot be reached falls back to the
+   * error handler, as before.
    *
    * A job registered through `@Cron` is caught a second time, by
-   * `@nestjs/schedule`'s own try/catch around the decorated method, and never
-   * reaches even the handler. Those failures are Nest logger output, which the
-   * log watcher records.
+   * `@nestjs/schedule`'s own try/catch around the decorated method, so its
+   * callback never fails. Those failures are Nest logger output, which the log
+   * watcher records.
    */
   private wrapCronJob(name: string, job: CronJobLike | undefined): void {
     if (this.wrappedJobs.has(name)) return;
@@ -395,6 +426,11 @@ export class ScheduleWatcher
 
     const originalFireOnTick = job.fireOnTick.bind(job);
     this.wrappedTicks.set(job, job.fireOnTick as () => unknown);
+
+    /** Where the callbacks of the tick in progress report how they ended. */
+    let outcomesOfRun: Promise<CallbackOutcome>[] | undefined;
+    const report = (outcome: Promise<CallbackOutcome>): void => void outcomesOfRun?.push(outcome);
+    const observesCallbacks = this.wrapCallbacks(job, report);
 
     /** Set by the error handler below, read by the tick that caused it. */
     let failure: unknown;
@@ -410,22 +446,34 @@ export class ScheduleWatcher
      */
     let inFlight = 0;
 
-    this.chainErrorHandler(job, (error) => {
-      if (inFlight <= 1) {
-        failure = error;
+    if (!observesCallbacks) {
+      this.chainErrorHandler(job, (error) => {
+        if (inFlight <= 1) {
+          failure = error;
+          return;
+        }
+
+        this.collectEntry(
+          name,
+          'failed',
+          0,
+          error instanceof Error ? error.message : String(error),
+          this.getCronPattern(job),
+        );
+      });
+    }
+
+    job.fireOnTick = async (): Promise<void> => {
+      // A tick cron is about to skip, because the previous run of a
+      // `waitForCompletion` job is still going, runs nothing: not a run.
+      if (job.waitForCompletion === true && job._isCallbackRunning === true) {
+        await originalFireOnTick();
         return;
       }
 
-      this.collectEntry(
-        name,
-        'failed',
-        0,
-        error instanceof Error ? error.message : String(error),
-        this.getCronPattern(job),
-      );
-    });
+      // A callback added since the last tick (`job.addCallback()`) is watched too.
+      if (observesCallbacks) this.wrapCallbacks(job, report);
 
-    job.fireOnTick = async (): Promise<void> => {
       const startTime = Date.now();
       inFlight += 1;
       if (inFlight === 1) {
@@ -447,11 +495,25 @@ export class ScheduleWatcher
         );
       };
 
+      const outcomes: Promise<CallbackOutcome>[] = [];
+      const previous = outcomesOfRun;
+      outcomesOfRun = outcomes;
+
       try {
-        await originalFireOnTick();
-        // Only this run's failure: with another in flight, the error handler
-        // has already recorded whatever it saw.
-        finish(inFlight === 1 ? failure : undefined);
+        try {
+          await originalFireOnTick();
+        } finally {
+          if (outcomesOfRun === outcomes) outcomesOfRun = previous;
+        }
+
+        if (observesCallbacks) {
+          const failed = (await Promise.all(outcomes)).find((outcome) => outcome.failed);
+          finish(failed?.failed ? failed.error : undefined);
+        } else {
+          // Only this run's failure: with another in flight, the error handler
+          // has already recorded whatever it saw.
+          finish(inFlight === 1 ? failure : undefined);
+        }
       } catch (error) {
         // Only reachable where something else calls the tick directly, since
         // `cron` does not let one out of its own.
@@ -464,6 +526,35 @@ export class ScheduleWatcher
         }
       }
     };
+  }
+
+  /**
+   * Replaces each callback `cron` will call for this job, and has not yet
+   * been replaced, with one that reports how it ended. Answers whether the job
+   * keeps its callbacks where they can be reached.
+   */
+  private wrapCallbacks(
+    job: CronJobLike,
+    report: (outcome: Promise<CallbackOutcome>) => void,
+  ): boolean {
+    const callbacks = job._callbacks;
+    if (!Array.isArray(callbacks)) return false;
+
+    const wrappers = this.wrappedCallbacks.get(job) ?? new Map<unknown, unknown>();
+    this.wrappedCallbacks.set(job, wrappers);
+
+    callbacks.forEach((callback, index) => {
+      if (typeof callback !== 'function' || wrappers.has(callback)) return;
+      const wrapper = observeCallback(
+        callback as (...args: unknown[]) => unknown,
+        report,
+        (result) => consumedByCron(job, result),
+      );
+      wrappers.set(wrapper, callback);
+      callbacks[index] = wrapper;
+    });
+
+    return true;
   }
 
   /**
@@ -523,3 +614,140 @@ export class ScheduleWatcher
     this.collector.collect('schedule', payload);
   }
 }
+
+/**
+ * A callback that reports how it ended and otherwise behaves as `original`:
+ * the same `this` and arguments, the same value or exception.
+ *
+ * An async callback's outcome is read through a promise derived from its own,
+ * and that derived promise is what is returned — it settles exactly as the
+ * callback's does. Attaching a handler to the callback's own promise and
+ * returning it, as this first did, marked a rejection handled: `cron` 2 and 3
+ * do not catch an async callback without `waitForCompletion`, and the
+ * `unhandledRejection` the application would have seen disappeared.
+ */
+const observeCallback = (
+  original: (...args: unknown[]) => unknown,
+  report: (outcome: Promise<CallbackOutcome>) => void,
+  consumedByCron: (result: unknown) => boolean,
+): ((...args: unknown[]) => unknown) =>
+  function (this: unknown, ...args: unknown[]): unknown {
+    let result: unknown;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      report(Promise.resolve({ failed: true, error }));
+      throw error;
+    }
+
+    if (!isThenable(result)) {
+      report(Promise.resolve({ failed: false }));
+      return result;
+    }
+
+    // A thenable that is not a native promise may be lazy — a PrismaPromise
+    // runs its query only when `then` or `catch` is called. It is watched only
+    // where cron consumes it anyway (see `consumedByCron`), through a promise
+    // derived from it, which cron then consumes in its place: one execution,
+    // and cron's own `catch` still gets the rejection. Where cron leaves it
+    // alone it is handed back untouched and its outcome is not watched; the
+    // run is recorded as completed. A native promise is already running, so
+    // reading its outcome changes nothing.
+    if (!(result instanceof Promise) && !consumedByCron(result)) {
+      report(Promise.resolve({ failed: false }));
+      return result;
+    }
+
+    let settle!: (outcome: CallbackOutcome) => void;
+    report(new Promise<CallbackOutcome>((resolve) => (settle = resolve)));
+
+    return Promise.resolve(result).then(
+      (value) => {
+        settle({ failed: false });
+        return value;
+      },
+      (error: unknown) => {
+        settle({ failed: true, error });
+        throw error;
+      },
+    );
+  };
+
+/**
+ * Whether cron itself calls into a thenable a callback returned.
+ *
+ * With `waitForCompletion` every cron awaits it. Without, cron calls `catch`
+ * on an object with `then` from 4.3.4 on (job.js:126-139 in 4.4.0), and
+ * earlier releases never touch it. That is told by the version of the `cron`
+ * the job's class comes from, not by a field: cron 3.4 to 4.3.3 already give
+ * every job an `errorHandler` and still leave the value alone (measured on
+ * 3.5.0 and 4.3.0, which @nestjs/schedule 5.0 and 6.0.0/6.0.1 pin). Where the
+ * version cannot be found the value is left alone, which never runs what
+ * cron would not.
+ */
+const consumedByCron = (job: CronJobLike, result: unknown): boolean => {
+  if (job.waitForCompletion === true) return true;
+  return (
+    typeof result === 'object' &&
+    result !== null &&
+    typeof (result as { catch?: unknown }).catch === 'function' &&
+    cronCatchesThenables((job as { constructor?: unknown }).constructor)
+  );
+};
+
+const catchesByClass = new WeakMap<object, boolean>();
+
+/** Whether the `cron` that defines this job class is 4.3.4 or later; read once per class. */
+const cronCatchesThenables = (jobClass: unknown): boolean => {
+  if (typeof jobClass !== 'function') return false;
+  const known = catchesByClass.get(jobClass);
+  if (known !== undefined) return known;
+
+  const version = cronVersionOf(jobClass);
+  const catches = version !== undefined && atLeast(version, [4, 3, 4]);
+  catchesByClass.set(jobClass, catches);
+  return catches;
+};
+
+/**
+ * The version of the `cron` package whose module exports this class: the
+ * loaded module that exports it, then the nearest `package.json` above it
+ * named `cron`. Read without running anything of cron's.
+ */
+const cronVersionOf = (jobClass: object): string | undefined => {
+  for (const loaded of Object.values(require.cache)) {
+    let exported: unknown;
+    try {
+      const exports = loaded?.exports as { CronJob?: unknown } | undefined;
+      exported = exports === jobClass ? jobClass : exports?.CronJob;
+    } catch {
+      continue;
+    }
+    if (exported !== jobClass || !loaded?.filename) continue;
+
+    for (let directory = dirname(loaded.filename); ; directory = dirname(directory)) {
+      try {
+        const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as {
+          name?: unknown;
+          version?: unknown;
+        };
+        if (manifest.name === 'cron' && typeof manifest.version === 'string') {
+          return manifest.version;
+        }
+      } catch {
+        // No package.json here; keep going up.
+      }
+      if (dirname(directory) === directory) break;
+    }
+  }
+  return undefined;
+};
+
+const atLeast = (version: string, floor: [number, number, number]): boolean => {
+  const parts = version.split(/[.-]/).slice(0, 3).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    const part = parts[i] ?? 0;
+    if (part !== floor[i]) return part > floor[i];
+  }
+  return true;
+};

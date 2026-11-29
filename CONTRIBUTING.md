@@ -80,8 +80,10 @@ taking part, you agree to uphold it.
 ### Running in Development
 
 ```bash
-# Start the example app with NestLens
+# Start the example app with NestLens (example/README.md lists what it records)
 cd example && npm run start:dev
+# The job and redis watchers need Redis:
+cd example && REDIS_URL=redis://127.0.0.1:6379 npm run start:dev
 
 # Start the dashboard in dev mode
 cd dashboard && npm run dev

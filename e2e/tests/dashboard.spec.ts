@@ -83,31 +83,31 @@ test.describe('Theme Toggle', () => {
     await dashboard.goto();
   });
 
-  test('toggles dark mode on click', async ({ page }) => {
+  // Both wait on the class itself rather than a fixed 100 ms: under four
+  // workers the theme was sometimes applied later than that, and the reload
+  // test failed once in a run with nothing wrong.
+  test('toggles dark mode on click', async () => {
+    await expect(dashboard.themeToggle).toBeVisible();
     const initialDark = await dashboard.isDarkMode();
+
     await dashboard.toggleTheme();
 
-    // Wait for theme transition
-    await page.waitForTimeout(100);
-
-    const afterToggle = await dashboard.isDarkMode();
-    expect(afterToggle).not.toBe(initialDark);
+    await expect.poll(() => dashboard.isDarkMode()).toBe(!initialDark);
   });
 
   test('persists theme preference on reload', async ({ page }) => {
-    // Set dark mode
+    const html = page.locator('html');
+    await expect(dashboard.themeToggle).toBeVisible();
+
     if (!(await dashboard.isDarkMode())) {
       await dashboard.toggleTheme();
     }
+    await expect(html).toHaveClass(/(^|\s)dark(\s|$)/);
 
-    await page.waitForTimeout(100);
-    expect(await dashboard.isDarkMode()).toBe(true);
-
-    // Reload and verify persistence
     await page.reload();
-    await page.waitForTimeout(100);
 
-    expect(await dashboard.isDarkMode()).toBe(true);
+    await expect(dashboard.themeToggle).toBeVisible();
+    await expect(html).toHaveClass(/(^|\s)dark(\s|$)/);
   });
 });
 
