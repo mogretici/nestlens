@@ -13,7 +13,7 @@ import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '.
 import { LogLevelName, LogRecorder } from './log-recorder';
 import { bridgeOf, createLoggerBridge } from './logger-bridge';
 import { applicationLogger, installApplicationLogger } from './application-logger';
-import { PinoHooks, PinoLogMethod, pinoHooks } from './log-pino';
+import { PinoHooks, pinoHooks } from './log-pino';
 import { NestLensWinstonTransport, WinstonTransportOptions, winstonTransport } from './log-winston';
 
 const WRAP_FIX = 'app.useLogger(app.get(NestLensLogger).wrap(yourLogger))';
@@ -24,6 +24,16 @@ const THROUGH = {
 } as const;
 
 const nameOf = (logger: object): string => logger.constructor?.name || 'logger';
+
+/**
+ * NestLens loggers of other applications in this process that found the
+ * application logger already wrapped by one of them, in the order they did.
+ *
+ * Nest's `Logger` is process-wide, so one wrapper records every line; a
+ * second would record each twice. When the one that wrapped it closes and
+ * hands the logger back, the first still waiting wraps it in its place.
+ */
+const waitingForLogger: NestLensLogger[] = [];
 
 /** The one logger every `Logger` call reaches, when there is one. */
 const installedLogger = (current = applicationLogger()): LoggerService | undefined =>
@@ -99,7 +109,7 @@ export class NestLensLogger
    * hands pino is what is recorded. A line the wrapped application logger
    * already recorded is not recorded again.
    */
-  pinoHooks(hooks?: PinoHooks): PinoHooks & { logMethod: PinoLogMethod } {
+  pinoHooks(hooks?: PinoHooks): PinoHooks & Required<Pick<PinoHooks, 'logMethod' | 'streamWrite'>> {
     this.libraries.add('pino');
 
     return pinoHooks(this.recorder, hooks);
@@ -152,20 +162,41 @@ export class NestLensLogger
     if (current.kind !== 'installed') return;
 
     const { logger } = current;
-    if (logger instanceof NestLensLogger || bridgeOf(logger)) return;
+    if (logger instanceof NestLensLogger) return;
 
+    const existing = bridgeOf(logger);
+    if (existing) {
+      if (existing.owner instanceof NestLensLogger && existing.owner !== this) {
+        waitingForLogger.push(this);
+      }
+      return;
+    }
+
+    this.autoWrap(logger);
+  }
+
+  private autoWrap(logger: LoggerService): void {
     const bridge = this.wrap(logger);
     installApplicationLogger(bridge);
     this.autoWrapped = { target: logger, bridge };
   }
 
-  /** Hands the application its own logger back, if the wrapper is still installed. */
+  /**
+   * Hands the application its own logger back, if the wrapper is still
+   * installed, and to the next NestLens of this process waiting for it.
+   */
   onModuleDestroy(): void {
+    const waiting = waitingForLogger.indexOf(this);
+    if (waiting >= 0) waitingForLogger.splice(waiting, 1);
+
     const wrapped = this.autoWrapped;
     if (!wrapped) return;
 
     this.autoWrapped = undefined;
-    if (installedLogger() === wrapped.bridge) installApplicationLogger(wrapped.target);
+    if (installedLogger() !== wrapped.bridge) return;
+
+    installApplicationLogger(wrapped.target);
+    waitingForLogger.shift()?.autoWrap(wrapped.target);
   }
 
   watcherStatus(): WatcherStatus {
@@ -208,6 +239,14 @@ export class NestLensLogger
         reason:
           "Recording the calls made to it directly. It is not the application logger, so Nest's own logs and every new Logger() do not reach it.",
         docs: installed,
+      };
+    }
+
+    if (bridge?.owner instanceof NestLensLogger && waitingForLogger.includes(this)) {
+      return {
+        state: 'waiting',
+        reason: `Another NestLens application in this process records the application logger, ${nameOf(bridge.target)}, which every Logger call in the process reaches; this one takes it over when that one closes.`,
+        docs: ownLogger,
       };
     }
 

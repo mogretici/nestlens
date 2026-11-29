@@ -484,6 +484,23 @@ the wrapper records it, and the hook or transport called inside that same call
 leaves it. A line logged on pino or winston directly reaches only the hook or
 the transport, and is recorded there.
 
+### Two Applications in One Process
+
+Nest's `Logger` is process-wide: `app.useLogger()` installs one logger that
+every `Logger` call in the process reaches, whichever application made it. The
+first NestLens application to initialise wraps that logger, and every line in
+the process is recorded in its storage, including the lines the second
+application logs. The second leaves the logger alone, so no line is recorded
+twice, and its log watcher reports `waiting` with the reason. When the first
+closes, it hands the logger back and the second wraps it, so from then on the
+second records every line. If the application installed a different logger in
+the meantime, that logger is left alone.
+
+To record each application's lines in its own storage, log through that
+application's own `NestLensLogger`, taken by injection, or through the logger
+its `wrap()` returned. Those record into the application that owns them,
+whichever logger is installed for the process.
+
 ## Related Watchers
 
 - [Request Watcher](./request) - See logs related to specific requests

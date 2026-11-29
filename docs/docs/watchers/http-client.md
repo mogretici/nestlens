@@ -102,6 +102,19 @@ call to the same URL made at the same moment is still recorded.
   `node:http` is recorded like any call: list its host in `ignoreHosts`.
 - Hosts in `ignoreHosts`.
 
+### Two applications in one process
+
+The diagnostics channels belong to the process, not to an application. With
+two NestLens applications in one process, such as a test suite that boots
+several, each one subscribes, and each records every outgoing call the
+process makes, the other application's included. A call made while the other application served a request carries
+that request's id, which this application's storage has no entry for. The
+other application's axios calls are among them, since axios sends through
+`node:http` and the claim that keeps them to one entry is made only to the
+watcher the instance was handed to. To record the process's calls once, leave
+the channels on in one application and set `diagnosticsChannels: false` in the
+others, which then record only an axios instance handed to them.
+
 ### Turning it off
 
 ```typescript
