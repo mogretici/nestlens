@@ -28,7 +28,7 @@ export type InvoiceJob =
 @Processor(INVOICE_QUEUE)
 export class InvoiceProcessor extends WorkerHost implements OnModuleDestroy {
   private readonly logger = new Logger(InvoiceProcessor.name);
-  /** Whether the worker has ever reached Redis. */
+  /** Whether the worker is connected, as far as its events say. */
   private connected = false;
 
   constructor(
@@ -47,6 +47,7 @@ export class InvoiceProcessor extends WorkerHost implements OnModuleDestroy {
 
   @OnWorkerEvent('error')
   onError(error: unknown): void {
+    this.connected = false;
     this.logError(error);
   }
 
@@ -56,16 +57,31 @@ export class InvoiceProcessor extends WorkerHost implements OnModuleDestroy {
   );
 
   /**
-   * A worker that never reached Redis is closed with `close(true)`.
+   * A worker that is not connected is closed with `close(true)`.
    *
    * `@nestjs/bullmq` closes every worker with `close()`, which first waits for
-   * the jobs in flight — and a worker that never connected waits for the
+   * the jobs in flight — and a worker without a connection waits for the
    * connection to tell it there are none, which with ioredis's default retry
-   * strategy is never: measured, the application's close was still pending
-   * after 20 s with Redis unreachable. Without a connection no job can be in
-   * flight, so forcing loses nothing; with one, the graceful close is left to
-   * `@nestjs/bullmq`. This runs first because BullMQ keeps the first close it
-   * is asked for, and the later `close()` then returns this one.
+   * strategy is never. Measured on BullMQ 6.7: a worker that never connected,
+   * and one that connected and then lost Redis, were both still closing after
+   * 5 s, and `close(true)` returned at once. Without a connection no job can
+   * be finished anyway; BullMQ's stalled-job check hands one that was running
+   * to another worker. With a connection, the graceful close is left to
+   * `@nestjs/bullmq`.
+   *
+   * The worker reports `ready` once and a connection error each time one
+   * happens, but nothing when it reconnects, so after an error it is taken as
+   * not connected until shutdown: a worker that lost Redis and got it back is
+   * force-closed too.
+   *
+   * This must run before `@nestjs/bullmq`'s own close, because BullMQ keeps
+   * the first close it is asked for and returns it to every later call. It
+   * does: `@nestjs/bullmq`'s BullExplorer lives in its global core module, and
+   * Nest 12.6.3 calls `onModuleDestroy` module by module in reverse of the
+   * init order (`callDestroyHook`, nest-application-context.js:292-298),
+   * which puts that global module after this one (measured: this hook's close
+   * starts first). Moving this processor into a global module would put it
+   * alongside BullExplorer, with no order between them.
    */
   async onModuleDestroy(): Promise<void> {
     if (!this.connected) await this.worker.close(true);
