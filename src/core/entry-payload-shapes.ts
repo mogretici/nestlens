@@ -88,6 +88,8 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     session: 'content',
     tags: 'owned',
     isGraphQL: 'owned',
+    // NestLens's own finding: a statement with every value taken out.
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
   },
   query: {
     query: 'owned',

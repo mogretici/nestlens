@@ -15,6 +15,7 @@ The Query Watcher monitors database queries executed by your application, suppor
 - ORM source (TypeORM or Prisma)
 - Database connection name
 - Request correlation ID
+- N+1s: a statement one request ran over and over, [tagged and named](#n1-detection)
 
 ## Configuration
 
@@ -41,6 +42,9 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable query tracking |
 | `slowThreshold` | number | `100` | Threshold in ms to mark queries as slow |
 | `ignorePatterns` | RegExp[] | `[]` | Patterns to exclude from tracking |
+| `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
+| `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
+| `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
 
 ## Payload Structure
 
@@ -165,6 +169,78 @@ NestLensModule.forRoot({
 // Slow queries will be marked with slow: true in the dashboard
 ```
 
+## N+1 Detection
+
+An N+1 is one statement run once per row of something the request already
+read: a list of orders, then a `SELECT` for each order's customer. Each run is
+fast, so none of them is slow; together they are most of the request. The
+watcher finds them as they run, with the rule
+[Sentry](https://docs.sentry.io/product/issues/issue-types/performance-issues/n-one-queries/)
+uses:
+
+- the same statement, compared by its **fingerprint**, run at least
+  `minRepeats` times (default 5) in one request,
+- the runs taking at least `minTotalDuration` milliseconds between them
+  (default 50).
+
+The fingerprint is the statement with its values taken out, so `WHERE id = 1`
+and `WHERE id = 27` are one statement: literals, booleans and every
+placeholder style (`$1`, `?`, `:name`, `@p0`) become `?`; an `IN` list or a
+`VALUES` row of any length becomes one `(?)`, and repeated rows one row;
+comments go, sqlcommenter's included; whitespace is collapsed and the text
+lowercased. Quoted identifiers and `NULL` stay. Transaction statements
+(`BEGIN`, `COMMIT`, `SAVEPOINT`, …) and failed operations are not counted.
+Runs side by side count as well as runs one after another: `Promise.all` over
+the rows sends the database the same number of statements, and so does a
+GraphQL resolver per list item.
+
+When a statement crosses the threshold:
+
+- every run of it in that request is tagged `N+1` — the runs recorded before
+  the decision too, as soon as it is made;
+- the request's entry lists it under `payload.nPlusOne` — `{ query, count,
+  duration }`, the fingerprint, how many times it ran and how long the runs
+  took in all — and is tagged `N+1`.
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: {
+      // A local database answers in a millisecond or less: count every repeat.
+      nPlusOne: { minRepeats: 5, minTotalDuration: 0 },
+    },
+  },
+})
+```
+
+The 50 ms default keeps production quiet; on a development machine, where a
+query takes under a millisecond, it is rarely reached. `minTotalDuration: 0`
+reports every statement repeated five times.
+
+On the dashboard, a request with an N+1 opens with a callout naming each
+statement, how many times it ran and for how long, with a link to its runs;
+the Requests and Queries pages have an **N+1 Only** switch, and the `N+1` tag
+filters either. Through the API, `GET requests?nPlusOne=true` and
+`GET queries?nPlusOne=true&requestId=…` — which the MCP tools `get_requests`
+and `get_queries` take as well.
+
+What it costs and what it holds: a fingerprint per query inside a request and
+a map lookup or two. It follows at most 1,000 requests at once, 100 distinct
+statements in each and 20,000 statements and undecided runs in all, and lets
+go of a request when its entry is recorded, after ten minutes, or sooner when
+newer requests need the room. A request it let go of loses its findings, not
+the application's memory.
+
+What it does not see:
+
+- a query outside a request — a job, a scheduled task, a bootstrap seed — has
+  no request to count it against;
+- a Prisma client on Prisma 6's Rust query engine, whose queries arrive
+  outside their request: see
+  [Prisma: requests and N+1 detection](../integrations/prisma.md#requests-and-n1-detection);
+- a request that ran more than 100 distinct statements: the rest of them are
+  not followed.
+
 ### Filtering Noisy Queries
 
 ```typescript
@@ -200,10 +276,12 @@ In the NestLens dashboard, query entries appear in the Queries tab showing:
 - Slowest queries
 - Query details with parameters
 - Correlation with HTTP requests
+- The `N+1` tag on each run of an N+1, and an **N+1 Only** switch
 
 ### Filters Available
 
 - **Slow Queries** (`slow`) - Over the watcher's `slowThreshold`
+- **N+1** (`nPlusOne`) - The runs of a statement one request repeated
 - **Sources** (`sources`) - `typeorm` or `prisma`
 - **Query Types** (`queryTypes`) - What the statement starts with
 - **Duration** (`slower`) - Over 100ms to over 5s
@@ -217,8 +295,10 @@ Use the Query Watcher to identify performance bottlenecks:
 
 ### 1. Find N+1 Query Problems
 
+[N+1 detection](#n1-detection) names them on the request that ran them:
+
 ```typescript
-// BAD: N+1 query problem (visible in dashboard)
+// BAD: N+1 query problem — the request is tagged N+1, and so is each lookup
 async getPostsWithAuthors() {
   const posts = await this.postRepository.find();
   // This causes N additional queries!

@@ -347,6 +347,27 @@ const CASES: Record<string, Case> = {
     keep: { operationType: 'query', query: 'x', duration: 1 },
     drop: { operationType: 'query', query: 'x', duration: 1, potentialN1: [{ field: 'a' }] },
   },
+  nPlusOne: {
+    filters: { nPlusOne: true },
+    type: 'query',
+    keep: { query: 'SELECT * FROM product WHERE id = ?', source: 'typeorm', duration: 1 },
+    drop: { query: 'SELECT * FROM product WHERE id = ?', source: 'typeorm', duration: 1 },
+    keepTags: ['N+1', 'SELECT'],
+    dropTags: ['SELECT'],
+  },
+  nPlusOneFalse: {
+    filters: { nPlusOne: false },
+    type: 'request',
+    keep: { method: 'GET', path: '/a', url: '/a', statusCode: 200 },
+    drop: {
+      method: 'GET',
+      path: '/a',
+      url: '/a',
+      statusCode: 200,
+      nPlusOne: [{ query: 'select ?', count: 5, duration: 60 }],
+    },
+    dropTags: ['N+1'],
+  },
   tags: {
     filters: { tags: ['SLOW'] },
     type: 'request',

@@ -146,7 +146,7 @@ describe('a Prisma client registered as a provider', () => {
  *
  * The shapes below are those clients'.
  */
-const prismaSixClient = (logQueries: boolean) => {
+const prismaSixClient = (logQueries: boolean, engine: 'client' | 'query' = 'client') => {
   const listeners: Array<(event: unknown) => void> = [];
   const errorListeners: Array<(event: unknown) => void> = [];
 
@@ -157,7 +157,13 @@ const prismaSixClient = (logQueries: boolean) => {
         if (event === 'error') errorListeners.push(listener);
       },
       $extends: () => ({}),
-      _engineConfig: logQueries ? { logQueries: true } : {},
+      // `compilerWasm` is set when the client runs Prisma's TypeScript query
+      // compiler (Prisma 7; Prisma 6 with `engineType = "client"`) and absent on
+      // the Rust query engine, 6's default. Measured on 6.19.3 and 7.10.1.
+      _engineConfig: {
+        ...(logQueries ? { logQueries: true } : {}),
+        ...(engine === 'client' ? { compilerWasm: {} } : {}),
+      },
     },
     emit: (event: unknown) => listeners.forEach((listener) => listener(event)),
     fail: (event: unknown) => errorListeners.forEach((listener) => listener(event)),
@@ -299,6 +305,50 @@ describe('a Prisma 6.14+ or 7 client, which has no $use', () => {
       await build([prismaSixClient(false).client]);
 
       expect(String(warn.mock.calls[0]?.[0])).toContain("log: ['query']");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // The Rust query engine raises its query events outside the async context
+  // of the call that ran them (measured on 6.19.3: none of eight events kept
+  // it; 7.10.1 and 6.19.3 with `engineType = "client"` kept all eight). So
+  // those queries belong to no request: they are not on its page, and N+1
+  // detection, which counts per request, cannot see them.
+  it('says once, and how to change it, when a client runs the Rust query engine', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const { watcher } = await build([
+        prismaSixClient(true, 'query').client,
+        prismaSixClient(true, 'query').client,
+        prismaSixClient(true, 'client').client,
+      ]);
+
+      const said = warn.mock.calls.map(([message]) => String(message));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('2 Prisma client(s) run');
+      expect(said[0]).toContain('engineType = "client"');
+      expect(said[0]).toContain('N+1');
+
+      const status = watcher.watcherStatus();
+      expect(status.state).toBe('recording');
+      expect(status.reason).toContain('3 Prisma clients');
+      expect(status.reason).toContain("2 of them run Prisma's Rust query engine");
+      expect(status.reason).toContain('engineType = "client"');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('says nothing about the engine of a client on the TypeScript query compiler', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const { watcher } = await build([prismaSixClient(true, 'client').client]);
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(watcher.watcherStatus().reason).not.toContain('Rust');
     } finally {
       warn.mockRestore();
     }

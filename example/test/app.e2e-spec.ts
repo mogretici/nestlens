@@ -58,6 +58,8 @@ interface Entry<P = Record<string, unknown>> {
 describe('the example application', () => {
   let app: INestApplication<App>;
   let selfUrl: string;
+  /** How many order lines there were when the N+1s ran, one product read each. */
+  let orderLines = 0;
 
   const http = (): ReturnType<typeof request> => request(app.getHttpServer());
 
@@ -211,6 +213,8 @@ describe('the example application', () => {
       .post('/graphql')
       .send({ query: '{ orders { id items { product { name } } } }' })
       .expect(200);
+    const lines = await http().get('/orders/lines').expect(200);
+    orderLines = (lines.body as unknown[]).length;
   };
 
   it('answers on its root', async () => {
@@ -299,6 +303,63 @@ describe('the example application', () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  it('names the statement GET /orders/lines ran per line, and tags each run N+1', async () => {
+    const requests = await http()
+      .get(`${API}/requests`)
+      .query({ nPlusOne: 'true', limit: 100 })
+      .expect(200);
+    const lines = (
+      requests.body as {
+        data: (Entry<{
+          path: string;
+          nPlusOne?: { query: string; count: number }[];
+        }> & { requestId: string })[];
+      }
+    ).data.find(({ payload }) => payload.path === '/orders/lines');
+
+    const findings = lines?.payload.nPlusOne ?? [];
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.query).toMatch(/from "products".* where .*= \?/);
+    expect(orderLines).toBeGreaterThanOrEqual(5);
+    expect(findings[0]?.count).toBe(orderLines);
+
+    const runs = await http()
+      .get(`${API}/queries`)
+      .query({ nPlusOne: 'true', requestId: lines?.requestId, limit: 100 })
+      .expect(200);
+    expect((runs.body as { data: Entry[] }).data).toHaveLength(orderLines);
+  });
+
+  it('tags the product lookups of orders { items { product } } N+1 as well', async () => {
+    const requests = await http()
+      .get(`${API}/requests`)
+      .query({ nPlusOne: 'true', limit: 100 })
+      .expect(200);
+    const linesRequest = (
+      requests.body as {
+        data: (Entry<{ path: string }> & { requestId: string })[];
+      }
+    ).data.find(({ payload }) => payload.path === '/orders/lines')?.requestId;
+    expect(linesRequest).toBeDefined();
+    const runs = await http()
+      .get(`${API}/queries`)
+      .query({ nPlusOne: 'true', limit: 1000 })
+      .expect(200);
+    const elsewhere = new Map<string, number>();
+    for (const { requestId, payload } of (
+      runs.body as {
+        data: (Entry<{ query: string }> & { requestId: string })[];
+      }
+    ).data) {
+      if (requestId === linesRequest || !payload.query.includes('"products"'))
+        continue;
+      elsewhere.set(requestId, (elsewhere.get(requestId) ?? 0) + 1);
+    }
+
+    // One product per order line, from the operation's own request.
+    expect([...elsewhere.values()]).toContain(orderLines);
   });
 
   it('records a partly and a wholly failed import as such', async () => {

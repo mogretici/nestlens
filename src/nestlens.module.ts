@@ -27,6 +27,7 @@ import { AlertingService } from './core/alerting.service';
 import { PruningService } from './core/pruning.service';
 import { TagService } from './core/tag.service';
 import { FamilyHashService } from './core/family-hash.service';
+import { NPlusOneDetector } from './watchers/query/n-plus-one-detector';
 import { STORAGE } from './core/storage';
 import { RequestContextMiddleware } from './core/request-context.middleware';
 import { DataMaskerService } from './core/data-masker.service';
@@ -106,6 +107,9 @@ class NestLensCoreModule {
       FamilyHashService,
       CollectorService,
       PruningService,
+      // Shared by the query watcher, which counts, and the request watcher,
+      // which records what was found.
+      NPlusOneDetector,
       // Here rather than beside the watchers: the ones that attach during
       // bootstrap live in modules of their own, and hold its startup report.
       { provide: WATCHER_STATUS_SOURCES, useValue: WATCHER_STATUS_REGISTRY },
@@ -121,6 +125,7 @@ class NestLensCoreModule {
       | typeof CollectorService
       | typeof PruningService
       | typeof WatcherStatusService
+      | typeof NPlusOneDetector
       | typeof GraphQLWatcher
     )[] = [
       NESTLENS_CONFIG,
@@ -131,6 +136,7 @@ class NestLensCoreModule {
       CollectorService,
       PruningService,
       WatcherStatusService,
+      NPlusOneDetector,
     ];
 
     // Add GraphQL Watcher to core module (global) so it's accessible from other modules

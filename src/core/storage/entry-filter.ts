@@ -1,4 +1,5 @@
 import { CursorPaginationParams, StoredEntry } from '../../types';
+import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
 
 /**
  * Whether `haystack` contains `needle`, ignoring case.
@@ -338,6 +339,13 @@ export const matchesEntryFilters = (
     const n1Warnings = payload.potentialN1;
     const hasN1 = Array.isArray(n1Warnings) && n1Warnings.length > 0;
     if (hasN1 !== filters.hasN1) return false;
+  }
+
+  // N+1: the tag the query watcher puts on a request and on each run of the
+  // statement it found.
+  if (filters.nPlusOne !== undefined) {
+    const tagged = (entry.tags ?? []).some((tag) => tag.toUpperCase() === N_PLUS_ONE_TAG);
+    if (tagged !== filters.nPlusOne) return false;
   }
 
   // Tag filter (case-insensitive)

@@ -29,6 +29,36 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.3 → 0.21.0
+
+Nothing to edit. The query watcher finds N+1s — one statement a request ran
+over and over — and says so; see
+[N+1 detection](../watchers/query.md#n1-detection).
+
+What you will see:
+
+- Requests and queries tagged `N+1`. A request lists what it repeated under
+  `payload.nPlusOne`, and its page opens with a callout. `N+1` was already the
+  tag of a GraphQL operation with resolver warnings, so a monitored `N+1` tag
+  now keeps these requests and queries from pruning as well.
+- `nPlusOne` on `GET requests`, `GET queries` and `GET entries/cursor`, and an
+  **N+1 Only** switch on the Requests and Queries pages.
+- On Prisma 6's Rust query engine, a warning at startup: its queries arrive
+  outside the request that ran them, which is why a request's page never listed
+  them, and N+1 detection cannot count them. Prisma 7, or Prisma 6 with
+  `engineType = "client"` and a driver adapter, keeps them together — see
+  [Prisma: requests and N+1 detection](../integrations/prisma.md#requests-and-n1-detection).
+
+The defaults are Sentry's: five runs taking 50 ms in all. On a local database,
+where a query takes under a millisecond, `minTotalDuration: 0` reports every
+statement repeated five times; `nPlusOne: false` turns it off:
+
+```typescript
+NestLensModule.forRoot({
+  watchers: { query: { nPlusOne: { minTotalDuration: 0 } } },
+})
+```
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry

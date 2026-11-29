@@ -53,7 +53,7 @@ phone number), three posts, four products and four orders.
 |---|---|---|
 | request, exception | global interceptor and filter | every route; `/status/*` for each status code |
 | log | `NestLensLogger` as the app logger (`main.ts`) | everything |
-| query | TypeORM 1.x on better-sqlite3, found by itself | every repository call; `/status/slow-query` |
+| query | TypeORM 1.x on better-sqlite3, found by itself | every repository call; `/status/slow-query`; `GET /orders/lines` reads a product per line, an N+1 the request is tagged with |
 | model | `ModelEventsSubscriber` under `NESTLENS_MODEL_SUBSCRIBER` | every entity loaded, inserted, updated or removed |
 | cache | `@nestjs/cache-manager`, in memory | `GET /users/:id`, `GET /products/:id`, `DELETE /admin/cache` |
 | event | `EventEmitter2` under `NESTLENS_EVENT_EMITTER` | `user.created`, `order.created`, `order.shipped`, `order.cancelled`, `product.viewed` |

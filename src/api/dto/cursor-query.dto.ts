@@ -343,6 +343,12 @@ export class CursorQueryDto {
   @IsBooleanLike()
   hasN1?: boolean;
 
+  /** Requests and queries tagged `N+1` by the query watcher; `false` for the rest. */
+  @IsOptionalParameter()
+  @TransformStringToBoolean()
+  @IsBooleanLike()
+  nPlusOne?: boolean;
+
   // ==================== Common Filters ====================
 
   @IsOptionalParameter()
@@ -425,6 +431,7 @@ export class CursorQueryDto {
     'operationNames',
     'hasErrors',
     'hasN1',
+    'nPlusOne',
     'tags',
     'search',
   ] as const;

@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Filtering
 
-The API accepts 50 filter parameters, and the dashboard reaches them from the
+The API accepts 51 filter parameters, and the dashboard reaches them from the
 header, the search box and the values in each table.
 
 ## Filter Types
@@ -38,8 +38,9 @@ Available on every list:
 - **Duration bounds** (`minDuration`) - API only: `minDuration` and
   `maxDuration` in milliseconds; the dashboard's `slower` becomes a
   `minDuration`, and an entry that measures nothing never matches either
-- **Request** (`requestId`) - API only: everything one request produced, which
-  is what an entry's detail page shows
+- **Request** (`requestId`) - Everything one request produced, which is what an
+  entry's detail page shows. API only, except on the Queries page, where a
+  request's N+1 callout links with it
 
 ### Request Filters
 
@@ -64,6 +65,11 @@ Available on every list:
 - **Sources** (`sources`) - `typeorm` or `prisma`, the two the watcher records
 - **Slow Queries** (`slow`) - `true` for queries over the watcher's
   `slowThreshold`
+- **N+1** (`nPlusOne`) - `true` for the runs of a statement one request
+  repeated, tagged `N+1` by the query watcher's
+  [N+1 detection](../watchers/query.md#n1-detection); `false` for the rest. On
+  requests, the requests that ran one. The **N+1 Only** switch on both pages
+  sets it
 
 ### Exception Filters
 
@@ -194,7 +200,8 @@ applied by the server alongside the other filters.
 
 Some lists carry a control of their own:
 
-- **Queries** - a **Slow Only** switch in the header
+- **Queries** - **Slow Only** and **N+1 Only** switches in the header
+- **Requests** - an **N+1 Only** switch in the header
 - **Exceptions** - **All / Unresolved / Resolved** tabs
 - **GraphQL** - the error and N+1 badges on a row filter the list to operations
   that have them

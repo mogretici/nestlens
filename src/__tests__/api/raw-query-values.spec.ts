@@ -56,6 +56,7 @@ const RAW: Record<string, string> = {
   resolved: 'false',
   hasErrors: 'true',
   hasN1: 'false',
+  nPlusOne: 'true',
   levels: LIST,
   contexts: LIST,
   queryTypes: LIST,

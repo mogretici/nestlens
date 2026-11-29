@@ -55,6 +55,19 @@ export interface RequestUser {
   email?: string;
 }
 
+/**
+ * A statement a request ran over and over: an N+1, by the query watcher's
+ * `nPlusOne` rule.
+ */
+export interface NPlusOneFinding {
+  /** The statement with its values taken out, as it was compared. */
+  query: string;
+  /** How many times the request ran it. */
+  count: number;
+  /** Milliseconds those runs took between them. */
+  duration: number;
+}
+
 export interface RequestEntry extends BaseEntry {
   type: 'request';
   payload: {
@@ -93,6 +106,11 @@ export interface RequestEntry extends BaseEntry {
      * and only shown in the GraphQL watcher.
      */
     isGraphQL?: boolean;
+    /**
+     * The statements this request ran as an N+1, when the query watcher found
+     * any. Absent otherwise. Each run of them is tagged `N+1`.
+     */
+    nPlusOne?: NPlusOneFinding[];
   };
 }
 
@@ -485,6 +503,11 @@ export interface CursorPaginationParams {
     operationNames?: string[];
     hasErrors?: boolean;
     hasN1?: boolean;
+    /**
+     * Requests and queries the query watcher found an N+1 in: the entries
+     * tagged `N+1`. `false` asks for the ones without it.
+     */
+    nPlusOne?: boolean;
     // Common
     tags?: string[];
     search?: string;

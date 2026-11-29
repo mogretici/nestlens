@@ -17,6 +17,7 @@ import {
 import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { serializePayload } from './serialize-payload';
+import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
 
 /**
  * Database row type for nestlens_entries table
@@ -1140,6 +1141,15 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
           `(json_extract(e.payload, '$.potentialN1') IS NULL OR json_array_length(json_extract(e.payload, '$.potentialN1')) = 0)`,
         );
       }
+    }
+
+    // N+1: the tag the query watcher puts on a request and on each run of the
+    // statement it found.
+    if (filters.nPlusOne !== undefined) {
+      conditions.push(
+        `${filters.nPlusOne ? '' : 'NOT '}EXISTS (SELECT 1 FROM nestlens_tags nt WHERE nt.entry_id = e.id AND nt.tag = ?)`,
+      );
+      params.push(N_PLUS_ONE_TAG);
     }
 
     // Tags filter (OR logic, case-insensitive) - handled separately since it requires JOIN

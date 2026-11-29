@@ -627,11 +627,14 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     const matches: StoredEntry[] = [];
     let total = 0;
 
-    // Only two filters read an entry's tags. Reading them for every candidate
+    // Only three filters read an entry's tags. Reading them for every candidate
     // is a second command per entry across the network, spent on rows that are
     // about to be discarded: measured at 115ms for a status filter over ten
     // thousand entries against 24ms without.
-    const walkNeedsTags = Boolean(params.filters?.tags?.length) || Boolean(params.filters?.search);
+    const walkNeedsTags =
+      Boolean(params.filters?.tags?.length) ||
+      Boolean(params.filters?.search) ||
+      params.filters?.nPlusOne !== undefined;
 
     for (const chunk of inChunks(candidates)) {
       const fetched = await this.fetchEntriesByIds(chunk);

@@ -72,6 +72,14 @@ export class OrdersController {
     );
   }
 
+  @Get('lines')
+  @ApiOperation({
+    summary: 'Every order line, a product read per line: an N+1 on purpose',
+  })
+  lines(): Promise<{ orderId: number; product: string | null }[]> {
+    return this.orders.lines();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'An order with its items' })
   findOne(@Param('id', ParseIntPipe) id: number): Promise<Order> {

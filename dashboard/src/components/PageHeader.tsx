@@ -314,6 +314,8 @@ interface ToggleSwitchProps {
 export function ToggleSwitch({ label, enabled, onChange, icon: Icon }: ToggleSwitchProps) {
   return (
     <button
+      type="button"
+      aria-pressed={enabled}
       onClick={() => onChange(!enabled)}
       className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
         enabled

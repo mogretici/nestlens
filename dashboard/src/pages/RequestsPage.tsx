@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { parseDate } from '../utils/date';
-import { Activity, Globe } from 'lucide-react';
+import { Activity, Globe, Repeat } from 'lucide-react';
 import { usePaginatedEntries } from '../hooks/usePaginatedEntries';
 import { useEntryFilters } from '../hooks/useEntryFilters';
 import { useRangeFilters } from '../hooks/useRangeFilters';
@@ -11,7 +11,7 @@ import {
   NewEntriesButton,
   LoadMoreButton,
 } from '../components/PaginationControls';
-import PageHeader from '../components/PageHeader';
+import PageHeader, { ToggleSwitch } from '../components/PageHeader';
 import EntrySearchInput from '../components/EntrySearchInput';
 import DataTable, {
   Column,
@@ -35,6 +35,7 @@ const getDisplayMethod = (entry: RequestEntry): string => {
 
 export default function RequestsPage() {
   const navigate = useNavigate();
+  const [showNPlusOneOnly, setShowNPlusOneOnly] = useState(false);
 
   // Use centralized filter hook - all config comes from entryTypes.ts
   const {
@@ -64,7 +65,11 @@ export default function RequestsPage() {
   } = usePaginatedEntries<RequestEntry>({
     type: 'request',
     limit: 50,
-    filters: { ...serverFilters, ...rangeFilters },
+    filters: {
+      ...serverFilters,
+      ...rangeFilters,
+      nPlusOne: showNPlusOneOnly ? true : undefined,
+    },
     windowMinutes,
   });
 
@@ -166,6 +171,14 @@ export default function RequestsPage() {
         filters={headerFilters}
         filterControls={<RangeFilters route="requests" />}
         onClearAllFilters={clearAll}
+        actions={
+          <ToggleSwitch
+            label="N+1 Only"
+            enabled={showNPlusOneOnly}
+            onChange={setShowNPlusOneOnly}
+            icon={Repeat}
+          />
+        }
       />
 
       {/* Content */}

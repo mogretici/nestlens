@@ -136,10 +136,31 @@ export interface DashboardServerConfig {
   port: number;
 }
 
+/**
+ * When a statement repeated inside one request is reported as an N+1.
+ *
+ * Sentry's rule: the same statement, with its values taken out, run at least
+ * `minRepeats` times in one request and taking at least `minTotalDuration`
+ * milliseconds between those runs. Its runs are tagged `N+1` and the request
+ * lists it under `nPlusOne`.
+ */
+export interface QueryNPlusOneConfig {
+  enabled?: boolean;
+  /** Runs of one statement in one request. Default: 5; at least 2. */
+  minRepeats?: number;
+  /**
+   * Milliseconds the runs took between them. Default: 50. A local database
+   * answers in a millisecond or less, so set `0` to see every repeat there.
+   */
+  minTotalDuration?: number;
+}
+
 export interface QueryWatcherConfig {
   enabled?: boolean;
   slowThreshold?: number; // ms, default: 100
   ignorePatterns?: RegExp[];
+  /** N+1 detection. Default: on, with five runs taking 50 ms in all. */
+  nPlusOne?: boolean | QueryNPlusOneConfig;
 }
 
 export interface RequestWatcherConfig {

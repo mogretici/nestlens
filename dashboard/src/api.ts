@@ -150,7 +150,11 @@ export interface CursorFilters {
   operationNames?: string[];
   hasErrors?: boolean;
   hasN1?: boolean;
+  /** Requests and queries tagged N+1 by the query watcher. */
+  nPlusOne?: boolean;
   // Common
+  /** Everything one request produced. */
+  requestId?: string;
   tags?: string[];
   search?: string;
   /** ISO 8601 instant; only entries recorded at or after it. */
@@ -238,7 +242,9 @@ export async function getEntriesWithCursor(params: {
     if (f.operationNames && f.operationNames.length > 0) searchParams.set('operationNames', f.operationNames.join(','));
     if (f.hasErrors !== undefined) searchParams.set('hasErrors', f.hasErrors.toString());
     if (f.hasN1 !== undefined) searchParams.set('hasN1', f.hasN1.toString());
+    if (f.nPlusOne !== undefined) searchParams.set('nPlusOne', f.nPlusOne.toString());
     // Common filters
+    if (f.requestId) searchParams.set('requestId', f.requestId);
     if (f.tags && f.tags.length > 0) searchParams.set('tags', f.tags.join(','));
     if (f.search) searchParams.set('search', f.search);
     if (f.from) searchParams.set('from', f.from);

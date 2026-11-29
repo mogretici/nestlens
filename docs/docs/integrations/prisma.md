@@ -54,9 +54,8 @@ so once at startup, with the line to add:
 being recorded. … log: [{ emit: 'event', level: 'query' }] …
 ```
 
-Prisma emits the event outside the request that ran the query, so on Prisma 6.14
-and later a `query` entry is not tied to its request. The model watcher's entries
-are.
+Whether a `query` entry belongs to the request that ran it depends on the
+engine; see [Requests and N+1 detection](#requests-and-n1-detection).
 
 #### Failed queries
 
@@ -115,6 +114,53 @@ query log option goes on the base client's constructor, as above; without it
 NestLens says so at startup with the line to add. OpenTelemetry's
 `@prisma/instrumentation` is not touched: NestLens listens to the log events,
 not to Prisma's tracing.
+
+#### Requests and N+1 detection
+
+A query entry belongs to a request when Prisma raises its `query` event inside
+the call that ran it, and that depends on which engine the client runs.
+Measured on 6.19.3 and 7.10.1, eight operations each inside one request —
+`findUnique`, `findMany`, `$queryRaw`, `$queryRawUnsafe`, a `$transaction`:
+
+| Client | Events inside their request |
+|---|---|
+| Prisma 7 | all eight |
+| Prisma 6, `engineType = "client"` and a driver adapter | all eight |
+| Prisma 6, the Rust query engine (6's default) | none |
+
+The Rust engine raises each event from native code, after the call's async
+context is gone. Its queries are recorded, but belong to no request: a
+request's page does not list them, and
+[N+1 detection](../watchers/query.md#n1-detection), which counts per request,
+cannot see them. NestLens says so once at startup, and the query watcher's
+status says how many clients it concerns.
+
+To keep them together on Prisma 6, switch the generator to the TypeScript
+query compiler and pass a driver adapter — `@prisma/adapter-pg` for PostgreSQL:
+
+```prisma
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+```
+
+```typescript
+import { PrismaPg } from '@prisma/adapter-pg';
+
+@Injectable()
+export class PrismaService extends PrismaClient {
+  constructor() {
+    super({
+      adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+      log: [{ emit: 'event', level: 'query' }],
+    });
+  }
+}
+```
+
+Prisma 7 runs the query compiler and needs an adapter anyway. The model
+watcher's entries belong to their request on every version.
 
 ### Prisma 6.13 and earlier
 
@@ -230,6 +276,8 @@ NestLensModule.forRoot({
       ignorePatterns: [
         /AuditLog/,        // the SQL on 6.14+, `AuditLog.findMany` on 6.13 and earlier
       ],
+      // N+1 detection, on by default; see "Requests and N+1 detection" above
+      nPlusOne: { minRepeats: 5, minTotalDuration: 50 },
     },
   },
 })

@@ -23,6 +23,9 @@ import {
 import { NestLensQuerySubscriber } from './typeorm-subscriber';
 import { NestLensTypeOrmLogger } from './typeorm-logger';
 import { OneRecordPerQuery } from './one-record-per-query';
+import { NPlusOneDetector } from './n-plus-one-detector';
+import { sqlFingerprint } from './sql-fingerprint';
+import { currentRequestId } from '../../core/request-context';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
@@ -59,6 +62,13 @@ const parseQueryParams = (params: string | undefined): unknown[] | undefined => 
  */
 const TYPEORM_ATTACHED = Symbol.for('nestlens:typeorm-query-watcher-attached');
 const PRISMA_ATTACHED = Symbol.for('nestlens:prisma-query-watcher-attached');
+
+/**
+ * Statements that are part of running others, not queries of their own: an
+ * ORM opens and closes a transaction around every write, and a loop of writes
+ * is reported by its writes.
+ */
+const TRANSACTION_CONTROL = /^(begin|commit|rollback|savepoint|release|start transaction|end)\b/;
 
 /** What an attach failure is reported by: its message, never the object it concerned. */
 const messageOf = (error: unknown): string =>
@@ -145,6 +155,19 @@ type MarkedDataSource = TypeORMDataSourceLike & { [TYPEORM_ATTACHED]?: Holding |
 /** How attaching to one object went. */
 type Attached = 'attached' | 'held-elsewhere' | 'none';
 
+/**
+ * How attaching to a Prisma client went. `events-outside-requests` is a client
+ * on the Rust query engine, whose query events arrive outside the request
+ * that ran them.
+ */
+type PrismaAttached =
+  | 'middleware'
+  | 'events'
+  | 'events-outside-requests'
+  | 'events-unlogged'
+  | 'held-elsewhere'
+  | 'none';
+
 @Injectable()
 export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, ReportsWatcherStatus {
   private readonly logger = new Logger(QueryWatcher.name);
@@ -154,6 +177,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     dataSources: 0,
     prismaClients: 0,
     unloggedPrismaClients: 0,
+    /** Of `prismaClients`, those whose queries arrive outside their request. */
+    prismaClientsOutsideRequests: 0,
     heldElsewhere: 0,
     /** DataSources and clients found and not attached to, at bootstrap or at a take-over. */
     failed: 0,
@@ -173,6 +198,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     @Inject(NESTLENS_CONFIG)
     private readonly nestlensConfig: NestLensConfig,
     @Optional() statusService?: WatcherStatusService,
+    @Optional() private readonly nPlusOne?: NPlusOneDetector,
   ) {
     const watcherConfig = nestlensConfig.watchers?.query;
     this.config = resolveWatcherConfig(watcherConfig, { slowThreshold: 100 });
@@ -189,11 +215,24 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
         dataSources > 0 ? `${dataSources} TypeORM DataSource${dataSources === 1 ? '' : 's'}` : '',
         prismaClients > 0 ? `${prismaClients} Prisma client${prismaClients === 1 ? '' : 's'}` : '',
       ];
+      const outside = this.attached.prismaClientsOutsideRequests;
 
       return {
         state: 'recording',
-        reason: `Recording the queries of ${found.filter(Boolean).join(' and ')}.`,
-        docs: watcherDocs('watchers/query#usage-example'),
+        reason:
+          `Recording the queries of ${found.filter(Boolean).join(' and ')}.` +
+          (outside > 0
+            ? ` ${outside} of them run${outside === 1 ? 's' : ''} Prisma's Rust query engine, which ` +
+              'reports each query outside the request that ran it: those queries belong to no ' +
+              'request, and N+1 detection cannot count them. Prisma 7 keeps them together, as ' +
+              'does Prisma 6 with engineType = "client" in the generator block and a driver ' +
+              'adapter.'
+            : ''),
+        docs: watcherDocs(
+          outside > 0
+            ? 'integrations/prisma#requests-and-n1-detection'
+            : 'watchers/query#usage-example',
+        ),
       };
     }
 
@@ -445,6 +484,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       let attached = 0;
 
       let unlogged = 0;
+      let outside = 0;
       const clients = this.discoverPrismaClients();
       const globalPrisma = prismaBaseOf((global as Record<string, unknown>)['prisma']);
       if (globalPrisma && !clients.includes(globalPrisma)) {
@@ -463,6 +503,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
         if (outcome === 'none' || outcome === 'held-elsewhere') continue;
         attached += 1;
         if (outcome === 'events-unlogged') unlogged += 1;
+        if (outcome === 'events-outside-requests') outside += 1;
         this.countPrismaClient(outcome);
       }
 
@@ -471,6 +512,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       }
 
       if (unlogged > 0) this.warnUnlogged(unlogged);
+      if (outside > 0) this.warnOutsideRequests(outside);
     } catch (error) {
       this.logger.debug(`Prisma attach skipped: ${String(error)}`);
     }
@@ -486,6 +528,16 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     );
   }
 
+  private warnOutsideRequests(count: number): void {
+    this.logger.warn(
+      `${count} Prisma client(s) run Prisma's Rust query engine, which reports each query ` +
+        'outside the request that ran it: their queries are recorded, but belong to no ' +
+        "request, so a request's page does not list them and N+1 detection cannot count them. " +
+        'Prisma 7 keeps them together, as does Prisma 6 with engineType = "client" in the ' +
+        'generator block and a driver adapter passed to the constructor.',
+    );
+  }
+
   /** A client released by the application that held it, now this watcher's. */
   private takeOverPrismaClient(client: PrismaClient): void {
     const outcome = this.attachPrismaClient(client);
@@ -496,6 +548,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       'Prisma query watcher attached to 1 client(s), from an application that closed',
     );
     if (outcome === 'events-unlogged') this.warnUnlogged(1);
+    if (outcome === 'events-outside-requests') this.warnOutsideRequests(1);
   }
 
   private discoverPrismaClients(): PrismaClient[] {
@@ -527,9 +580,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
    * emit is reported rather than left recording nothing in silence. Measured
    * against @prisma/client 6.19.3 and 7.10.1.
    */
-  private attachPrismaClient(
-    client: PrismaClient,
-  ): 'middleware' | 'events' | 'events-unlogged' | 'held-elsewhere' | 'none' {
+  private attachPrismaClient(client: PrismaClient): PrismaAttached {
     // One client can be injected into many providers, and the global may be
     // the same object again.
     const marked = client as MarkedPrismaClient;
@@ -566,18 +617,29 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     // `false` with other levels, no event either way. An engine configuration
     // that is not an object is not evidence of anything, so it is not reported.
     const engineConfig = (client as { _engineConfig?: unknown })._engineConfig;
-    const unlogged =
-      typeof engineConfig === 'object' &&
-      engineConfig !== null &&
-      (engineConfig as { logQueries?: unknown }).logQueries !== true;
-    return unlogged ? 'events-unlogged' : 'events';
+    if (typeof engineConfig !== 'object' || engineConfig === null) return 'events';
+    const { logQueries, compilerWasm } = engineConfig as {
+      logQueries?: unknown;
+      compilerWasm?: unknown;
+    };
+    if (logQueries !== true) return 'events-unlogged';
+
+    // `compilerWasm` is set on a client that runs Prisma's TypeScript query
+    // compiler — Prisma 7, and Prisma 6 with `engineType = "client"` —
+    // and absent on the Rust query engine, 6's default. The Rust engine raises
+    // its query events from native code, outside the async context of the
+    // call that ran them: measured on 6.19.3, none of eight events kept the
+    // request's; on 7.10.1 and on 6.19.3 with the client engine all eight did.
+    return compilerWasm ? 'events' : 'events-outside-requests';
   }
 
-  private countPrismaClient(
-    outcome: 'middleware' | 'events' | 'events-unlogged' | 'held-elsewhere' | 'none',
-  ): void {
+  private countPrismaClient(outcome: PrismaAttached): void {
     if (outcome === 'events-unlogged') this.attached.unloggedPrismaClients += 1;
     else if (outcome === 'middleware' || outcome === 'events') this.attached.prismaClients += 1;
+    else if (outcome === 'events-outside-requests') {
+      this.attached.prismaClients += 1;
+      this.attached.prismaClientsOutsideRequests += 1;
+    }
   }
 
   /** Installed once per client; records through whichever watcher owns it at the time. */
@@ -692,7 +754,26 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       ...(data.success === false ? { error: errorSummary(data.error, data.source) } : {}),
     };
 
-    this.collector.collect('query', payload, data.requestId);
+    const onSaved = this.countRepeat(data);
+    if (onSaved) this.collector.collect('query', payload, data.requestId, onSaved);
+    else this.collector.collect('query', payload, data.requestId);
+  }
+
+  /**
+   * Counts a statement run inside a request towards N+1 detection, and says
+   * what to call once its entry is saved. A failed one is not counted: Prisma
+   * records a failure as an entry of its own beside the statement's.
+   */
+  private countRepeat(data: QueryData): ((entryId: number) => void) | undefined {
+    if (!this.nPlusOne?.enabled || data.success === false) return undefined;
+
+    const requestId = data.requestId ?? currentRequestId();
+    if (!requestId) return undefined;
+
+    const fingerprint = sqlFingerprint(data.query);
+    if (TRANSACTION_CONTROL.test(fingerprint)) return undefined;
+
+    return this.nPlusOne.observe(requestId, fingerprint, data.duration);
   }
 
   private formatQuery(query: string): string {

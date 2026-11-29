@@ -114,6 +114,8 @@ describe('cursor query parameters', () => {
       operationNames: ['GetOrders'],
       hasErrors: true,
       hasN1: false,
+      nPlusOne: true,
+      requestId: 'req-1',
       tags: ['slow'],
       search: 'orders',
       from: '2026-08-22T11:00:00.000Z',

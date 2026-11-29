@@ -1,10 +1,10 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { parseDate } from '../utils/date';
-import { Database, XCircle, Zap } from 'lucide-react';
+import { Database, Repeat, XCircle, Zap } from 'lucide-react';
 import { usePaginatedEntries } from '../hooks/usePaginatedEntries';
-import { useEntryFilters } from '../hooks/useEntryFilters';
+import { HeaderFilter, useEntryFilters } from '../hooks/useEntryFilters';
 import { useRangeFilters } from '../hooks/useRangeFilters';
 import RangeFilters from '../components/RangeFilters';
 import {
@@ -25,21 +25,43 @@ import { QueryEntry, isQueryEntry } from '../types';
 export default function QueriesPage() {
   const navigate = useNavigate();
   const [showSlowOnly, setShowSlowOnly] = useState(false);
+  const [showNPlusOneOnly, setShowNPlusOneOnly] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Use centralized filter hook - all config comes from entryTypes.ts
   const {
     addFilter,
     clearAll,
     serverFilters: baseServerFilters,
-    headerFilters,
+    headerFilters: baseHeaderFilters,
   } = useEntryFilters('queries');
 
   const { rangeFilters, windowMinutes } = useRangeFilters();
 
+  // One request's queries: what a request's N+1 callout links to.
+  const requestId = searchParams.get('requestId') ?? undefined;
+  const headerFilters = useMemo((): HeaderFilter[] => {
+    if (!requestId) return baseHeaderFilters;
+    return [
+      ...baseHeaderFilters,
+      {
+        category: 'Request',
+        value: requestId.toUpperCase(),
+        onRemove: () => {
+          const next = new URLSearchParams(searchParams);
+          next.delete('requestId');
+          setSearchParams(next, { replace: true });
+        },
+      },
+    ];
+  }, [baseHeaderFilters, requestId, searchParams, setSearchParams]);
+
   // Add slow filter
   const serverFilters = {
     ...baseServerFilters,
+    requestId,
     slow: showSlowOnly ? true : undefined,
+    nPlusOne: showNPlusOneOnly ? true : undefined,
   };
 
   const {
@@ -173,12 +195,20 @@ export default function QueriesPage() {
         filterControls={<RangeFilters route="queries" />}
         onClearAllFilters={clearAll}
         actions={
-          <ToggleSwitch
-            label="Slow Only"
-            enabled={showSlowOnly}
-            onChange={setShowSlowOnly}
-            icon={Zap}
-          />
+          <>
+            <ToggleSwitch
+              label="Slow Only"
+              enabled={showSlowOnly}
+              onChange={setShowSlowOnly}
+              icon={Zap}
+            />
+            <ToggleSwitch
+              label="N+1 Only"
+              enabled={showNPlusOneOnly}
+              onChange={setShowNPlusOneOnly}
+              icon={Repeat}
+            />
+          </>
         }
       />
 

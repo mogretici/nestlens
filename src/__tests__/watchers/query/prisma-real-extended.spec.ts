@@ -15,8 +15,7 @@
  * Following AAA (Arrange-Act-Assert).
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { createRequire } from 'module';
-import { join } from 'path';
+import { prismaInstalls } from '../../support/prisma-installs';
 import { Injectable } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -31,31 +30,7 @@ interface PrismaLike {
   $disconnect(): Promise<void>;
 }
 
-const installs = (process.env.NESTLENS_PRISMA_DIRS ?? '')
-  .split(':')
-  .filter(Boolean)
-  .map((directory) => {
-    const load = createRequire(join(directory, 'package.json'));
-    const version = (load('@prisma/client/package.json') as { version: string }).version;
-    const { PrismaClient } = load('@prisma/client') as {
-      PrismaClient: new (options: unknown) => PrismaLike;
-    };
-    const url = `file:${join(directory, 'dev.db')}`;
-    const make = (): PrismaLike =>
-      new PrismaClient({
-        ...(version.startsWith('7')
-          ? {
-              adapter: new (
-                load('@prisma/adapter-better-sqlite3') as {
-                  PrismaBetterSqlite3: new (options: unknown) => unknown;
-                }
-              ).PrismaBetterSqlite3({ url }),
-            }
-          : { datasourceUrl: url }),
-        log: [{ emit: 'event', level: 'query' }],
-      });
-    return [version, make] as const;
-  });
+const installs = prismaInstalls<PrismaLike>().map(({ label, make }) => [label, make] as const);
 
 let moduleRef: TestingModule | undefined;
 const opened: PrismaLike[] = [];

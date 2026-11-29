@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Entry, MonitoredTag, TagWithCount } from '../types';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { MAX_TAGS_PER_ENTRY, boundTag, normalizeTag } from './storage/tag-normalization';
+import { N_PLUS_ONE_TAG } from './n-plus-one-tag';
 
 /**
  * Service for managing tags and auto-tagging entries
@@ -136,6 +137,11 @@ export class TagService {
       tags.push('SLOW');
     }
 
+    // A statement the query watcher found run over and over
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
+    }
+
     // Custom tags from payload
     if (payload.tags && Array.isArray(payload.tags)) {
       for (const tag of payload.tags) {
@@ -168,7 +174,7 @@ export class TagService {
 
     // Potential N+1 queries detected
     if (payload.potentialN1 && payload.potentialN1.length > 0) {
-      tags.push('N+1');
+      tags.push(N_PLUS_ONE_TAG);
     }
 
     // User tag

@@ -122,3 +122,28 @@ describe('tagging a request', () => {
     expect(tags).toContain('USER:u7');
   });
 });
+
+describe('tagging a request the query watcher found an N+1 in', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('tags it N+1', async () => {
+    const tags = await service.autoTag(
+      request({
+        method: 'GET',
+        path: '/orders',
+        statusCode: 200,
+        nPlusOne: [{ query: 'select * from product where id = ?', count: 8, duration: 64 }],
+      }),
+    );
+
+    expect(tags).toContain('N+1');
+  });
+
+  it('does not tag one that found none', async () => {
+    const tags = await service.autoTag(
+      request({ method: 'GET', path: '/orders', statusCode: 200 }),
+    );
+
+    expect(tags).not.toContain('N+1');
+  });
+});

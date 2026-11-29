@@ -1,4 +1,11 @@
-import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
+import {
+  CallHandler,
+  ExecutionContext,
+  Inject,
+  Injectable,
+  NestInterceptor,
+  Optional,
+} from '@nestjs/common';
 import { ApplicationConfig, HttpAdapterHost } from '@nestjs/core';
 import { isNestLensRequest } from '../api/route-path';
 import type { Request, Response } from 'express';
@@ -16,6 +23,7 @@ import { describeThrown } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
+import { NPlusOneDetector } from './query/n-plus-one-detector';
 
 /**
  * What a failed request records as its response. `name` is the exception's
@@ -36,6 +44,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     private readonly nestlensConfig: NestLensConfig,
     private readonly httpAdapterHost: HttpAdapterHost,
     private readonly applicationConfig: ApplicationConfig,
+    @Optional() private readonly nPlusOne?: NPlusOneDetector,
   ) {
     const watcherConfig = nestlensConfig.watchers?.request;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -179,6 +188,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             tags,
             // GraphQL detection flag
             isGraphQL,
+            ...this.nPlusOneOf(requestId),
           };
 
           this.collector.collect('request', payload, requestId);
@@ -225,12 +235,19 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             tags,
             // GraphQL detection flag
             isGraphQL,
+            ...this.nPlusOneOf(requestId),
           };
 
           this.collector.collect('request', payload, requestId);
         },
       }),
     );
+  }
+
+  /** The statements the query watcher found this request repeating, when there are any. */
+  private nPlusOneOf(requestId: string): Pick<RequestEntry['payload'], 'nPlusOne'> {
+    const findings = this.nPlusOne?.finish(requestId) ?? [];
+    return findings.length > 0 ? { nPlusOne: findings } : {};
   }
 
   private captureHeaders(headers: Request['headers']): Record<string, string> {

@@ -35,6 +35,25 @@ export class OrdersService {
     });
   }
 
+  /**
+   * Every order line with its product's name, each product read on its own:
+   * one SELECT per line, on purpose. It is the loop an N+1 is made of, and
+   * what the query watcher's N+1 detection points out; `findOne` reads the
+   * same thing in one statement, with a join.
+   */
+  async lines(): Promise<{ orderId: number; product: string | null }[]> {
+    const items = await this.dataSource
+      .getRepository(OrderItem)
+      .find({ order: { id: 'ASC' } });
+    const products = this.dataSource.getRepository(Product);
+    const lines: { orderId: number; product: string | null }[] = [];
+    for (const item of items) {
+      const product = await products.findOneBy({ id: item.productId });
+      lines.push({ orderId: item.orderId, product: product?.name ?? null });
+    }
+    return lines;
+  }
+
   async findOne(id: number): Promise<Order> {
     const order = await this.orders.findOne({
       where: { id },

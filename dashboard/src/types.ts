@@ -64,6 +64,16 @@ export interface RequestUser {
   email?: string;
 }
 
+/** A statement a request ran over and over, as the query watcher found it. */
+export interface NPlusOneFinding {
+  /** The statement with its values taken out. */
+  query: string;
+  /** How many times the request ran it. */
+  count: number;
+  /** Milliseconds those runs took between them. */
+  duration: number;
+}
+
 export interface RequestPayload {
   method: string;
   url: string;
@@ -85,6 +95,8 @@ export interface RequestPayload {
   user?: RequestUser;
   session?: JsonObject;
   tags?: string[];
+  /** The statements this request ran as an N+1, when the query watcher found any. */
+  nPlusOne?: NPlusOneFinding[];
 }
 
 export interface QueryPayload {

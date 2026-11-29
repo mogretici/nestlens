@@ -35,6 +35,7 @@ import {
   PageQueryDto,
   PauseRecordingDto,
   QueriesQueryDto,
+  RequestsQueryDto,
 } from './dto';
 import { NestLensApiExceptionFilter } from '@/api/filters';
 import { NestLensApiResponseInterceptor } from '@/api/interceptors';
@@ -263,24 +264,27 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'List recorded HTTP requests, newest first. Same filters as get_entries; for filtering by method, path or status use get_entries_with_cursor with type=request.',
+      'List recorded HTTP requests, newest first. Same filters as get_entries, and nPlusOne=true for only the requests that ran one SQL statement over and over (an N+1; the entry lists each under payload.nPlusOne). For filtering by method, path or status use get_entries_with_cursor with type=request.',
   })
   @Get('requests')
-  async getRequests(@Query() query: PageQueryDto, @Res() _res?: unknown) {
-    return this.filteredPage('request', query);
+  async getRequests(@Query() query: RequestsQueryDto, @Res() _res?: unknown) {
+    return this.filteredPage(
+      'request',
+      query,
+      query.nPlusOne === undefined ? undefined : { nPlusOne: query.nPlusOne },
+    );
   }
 
   @NestLensTool({
     description:
-      'List recorded database queries, newest first. Pass slow=true for only the queries over the slow threshold.',
+      'List recorded database queries, newest first. Pass slow=true for only the queries over the slow threshold, and nPlusOne=true for only the runs of a statement a request repeated (an N+1, tagged N+1); add requestId for one request.',
   })
   @Get('queries')
   async getQueries(@Query() query: QueriesQueryDto, @Res() _res?: unknown) {
-    return this.filteredPage(
-      'query',
-      query,
-      query.slow === undefined ? undefined : { slow: query.slow },
-    );
+    return this.filteredPage('query', query, {
+      ...(query.slow === undefined ? {} : { slow: query.slow }),
+      ...(query.nPlusOne === undefined ? {} : { nPlusOne: query.nPlusOne }),
+    });
   }
 
   @NestLensTool({

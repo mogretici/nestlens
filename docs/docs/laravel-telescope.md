@@ -52,7 +52,7 @@ always mean the same thing is recorded: where the two differ, the table says so.
 | Mail | Sent mail, with an in-browser preview | [`mail`](./watchers/mail.md) | Sent mail: recipients, subject and content |
 | Model | Eloquent model events | [`model`](./watchers/model.md) | TypeORM and Prisma model operations |
 | Notification | Sent notifications | [`notification`](./watchers/notification.md) | Notifications on email, SMS, push, socket and webhook channels |
-| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries, their parameters and duration |
+| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries, their parameters and duration, and the statements a request ran over and over (N+1) |
 | Redis | Redis commands | [`redis`](./watchers/redis.md) | Redis commands, their arguments and duration |
 | Request | Requests, headers, session and response | [`request`](./watchers/request.md) | HTTP requests and responses, headers, bodies and timing |
 | Schedule | Scheduled tasks and their output | [`schedule`](./watchers/schedule.md) | `@Cron`, `@Interval` and `@Timeout` tasks |
@@ -75,6 +75,7 @@ how.
 | Who can open it | The `local` environment, and a `viewTelescope` gate elsewhere | `development`, `local` and `test` by default, plus [IP rules, roles and a `canAccess` function](./configuration/authorization.md) |
 | HTTP | Laravel's own | Express and Fastify |
 | GraphQL | No watcher in its list | Registers itself with Apollo or Mercurius when `graphql` is on |
+| N+1 queries | Each query is recorded; telling a repeated one apart is left to the reader | [Counted per request](./watchers/query.md#n1-detection): the request names the statement it repeated, and the request and every run are tagged `N+1` |
 | AI agents | Not part of Telescope; Laravel has separate [MCP](https://laravel.com/docs/13.x/mcp) and [Boost](https://laravel.com/docs/13.x/boost) packages | [`nestlens-mcp`](./integrations/mcp.md) lets an agent read what was recorded, read-only by default |
 
 Both tag entries and can filter what is recorded. In NestLens that is the

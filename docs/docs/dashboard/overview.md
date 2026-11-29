@@ -106,7 +106,10 @@ Click any entry to view comprehensive details including:
 
 ### Type-Specific Fields
 Each entry type displays relevant payload data:
-- Request headers and body
+- Request headers and body; a request that ran one statement over and over
+  opens with an **N+1 Queries** callout naming each statement, how many times
+  it ran and for how long, with **View the runs** — the queries list narrowed
+  to that request's runs ([N+1 detection](../watchers/query.md#n1-detection))
 - Query parameters and results
 - Exception stack traces
 - Job data and results

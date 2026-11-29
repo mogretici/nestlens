@@ -48,7 +48,9 @@ const nestLensModule = NestLensModule.forRoot({
     request: true,
     exception: true,
     log: true,
-    query: true,
+    // SQLite in memory answers in well under a millisecond, so the N+1 rule's
+    // 50 ms default would never be reached here; five repeats are enough.
+    query: { nPlusOne: { minTotalDuration: 0 } },
     model: true,
     cache: true,
     event: true,

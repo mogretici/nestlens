@@ -5,9 +5,10 @@
  * `error`, and the `query` log event the watcher records from instead carries
  * no outcome. Measured on 6.19.3 and 7.10.1 against SQLite:
  *
- * - Prisma 7 emits no `query` event for a statement that fails.
- * - Prisma 6.19 emits one, like any other — the engine logs the statement it
- *   ran, with no word of how it ended.
+ * - Prisma 7 emits no `query` event for a statement that fails, nor does 6.19
+ *   with `engineType = "client"`.
+ * - Prisma 6.19 on its Rust query engine emits one, like any other — the
+ *   engine logs the statement it ran, with no word of how it ended.
  * - Both emit an `error` log event for the failed operation, `{ message,
  *   target }`: the target is the operation (`user.create`,
  *   `$queryRawUnsafe`), and the message ends with what failed, after the call
@@ -21,14 +22,14 @@
  * Prisma needs a generated client, so the installs live outside the
  * repository: this runs where `NESTLENS_PRISMA_DIRS` names them (directories,
  * `:`-separated, each with a generated client for `model User { id, email
- * @unique, name? }`, a SQLite `dev.db`, and for Prisma 7
- * `@prisma/adapter-better-sqlite3`).
+ * @unique, name? }`, a SQLite `dev.db`, and for Prisma 7 and Prisma 6's
+ * client engine `@prisma/adapter-better-sqlite3`; see
+ * `support/prisma-installs.ts`).
  *
  * Following AAA (Arrange-Act-Assert).
  */
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'module';
-import { join } from 'path';
+import { prismaInstalls } from '../../support/prisma-installs';
 import { Test } from '@nestjs/testing';
 import { DiscoveryService } from '@nestjs/core';
 import { CollectorService } from '../../../core/collector.service';
@@ -45,29 +46,7 @@ interface PrismaLike {
   $disconnect(): Promise<void>;
 }
 
-const installs = (process.env.NESTLENS_PRISMA_DIRS ?? '')
-  .split(':')
-  .filter(Boolean)
-  .map((directory) => {
-    const load = createRequire(join(directory, 'package.json'));
-    const version = (load('@prisma/client/package.json') as { version: string }).version;
-    const { PrismaClient } = load('@prisma/client') as {
-      PrismaClient: new (options: unknown) => PrismaLike;
-    };
-    const adapter = version.startsWith('7')
-      ? new (
-          load('@prisma/adapter-better-sqlite3') as {
-            PrismaBetterSqlite3: new (options: unknown) => unknown;
-          }
-        ).PrismaBetterSqlite3({ url: `file:${join(directory, 'dev.db')}` })
-      : undefined;
-    const make = (): PrismaLike =>
-      new PrismaClient({
-        ...(adapter ? { adapter } : { datasourceUrl: `file:${join(directory, 'dev.db')}` }),
-        log: [{ emit: 'event', level: 'query' }],
-      });
-    return [version, make] as const;
-  });
+const installs = prismaInstalls<PrismaLike>();
 
 const recordedFrom = async (prisma: PrismaLike): Promise<QueryEntry['payload'][]> => {
   const recorded: QueryEntry['payload'][] = [];
@@ -94,7 +73,7 @@ describe.skipIf(installs.length > 0)('a failed operation on the real Prisma', ()
   it.skip('needs NESTLENS_PRISMA_DIRS', () => undefined);
 });
 
-describe.runIf(installs.length > 0).each(installs)('on Prisma %s', (version, make) => {
+describe.runIf(installs.length > 0).each(installs)('on Prisma $label', ({ engine, make }) => {
   it('records a failed operation once, with what failed', async () => {
     const prisma = make();
     await prisma.user.deleteMany();
@@ -113,10 +92,11 @@ describe.runIf(installs.length > 0).each(installs)('on Prisma %s', (version, mak
         error: 'Unique constraint failed on the fields: (`email`)',
       }),
     ]);
-    // Prisma 6 also reports the statement it ran, with no outcome; Prisma 7
-    // reports none for a failure.
+    // Prisma 6's Rust query engine also reports the statement it ran, with no
+    // outcome; the client engine — Prisma 7's, and 6's with
+    // `engineType = "client"` — reports none for a failure.
     const inserts = recorded.filter((entry) => entry.query.startsWith('INSERT'));
-    expect(inserts).toHaveLength(version.startsWith('7') ? 0 : 1);
+    expect(inserts).toHaveLength(engine === 'client engine' ? 0 : 1);
     expect(inserts.every((entry) => entry.error === undefined)).toBe(true);
   });
 

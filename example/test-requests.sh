@@ -172,6 +172,8 @@ echo "  placed a guest order (with Redis, its ERP sync job fails for good)"
 req POST "/orders" '{"productIds":[999]}'
 echo "  ordered a product that does not exist (the command fails)"
 req GET "/orders"
+req GET "/orders/lines"
+echo "  listed every order line, a product read per line (an N+1 on purpose)"
 req GET "/orders/1/receipt"
 req GET "/orders/1/receipt?format=xml"
 req GET "/orders/1/receipt?format=pdf"

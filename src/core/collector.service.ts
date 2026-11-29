@@ -19,6 +19,9 @@ import { settled } from './thenable';
  */
 const SHUTDOWN_FLUSH_TIMEOUT = 3000;
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 @Injectable()
 export class CollectorService implements OnModuleDestroy {
   private readonly logger = new Logger(CollectorService.name);
@@ -187,13 +190,23 @@ export class CollectorService implements OnModuleDestroy {
   }
 
   /**
+   * What to tell once a buffered entry is saved. Weak, so an entry the buffer
+   * drops takes its callback with it.
+   */
+  private readonly onSaved = new WeakMap<Entry, (entryId: number) => void>();
+
+  /**
    * Collect an entry
    * Uses discriminated union pattern - the type parameter determines the expected payload type
+   *
+   * `onSaved` is called with the entry's id once it has been saved, and never
+   * for an entry that is not: one paused, sampled out, filtered or dropped.
    */
   async collect<T extends EntryType>(
     type: T,
     payload: Extract<Entry, { type: T }>['payload'],
     requestId?: string,
+    onSaved?: (entryId: number) => void,
   ): Promise<void> {
     // Skip collection if paused
     if (this.isPaused) {
@@ -231,7 +244,9 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     try {
-      this.buffer.push(this.mask(entry));
+      const masked = this.mask(entry);
+      if (onSaved) this.onSaved.set(masked, onSaved);
+      this.buffer.push(masked);
     } catch (error) {
       // Masking walks a payload the application handed us; a getter that
       // throws or a hostile `toJSON` is its failure, not a reason to reject a
@@ -473,6 +488,8 @@ export class CollectorService implements OnModuleDestroy {
       // Optimized: Apply auto-tagging in parallel instead of sequentially
       await Promise.all(savedEntries.map((entry) => this.applyAutoTagging(entry)));
 
+      this.tellSaved(entries, savedEntries);
+
       // Notify real-time subscribers (SSE, alerting) after persistence
       savedEntries.forEach((entry) => this.emit(entry));
 
@@ -497,6 +514,27 @@ export class CollectorService implements OnModuleDestroy {
       this.buffer = [...entries, ...this.buffer];
       this.enforceBufferLimit();
     }
+  }
+
+  /**
+   * Calls each saved entry's `onSaved`. A storage returns its batch in the
+   * order it was given, which is how a saved entry is matched to the one
+   * buffered; one that returns another number of entries is not matched.
+   */
+  private tellSaved(entries: Entry[], savedEntries: Entry[]): void {
+    if (savedEntries.length !== entries.length) return;
+
+    entries.forEach((entry, index) => {
+      const onSaved = this.onSaved.get(entry);
+      const id = savedEntries[index]?.id;
+      if (!onSaved || id === undefined) return;
+      this.onSaved.delete(entry);
+      try {
+        onSaved(id);
+      } catch (error) {
+        this.logger.warn(`A saved entry's callback failed: ${messageOf(error)}`);
+      }
+    });
   }
 
   /** Reported once: a callback that is wrong is wrong on every flush. */
