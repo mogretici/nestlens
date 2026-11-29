@@ -662,6 +662,63 @@ describe('CommandWatcher', () => {
       expect(JSON.stringify(stored)).not.toContain('user-8f3a');
     });
 
+    /**
+     * `capturePayload: false` turned the message off and left what its handler
+     * returned on: a raw user id in `result` (CekuApp, on the 0.21.1
+     * pre-release). The result follows the payload unless `captureResult`
+     * says otherwise.
+     */
+    it.each([
+      [{ capturePayload: false }, undefined],
+      [{ capturePayload: false, captureResult: true }, 'user-8f3a'],
+      [{ capturePayload: true, captureResult: false }, undefined],
+      [{}, 'user-8f3a'],
+    ])('with %o records the result as %s', async (settings, expected) => {
+      // Arrange
+      mockConfig.watchers = { command: { enabled: true, ...settings } };
+      const bus = createCommandBus({ execute: vi.fn().mockResolvedValue('user-8f3a') });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute({});
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).result).toBe(expected);
+    });
+
+    it('records only the size of a result with maxPayloadSize: 0', async () => {
+      // Arrange
+      mockConfig.watchers = { command: { enabled: true, maxPayloadSize: 0 } };
+      const bus = createCommandBus({ execute: vi.fn().mockResolvedValue({ userId: 'user-8f3a' }) });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute({});
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).result).toEqual({ _truncated: true, _size: expect.any(Number) });
+    });
+
+    it('masks the result by the payload terms', async () => {
+      // Arrange
+      const bus = createCommandBus({ execute: vi.fn().mockResolvedValue({ userId: 'user-8f3a' }) });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+      const masker = new DataMaskerService({ sensitiveParams: ['userId'] });
+
+      // Act
+      await bus.execute({});
+      const [, recorded] = mockCollector.collect.mock.calls[0] ?? [];
+      const stored = masker.maskPayload(recorded, ENTRY_PAYLOAD_SHAPES.command) as any;
+
+      // Assert
+      expect(stored.result).toEqual({ userId: '***REDACTED***' });
+    });
+
     it('should not capture result when captureResult is false', async () => {
       // Arrange
       mockConfig.watchers = { command: { enabled: true, captureResult: false } };

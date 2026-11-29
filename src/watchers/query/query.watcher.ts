@@ -870,15 +870,20 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   }
 
   /**
-   * The parameters as they are recorded: each value bound to a column whose
-   * name a masking term covers is masked.
+   * The parameters as they are recorded.
    *
    * Parameters are positional, so the collector's masking, which goes by
    * name, could not reach any of them — `INSERT INTO "user" ("email",
    * "password") VALUES ($1, $2)` stored the hash beside the address. The
-   * statement names the column, and that is the name matched. A MongoDB
-   * command document and a Prisma middleware's arguments have their own
-   * names, which the collector masks.
+   * statement names the column beside most placeholders, and a value bound to
+   * a column a masking term covers is masked. One no column is read beside —
+   * `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1` — is
+   * masked whenever the statement mentions a name a term covers, as is every
+   * value of such a statement that could not be read: what could not be
+   * analysed is not recorded in the clear next to a sensitive name. A
+   * statement naming nothing sensitive keeps its values. A MongoDB command
+   * document and a Prisma middleware's arguments have names of their own,
+   * which the collector masks.
    */
   private parametersOf(data: QueryData): unknown[] | undefined {
     const { parameters } = data;
@@ -886,12 +891,18 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       return parameters;
     }
 
-    const columns = cachedParameterColumns(data.query);
-    if (columns.size === 0) return parameters;
+    const read = cachedParameterColumns(data.query);
+    // An operation name, `User.create`, has no placeholders to bind.
+    if (read.complete && read.placeholders === 0) return parameters;
 
-    return parameters.map((value, index) =>
-      columns.get(index)?.some(this.isSensitiveColumn) ? this.maskReplacement : value,
-    );
+    const sensitiveStatement = read.names.some(this.isSensitiveColumn);
+    if (!sensitiveStatement && read.columns.size === 0) return parameters;
+
+    return parameters.map((value, index) => {
+      const columns = read.columns.get(index);
+      const masked = columns ? columns.some(this.isSensitiveColumn) : sensitiveStatement;
+      return masked ? this.maskReplacement : value;
+    });
   }
 
   private formatQuery(query: string): string {

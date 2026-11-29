@@ -292,11 +292,13 @@ other. NestLens says so at startup when it can read the policy:
 This Redis evicts keys without an expiry when it is full (maxmemory-policy allkeys-lru at 128 MB) …
 ```
 
-An evicted entry is gone from the dashboard, and is taken out of the indexes
-the next time the ceiling or pruning reaches it. Before 0.21.1 it was not: its
-id stayed counted for good, so the count grew with every eviction — a 128 MB
-`allkeys-lru` instance reported about 190,000 entries against
-`maxEntries: 100_000`.
+An evicted entry is gone from the dashboard, and its id is taken out of every
+structure that holds it — the sorted sets, its request's set, its family's set
+and its tags' sets, read from `entries:refs` — the next time the ceiling or
+pruning reaches it. Before 0.21.1 it was not: the id stayed counted for good,
+so a 128 MB `allkeys-lru` instance reported about 190,000 entries against
+`maxEntries: 100_000`, and its sets held 118 MB of ids of entries that no
+longer existed.
 
 Give NestLens an instance whose policy is `noeviction`, or a `volatile-*` one
 (which only evicts keys with an expiry, so never an entry) — a full instance
@@ -313,6 +315,8 @@ NestLens uses the following Redis key patterns:
 {prefix}entries:{id}           # Entry data (Hash)
 {prefix}entries:all            # All entry IDs (Sorted Set, score = id)
 {prefix}entries:type:{type}    # Entry IDs by type (Sorted Set, score = id)
+{prefix}entries:type:request:rest # Requests that are not GraphQL operations (Sorted Set)
+{prefix}entries:refs           # {id}:r, {id}:f, {id}:t — each entry's request, family and tags (Hash)
 {prefix}entries:createdAt      # Entry IDs by save time (Sorted Set), used for pruning
 {prefix}entries:request:{id}   # Entry IDs by request (Set)
 {prefix}entries:sequence       # Counter for entry IDs

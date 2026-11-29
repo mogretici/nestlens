@@ -183,17 +183,17 @@ describe('query parameters', () => {
       expect(payload.parameters).toEqual(['***REDACTED***', 1, 0]);
     });
 
-    it('leaves a value the statement names no column for as it was', async () => {
+    it('keeps a LIMIT and an OFFSET, which are row counts, in a sensitive statement', async () => {
       const payload = await record(
         { watchers: { query: true } },
         {
-          query: 'SELECT * FROM "user" WHERE lower("password") = lower($1)',
-          parameters: ['hunter2'],
+          query: 'SELECT * FROM "user" WHERE lower("password") = lower($1) LIMIT $2 OFFSET $3',
+          parameters: ['hunter2', 10, 20],
           source: 'typeorm',
         },
       );
 
-      expect(payload.parameters).toEqual(['hunter2']);
+      expect(payload.parameters).toEqual(['***REDACTED***', 10, 20]);
     });
 
     it('does not touch the parameters array the driver holds', async () => {
@@ -202,6 +202,127 @@ describe('query parameters', () => {
       await record({ watchers: { query: true } }, { query: INSERT, parameters, source: 'typeorm' });
 
       expect(parameters).toEqual(VALUES);
+    });
+  });
+
+  /**
+   * A placeholder no column is read beside, in a statement that names
+   * something a masking term covers, is masked: `crypt($1, …)` beside
+   * `"password"` was stored in the clear because the reader could not say
+   * which column `$1` went to. A statement naming nothing sensitive keeps
+   * its values, and a placeholder read beside a column follows that column.
+   */
+  describe('a placeholder no column is read beside', () => {
+    const M = '***REDACTED***';
+
+    beforeEach(() => {
+      process.env.NODE_ENV = 'development';
+    });
+
+    it.each([
+      [
+        'inside a function call',
+        `UPDATE "user" SET "password" = crypt($1, gen_salt('bf')) WHERE "id" = $2`,
+        ['hunter2', 7],
+        [M, 7],
+      ],
+      [
+        'beside a function of the column',
+        'SELECT * FROM "user" WHERE lower(password) = $1',
+        ['hunter2'],
+        [M],
+      ],
+      [
+        'compared with a function of it',
+        'SELECT * FROM "user" WHERE password = lower($1)',
+        ['hunter2'],
+        [M],
+      ],
+      ['behind a JSON key', "SELECT * FROM t WHERE data->>'password' = $1", ['hunter2'], [M]],
+      [
+        'in a row comparison',
+        'SELECT * FROM t WHERE (email, password) = ($1, $2)',
+        ['a@b.c', 'hunter2'],
+        [M, M],
+      ],
+      [
+        'in an INSERT … SELECT',
+        'INSERT INTO "user" ("email", "password") SELECT $1, $2',
+        ['a@b.c', 'hunter2'],
+        [M, M],
+      ],
+      [
+        'in an INSERT with no column list',
+        'INSERT INTO "password_resets" VALUES ($1, $2)',
+        [1, 'reset-code'],
+        [M, M],
+      ],
+      [
+        'in a CASE',
+        'SELECT CASE WHEN "kind" = $1 THEN $2 ELSE "password" END FROM t',
+        ['basic', 'hunter2'],
+        ['basic', M],
+      ],
+      [
+        'in a statement it cannot read',
+        'SELECT * FROM t WHERE "password" = $1 AND "x" = ?',
+        ['hunter2', 1],
+        [M, M],
+      ],
+    ])('is masked %s', async (_shape, query, parameters, expected) => {
+      const payload = await record(
+        { watchers: { query: true } },
+        { query, parameters, source: 'typeorm' },
+      );
+
+      expect(payload.parameters).toEqual(expected);
+    });
+
+    it.each([
+      ['a readable one', 'SELECT * FROM "orders" WHERE lower("status") = lower($1) LIMIT $2'],
+      ['one it cannot read', 'SELECT * FROM "orders" WHERE "status" = $1 AND "x" = ?'],
+    ])('keeps its value in a statement naming nothing sensitive: %s', async (_name, query) => {
+      const payload = await record(
+        { watchers: { query: true } },
+        { query, parameters: ['paid', 20], source: 'typeorm' },
+      );
+
+      expect(payload.parameters).toEqual(['paid', 20]);
+    });
+
+    it('masks every value of a statement too long to read that names a sensitive column', async () => {
+      const rows = Array.from({ length: 6_000 }, (_, row) => `($${row * 2 + 1}, $${row * 2 + 2})`);
+      const values = Array.from({ length: 12_000 }, (_, i) => `v${i}`);
+
+      const sensitive = await record(
+        { watchers: { query: true } },
+        {
+          query: `INSERT INTO "user" ("name", "password") VALUES ${rows.join(', ')}`,
+          parameters: values,
+          source: 'typeorm',
+        },
+      );
+      collector.collect.mockClear();
+      const harmless = await record(
+        { watchers: { query: true } },
+        {
+          query: `INSERT INTO "tag" ("name", "colour") VALUES ${rows.join(', ')}`,
+          parameters: values,
+          source: 'typeorm',
+        },
+      );
+
+      expect(new Set(sensitive.parameters as unknown[])).toEqual(new Set([M]));
+      expect(harmless.parameters).toEqual(values);
+    });
+
+    it("leaves a Prisma middleware's arguments, which have names of their own, to the collector", async () => {
+      const payload = await record(
+        { watchers: { query: true } },
+        { query: 'PasswordReset.create', parameters: [{ data: { userId: 1 } }], source: 'prisma' },
+      );
+
+      expect(payload.parameters).toEqual([{ data: { userId: 1 } }]);
     });
   });
 });
