@@ -4,7 +4,7 @@
  * Tests for the job watcher that monitors Bull/BullMQ queue jobs.
  * Follows AAA (Arrange-Act-Assert) pattern.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Mock, Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
@@ -647,6 +647,56 @@ describe('JobWatcher', () => {
         undefined,
       );
       expect(await (watcher as any).lastEventIdOf({})).toBe(undefined);
+    });
+
+    describe('a Redis that let a start read go unanswered', () => {
+      const queueOn = (port: number) => ({
+        name: `q-${port}`,
+        getJob: vi.fn(),
+        opts: { connection: { host: '127.0.0.1', port } },
+      });
+
+      /** Sets a queue up whose start read is still unanswered after the bound. */
+      const setUpUnanswered = async (port: number) => {
+        let settle: { resolve: (id: string) => void; reject: (error: Error) => void } | undefined;
+        vi.spyOn(watcher as any, 'lastEventIdOf').mockImplementation(
+          () =>
+            new Promise<string>((resolve, reject) => {
+              settle = { resolve, reject };
+            }),
+        );
+        const setup = watcher.setupBullMQQueue(queueOn(port));
+        await vi.advanceTimersByTimeAsync(1_000);
+        await setup;
+        // So the answer, when it comes, opens no QueueEvents against a real Redis.
+        await watcher.closeQueueEvents();
+        return settle!;
+      };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      });
+
+      it.each([
+        ['answers', (settle: Awaited<ReturnType<typeof setUpUnanswered>>) => settle.resolve('1-0')],
+        [
+          'fails the read',
+          (settle: Awaited<ReturnType<typeof setUpUnanswered>>) => settle.reject(new Error('down')),
+        ],
+      ])('is waited on again once it %s', async (_how, settleWith) => {
+        const settle = await setUpUnanswered(7001);
+        expect((watcher as any).unanswering.has('127.0.0.1:7001/0')).toBe(true);
+
+        settleWith(settle);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect((watcher as any).unanswering.size).toBe(0);
+      });
     });
 
     it('should close managed QueueEvents', async () => {

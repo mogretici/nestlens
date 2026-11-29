@@ -276,10 +276,9 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       const start = await within(startRead, this.unanswering.has(target) ? 0 : START_ID_WAIT_MS);
       if (start === TIMED_OUT) {
         this.unanswering.add(target);
-        void startRead.then(
-          () => this.unanswering.delete(target),
-          () => undefined,
-        );
+        // Settled either way, the Redis has answered: the next queue waits again.
+        const answered = (): void => void this.unanswering.delete(target);
+        void startRead.then(answered, answered);
       }
 
       const open = (lastEventId: string | undefined): void => {
