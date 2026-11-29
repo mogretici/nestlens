@@ -474,6 +474,19 @@ security: {
 }
 ```
 
+### A thrown object is described with its credentials masked
+
+An application can throw a plain object, or give an exception one as its
+`cause`, and NestLens describes it by its contents, as JSON in `message`.
+`message` is NestLens's own field, which a term masks only by its exact name,
+so the object's keys were never matched: `throw { userId: 1, password: '…' }`
+stored the password in the exception's `message`, in the failed request's
+`responseBody.error` and in a microservice message's or a gateway event's
+`error`. An object is now masked by the body and query terms — yours, and the
+defaults — before it is described:
+`{"userId":1,"password":"***REDACTED***"}`. An `Error`, and its `message`, are
+recorded as before.
+
 ### A masked value reads the same in every tab
 
 The collector recorded a masked value as `***REDACTED***`, or your

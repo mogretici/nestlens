@@ -190,6 +190,22 @@ describe('MessageWatcher', () => {
     expect(collect).not.toHaveBeenCalled();
   });
 
+  it("masks a thrown object's credentials in the failure it records", async () => {
+    const { watcher, collect } = make(true, [OrdersController]);
+    const thrown = { code: 'E_DENIED', token: 'hunter7' };
+
+    await expect(
+      firstValueFrom(
+        watcher.intercept(rpcContext(OrdersController.prototype.get, {}), {
+          handle: () => throwError(() => thrown),
+        }),
+      ),
+    ).rejects.toBe(thrown);
+    watcher.onModuleDestroy();
+
+    expect(recorded(collect).error).toBe('{"code":"E_DENIED","token":"***REDACTED***"}');
+  });
+
   it('records a failure, hands the exception on, and rethrows it unchanged', async () => {
     const recordOutsideHttp = vi.fn();
     const { watcher, collect } = make(true, [OrdersController], {

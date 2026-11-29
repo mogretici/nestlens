@@ -29,7 +29,7 @@ import {
   providerClasses,
 } from './handler-interceptor';
 import { patternText } from './message-context';
-import { describeThrown } from './thrown-value';
+import { ThrownMasking, describeThrown, thrownMaskingFor } from './thrown-value';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 
@@ -84,6 +84,7 @@ const describeClient = (
 @Injectable()
 export class WebSocketWatcher implements NestInterceptor, OnModuleDestroy, ReportsWatcherStatus {
   private readonly config: WebSocketWatcherConfig & { enabled: boolean };
+  private readonly masking: ThrownMasking;
   private readonly handlers: number;
   private readonly unbind: () => void;
 
@@ -98,6 +99,7 @@ export class WebSocketWatcher implements NestInterceptor, OnModuleDestroy, Repor
     private readonly nPlusOne?: NPlusOneDetector,
   ) {
     this.config = resolveWatcherConfig(nestlensConfig.watchers?.websocket);
+    this.masking = thrownMaskingFor(nestlensConfig);
 
     const gateways = [...providerClasses(discovery)].filter((type) =>
       Reflect.hasMetadata(GATEWAY_METADATA_KEY, type),
@@ -178,7 +180,7 @@ export class WebSocketWatcher implements NestInterceptor, OnModuleDestroy, Repor
           response:
             failed || this.config.captureResponse === false ? undefined : this.capture(response),
           status: failed ? 'failed' : 'completed',
-          error: failed ? describeThrown(failure).message : undefined,
+          error: failed ? describeThrown(failure, this.masking).message : undefined,
           duration: Date.now() - started,
           ...nPlusOneOf(this.nPlusOne, requestId),
         };

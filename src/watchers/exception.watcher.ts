@@ -16,7 +16,7 @@ import { ExceptionEntry, NestLensRequest } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { FILTER_CATCH_EXCEPTIONS_KEY } from '../core/nest-metadata-keys';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
-import { describeThrown } from './thrown-value';
+import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { currentRequestId } from '../core/request-context';
 import { capturePayload } from './capture-payload';
 import { describeMessage } from './message-context';
@@ -389,7 +389,7 @@ export class ExceptionWatcher
 
     // Described before anything is read off it: an application may throw a
     // string, a bare object or `null`, and all three reach here as-is.
-    const thrown = describeThrown(exception);
+    const thrown = describeThrown(exception, thrownMaskingFor(this.nestlensConfig));
     if (this.config.ignoreExceptions?.includes(thrown.name)) return;
 
     recordedForRequest.set(request, exception);
@@ -399,7 +399,10 @@ export class ExceptionWatcher
     // does not may still have been mapped from what the handler threw.
     const ownCause = (exception as { cause?: unknown } | null)?.cause;
     const cause = ownCause !== undefined ? ownCause : replaced;
-    const described = cause === undefined ? undefined : describeThrown(cause);
+    const described =
+      cause === undefined
+        ? undefined
+        : describeThrown(cause, thrownMaskingFor(this.nestlensConfig));
 
     const payload: ExceptionEntry['payload'] = {
       name: thrown.name,
@@ -443,7 +446,7 @@ export class ExceptionWatcher
   }
 
   private record(exception: unknown, origin: ExceptionOrigin, requestId: string | undefined): void {
-    const thrown = describeThrown(exception);
+    const thrown = describeThrown(exception, thrownMaskingFor(this.nestlensConfig));
     if (this.config.ignoreExceptions?.includes(thrown.name)) return;
 
     const payload: ExceptionEntry['payload'] = {

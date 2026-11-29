@@ -1,3 +1,8 @@
+import { createTermMatcher } from '../core/term-matcher';
+import { resolveSensitiveParams } from '../core/data-masker.service';
+import { DEFAULT_MASK_REPLACEMENT, maskReplacementOf } from '../core/mask-replacement';
+import type { NestLensConfig } from '../nestlens.config';
+
 /**
  * Describes whatever was thrown, without assuming it was an `Error`.
  *
@@ -51,10 +56,75 @@ function describeValue(value: unknown): string {
   }
 }
 
-/** A bare object rendered as its contents rather than as `[object Object]`. */
-function describeObject(value: Record<string, unknown>): string {
+/**
+ * How a thrown object's own keys are masked before it is rendered: by the body
+ * and query terms, with the replacement every other masked value gets.
+ *
+ * The rendering goes into `message`, a field NestLens owns, which a term masks
+ * only by its exact name; nothing else would ever match the keys inside it.
+ * So `throw { password }` and an exception's `{ cause: { password } }` stored
+ * the password.
+ */
+export interface ThrownMasking {
+  readonly matches: (fieldName: string) => boolean;
+  readonly replacement: string;
+}
+
+let defaultMasking: ThrownMasking | undefined;
+
+/** The built-in terms, for a caller that has no configuration to read. */
+const builtInMasking = (): ThrownMasking =>
+  (defaultMasking ??= {
+    matches: createTermMatcher(resolveSensitiveParams()),
+    replacement: DEFAULT_MASK_REPLACEMENT,
+  });
+
+const maskingByConfig = new WeakMap<object, ThrownMasking>();
+
+/** The masking a configuration asks for, built once per configuration. */
+export const thrownMaskingFor = (config: NestLensConfig | undefined): ThrownMasking => {
+  if (!config) return builtInMasking();
+
+  const known = maskingByConfig.get(config);
+  if (known) return known;
+
+  const masking: ThrownMasking = {
+    matches: createTermMatcher(
+      resolveSensitiveParams(config.security?.dataMasking?.sensitiveParams),
+    ),
+    replacement: maskReplacementOf(config.security?.dataMasking?.maskReplacement),
+  };
+  maskingByConfig.set(config, masking);
+  return masking;
+};
+
+/** A copy of a thrown value with every key a term covers masked, at any depth. */
+const maskKeys = (value: unknown, masking: ThrownMasking, seen: Set<object>): unknown => {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  // An Error, a Date and the rest render through their own `toJSON` or not at
+  // all; only plain data is walked.
+  const prototype = Object.getPrototypeOf(value) as object | null;
+  const plain = Array.isArray(value) || prototype === Object.prototype || prototype === null;
+  if (!plain) return value;
+
+  seen.add(value);
   try {
-    const json = JSON.stringify(value);
+    if (Array.isArray(value)) return value.map((item) => maskKeys(item, masking, seen));
+
+    const masked: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      masked[key] = masking.matches(key) ? masking.replacement : maskKeys(entry, masking, seen);
+    }
+    return masked;
+  } finally {
+    seen.delete(value);
+  }
+};
+
+/** A bare object rendered as its contents rather than as `[object Object]`. */
+function describeObject(value: Record<string, unknown>, masking: ThrownMasking): string {
+  try {
+    const json = JSON.stringify(maskKeys(value, masking, new Set()));
     if (json && json !== '{}') {
       return json.length > 500 ? `${json.slice(0, 500)}…` : json;
     }
@@ -79,7 +149,10 @@ const errorName = (error: Error): string => {
   return className && className !== 'Object' ? className : 'Error';
 };
 
-export function describeThrown(value: unknown): ThrownValue {
+export function describeThrown(
+  value: unknown,
+  masking: ThrownMasking = builtInMasking(),
+): ThrownValue {
   if (value instanceof Error) {
     return {
       name: errorName(value),
@@ -95,7 +168,8 @@ export function describeThrown(value: unknown): ThrownValue {
     const name = typeof value.name === 'string' ? value.name : value.constructor?.name;
     // `String({})` is `[object Object]`, which tells the reader nothing about
     // what the application threw. The shape is the only clue there is.
-    const message = typeof value.message === 'string' ? value.message : describeObject(value);
+    const message =
+      typeof value.message === 'string' ? value.message : describeObject(value, masking);
 
     return {
       name: name && name !== 'Object' ? name : 'UnknownError',

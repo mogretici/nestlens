@@ -29,7 +29,7 @@ import {
   methodsMarkedWith,
 } from './handler-interceptor';
 import { DescribedMessage, describeMessage, grpcMethodOf, patternText } from './message-context';
-import { describeThrown } from './thrown-value';
+import { ThrownMasking, describeThrown, thrownMaskingFor } from './thrown-value';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 
@@ -50,6 +50,7 @@ const DEFAULT_MAX_PAYLOAD = 64 * 1024;
 export class MessageWatcher implements NestInterceptor, OnModuleDestroy, ReportsWatcherStatus {
   private readonly config: MessageWatcherConfig & { enabled: boolean };
   private readonly handlers: number;
+  private readonly masking: ThrownMasking;
   private readonly unbind: () => void;
 
   constructor(
@@ -63,6 +64,7 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
     private readonly nPlusOne?: NPlusOneDetector,
   ) {
     this.config = resolveWatcherConfig(nestlensConfig.watchers?.message);
+    this.masking = thrownMaskingFor(nestlensConfig);
 
     // Here, not in a lifecycle hook: `connectMicroservice()` builds the
     // handlers before `onModuleInit` runs.
@@ -149,7 +151,7 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
           response:
             failed || this.config.captureResponse === false ? undefined : this.capture(response),
           status: failed ? 'failed' : 'completed',
-          error: failed ? describeThrown(failure).message : undefined,
+          error: failed ? describeThrown(failure, this.masking).message : undefined,
           duration: Date.now() - started,
           ...nPlusOneOf(this.nPlusOne, requestId),
           context: transportContext,

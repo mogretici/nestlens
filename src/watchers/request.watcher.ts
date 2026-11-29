@@ -21,7 +21,7 @@ import { currentRequestId } from '../core/request-context';
 import { NestLensRequest, RequestEntry, RequestUser } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
-import { describeThrown } from './thrown-value';
+import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
@@ -285,7 +285,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           // Anything can be thrown, including `null`. Reading `.status` off it
           // here used to take the process down from inside an RxJS error
           // handler, where nothing was left to catch it. See `describeThrown`.
-          const error = describeThrown(thrown);
+          const error = describeThrown(thrown, thrownMaskingFor(this.nestlensConfig));
 
           const duration = Date.now() - startTime;
           const memory =
