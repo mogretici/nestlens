@@ -183,6 +183,79 @@ jobs:
         run: npx vitest run
         working-directory: dashboard
 
+  # The suites that run against real drivers: Prisma 6.19 on both engines and
+  # 7, TypeORM on pg and mysql2, against Postgres 14 and 17 and MySQL 8.4.
+  # Everywhere else they skip, and what they measured is what the unit tests
+  # only describe: a query plan that ran a smuggled DELETE on Postgres 17
+  # through TypeORM's simple protocol, the Prisma engines that report a query
+  # outside its request, generated clients built with $extends.
+  real-drivers:
+    name: Real drivers (Prisma, Postgres, MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres17:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: nestlens
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres14:
+        image: postgres:14-alpine
+        env:
+          POSTGRES_PASSWORD: nestlens
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: nestlens
+          MYSQL_DATABASE: explain
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pnestlens"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          node-version: 22
+          cache: true
+
+      - name: Install root dependencies
+        run: npm ci
+
+      # Generated Prisma installs and the SQL drivers, outside the repository,
+      # and the variables the suites read.
+      - name: Build the Prisma installs and the drivers
+        run: >-
+          scripts/setup-real-drivers.sh "$RUNNER_TEMP/real-drivers"
+          postgres://postgres:nestlens@127.0.0.1:5432/postgres
+          postgres://postgres:nestlens@127.0.0.1:5433/postgres,postgres://postgres:nestlens@127.0.0.1:5432/postgres
+          mysql=mysql://root:nestlens@127.0.0.1:3306/explain
+          >> "$GITHUB_ENV"
+
+      - name: Run the real-driver suites
+        run: npx vitest run src/__tests__/watchers/query
+
   # package.json promises NestJS 9/10/11/12. Until this matrix existed the
   # promise was only ever exercised on one of those combinations, so a peer
   # range that had quietly stopped being true would have shipped unnoticed.

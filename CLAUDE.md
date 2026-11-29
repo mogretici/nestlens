@@ -396,6 +396,19 @@ it is no longer required for Apollo or Mercurius.
   database of its own, `nestlens_mongodb_test_<pid>_<time>`, and drops it
   afterwards; it is the only thing that runs Mongoose and the native driver's
   command monitoring against a server.
+- The real-driver suites (`prisma-real-*`, `explain/sql-explain-real`,
+  `explain/sql-explain-protocol-real`) skip unless their variables name
+  something: `NESTLENS_PRISMA_DIRS` (generated Prisma installs),
+  `NESTLENS_SQL_DRIVERS` (a directory with `pg` and `mysql2`),
+  `NESTLENS_POSTGRES_URLS` and `NESTLENS_MYSQL_URLS` (`mysql=<url>` or
+  `mariadb=<url>`, `,`-separated). `scripts/setup-real-drivers.sh <dir>
+  <postgres url for Prisma> <postgres urls> <mysql urls>` builds the installs
+  (Prisma 6.19 on both engines and 7, SQLite and Postgres) outside the
+  repository and prints the variables; CI's **Real drivers** job runs it
+  against Postgres 14 and 17 and MySQL 8.4 service containers and then
+  `npx vitest run src/__tests__/watchers/query`. They are what measured the
+  query-plan smuggling on Postgres 17 and which Prisma engines keep a query's
+  request; nothing else checks those against a server.
 - `npm run test:smoke` installs the **published** package into a throwaway
   project, boots a real NestJS application against it and checks the dashboard,
   an asset and the API. `--tarball <path>` runs it against a local
