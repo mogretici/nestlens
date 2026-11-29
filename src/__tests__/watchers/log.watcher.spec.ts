@@ -4,7 +4,8 @@
  * Tests for the logger that extends ConsoleLogger and collects log entries.
  * Follows AAA (Arrange-Act-Assert) pattern.
  */
-import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { ConsoleLogger } from '@nestjs/common';
 import type { Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
@@ -300,6 +301,50 @@ describe('NestLensLogger', () => {
         'log',
         expect.objectContaining({ level: 'fatal', message: 'Out of memory', context: 'Main' }),
       );
+    });
+
+    describe('on NestJS 9, whose ConsoleLogger has no fatal', () => {
+      const fatalOf = Object.getOwnPropertyDescriptor(ConsoleLogger.prototype, 'fatal');
+
+      /** ConsoleLogger as Nest 9 ships it: no `fatal`, and no `fatal` level to enable. */
+      const asNest9 = (instance: NestLensLogger): void => {
+        delete (ConsoleLogger.prototype as Partial<ConsoleLogger>).fatal;
+        // Nest 9's `isLevelEnabled`: the level is one of those set.
+        const { options } = instance as unknown as { options: { logLevels?: string[] } };
+        vi.spyOn(instance, 'isLevelEnabled').mockImplementation(
+          (level) =>
+            level !== 'fatal' &&
+            (options.logLevels ?? ['log', 'error', 'warn', 'debug', 'verbose']).includes(level),
+        );
+      };
+
+      afterEach(() => {
+        if (fatalOf) Object.defineProperty(ConsoleLogger.prototype, 'fatal', fatalOf);
+      });
+
+      it('prints a fatal line as an error and records it', async () => {
+        logger = await createLogger(mockConfig);
+        asNest9(logger);
+        const error = vi.spyOn(ConsoleLogger.prototype, 'error');
+
+        expect(() => logger.fatal('Out of memory', 'Main')).not.toThrow();
+
+        expect(error).toHaveBeenCalledWith('Out of memory', 'Main');
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'log',
+          expect.objectContaining({ level: 'fatal', message: 'Out of memory', context: 'Main' }),
+        );
+      });
+
+      it('records nothing when errors are switched off, as nothing was printed', async () => {
+        logger = await createLogger(mockConfig);
+        asNest9(logger);
+        logger.setLogLevels(['log']);
+
+        logger.fatal('Out of memory');
+
+        expect(mockCollector.collect).not.toHaveBeenCalled();
+      });
     });
 
     it('records nothing at a level the application switched off, as nothing was printed', async () => {

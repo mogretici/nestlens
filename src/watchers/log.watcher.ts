@@ -283,14 +283,28 @@ export class NestLensLogger
   fatal(message: string, context?: string): void;
   fatal(message: string, ...optionalParams: unknown[]): void;
   fatal(message: string, ...optionalParams: unknown[]): void {
-    super.fatal(message, ...optionalParams);
-    this.collectLog('fatal', message, optionalParams);
+    const fatal = (ConsoleLogger.prototype as Partial<Pick<ConsoleLogger, 'fatal'>>).fatal;
+    if (fatal) {
+      fatal.call(this, message, ...optionalParams);
+      this.collectLog('fatal', message, optionalParams);
+      return;
+    }
+
+    // NestJS 9's ConsoleLogger has no `fatal`, nor a level of that name to
+    // enable: the line is printed as an error, so the error level decides.
+    super.error(message, ...optionalParams);
+    this.collectLog('fatal', message, optionalParams, 'error');
   }
 
   /** What was printed is what is recorded: a level the application switched off is neither. */
-  private collectLog(level: LogLevelName, message: unknown, optionalParams: unknown[]): void {
+  private collectLog(
+    level: LogLevelName,
+    message: unknown,
+    optionalParams: unknown[],
+    printedAs: LogLevelName = level,
+  ): void {
     this.called = true;
-    if (!this.isLevelEnabled(level)) return;
+    if (!this.isLevelEnabled(printedAs)) return;
 
     this.recorder.recordNestCall(level, message, optionalParams);
   }
