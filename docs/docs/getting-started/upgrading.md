@@ -359,6 +359,15 @@ database is MongoDB used to see `watchers.query` in the startup warning as
 was created without `monitorCommands`, with the option to pass. Add it to
 record the commands, or switch the watcher off with `watchers: { query: false }`.
 
+### `/api/stats` names every entry type
+
+`byType` in `GET …/api/stats` and `GET …/api/storage/stats` counted only the types
+a store held, so a type with no entries — every request pruned, a
+`failures-only` preset that kept none, a fresh store — had no key at all, and
+`byType.request` read `undefined`. Every backend, memory, SQLite and Redis,
+now answers with all of them, and `0` where there are none. A script that
+treated a missing key as "not counted" sees `0` instead.
+
 ### A request whose handler threw keeps the status it answered with
 
 A request entry recorded on a thrown exception took the thrown value's status
