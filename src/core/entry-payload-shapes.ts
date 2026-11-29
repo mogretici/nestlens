@@ -99,6 +99,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     session: 'content',
     tags: 'owned',
     isGraphQL: 'owned',
+    failed: 'owned',
     // NestLens's own finding: a statement with every value taken out.
     nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
     // NestLens's own link: the id of the entry a replay was sent from.

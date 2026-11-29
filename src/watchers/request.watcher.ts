@@ -36,6 +36,46 @@ const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
 export { REQUEST_ID_HEADER };
 
+/** How long a failed request's answer is waited for before the thrown status is recorded. */
+const ANSWER_WAIT_MS = 5000;
+
+interface Answerable {
+  statusCode?: number;
+  writableEnded?: boolean;
+  raw?: Answerable;
+  once?(event: 'finish' | 'close', listener: () => void): unknown;
+}
+
+/**
+ * The status a response went out with, once it has; `fallback` when it does
+ * not finish within {@link ANSWER_WAIT_MS}. Express hands the response
+ * itself, Fastify a reply over it (`raw`).
+ */
+const answeredStatus = (response: unknown, fallback: number): Promise<number> => {
+  const reply = response as Answerable | undefined;
+  const raw = reply?.raw ?? reply;
+  const read = (): number => {
+    const status = raw?.statusCode ?? reply?.statusCode;
+    return typeof status === 'number' && status > 0 ? status : fallback;
+  };
+  if (!raw?.once) return Promise.resolve(fallback);
+  if (raw.writableEnded) return Promise.resolve(read());
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = (status: number): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(status);
+    };
+    const timer = setTimeout(() => settle(fallback), ANSWER_WAIT_MS);
+    timer.unref?.();
+    raw.once?.('finish', () => settle(read()));
+    raw.once?.('close', () => settle(read()));
+  });
+};
+
 @Injectable()
 export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
   private readonly config: RequestWatcherConfig;
@@ -213,6 +253,12 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           const memory =
             startMemory === undefined ? undefined : process.memoryUsage().heapUsed - startMemory;
 
+          // The status the application answered with, once its exception
+          // filter has: the error path runs before any filter, and the
+          // thrown value's status is not always the answer — a catch-all
+          // filter of the application's can turn any exception into a 422.
+          const statusCode = await answeredStatus(response, error.status ?? 500);
+
           // Capture response headers (Telescope-like)
           const responseHeaders = this.captureResponseHeaders(response);
 
@@ -229,7 +275,11 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             body,
             ip: this.getClientIp(request),
             userAgent: request.headers['user-agent'],
-            statusCode: error.status ?? 500,
+            statusCode,
+            // The handler threw something it did not mean as an answer: not
+            // an HttpException below 500. A failure however the response
+            // reads, which is what `failures-only` keeps.
+            ...((error.status ?? 500) >= 500 ? { failed: true } : {}),
             responseBody: markStructure(
               { error: error.message, name: error.name },
               FAILED_RESPONSE,

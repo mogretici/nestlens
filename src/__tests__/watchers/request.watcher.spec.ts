@@ -667,17 +667,19 @@ describe('RequestWatcher', () => {
         // Expected
       }
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'request',
-        expect.objectContaining({
-          statusCode: 500,
-          responseBody: expect.objectContaining({
-            error: 'Internal Server Error',
-            name: 'Error',
+      // Assert — recorded once the response's status is read, a tick later
+      await vi.waitFor(() =>
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'request',
+          expect.objectContaining({
+            statusCode: 500,
+            responseBody: expect.objectContaining({
+              error: 'Internal Server Error',
+              name: 'Error',
+            }),
           }),
-        }),
-        expect.any(String),
+          expect.any(String),
+        ),
       );
     });
 
@@ -696,13 +698,15 @@ describe('RequestWatcher', () => {
         // Expected
       }
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'request',
-        expect.objectContaining({
-          statusCode: 500,
-        }),
-        expect.any(String),
+      // Assert — recorded once the response's status is read, a tick later
+      await vi.waitFor(() =>
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'request',
+          expect.objectContaining({
+            statusCode: 500,
+          }),
+          expect.any(String),
+        ),
       );
     });
   });

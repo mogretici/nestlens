@@ -152,6 +152,11 @@ export class TagService {
       tags.push(N_PLUS_ONE_TAG);
     }
 
+    // The handler threw, though the application's filter answered below 500
+    if (payload.failed === true && !tags.includes('ERROR')) {
+      tags.push('ERROR');
+    }
+
     // Sent again from the dashboard by request replay, not by a client.
     if (typeof payload.replayOf === 'number') {
       tags.push(REPLAY_TAG);

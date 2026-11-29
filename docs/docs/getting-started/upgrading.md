@@ -244,6 +244,17 @@ database is MongoDB used to see `watchers.query` in the startup warning as
 was created without `monitorCommands`, with the option to pass. Add it to
 record the commands, or switch the watcher off with `watchers: { query: false }`.
 
+### A request whose handler threw keeps the status it answered with
+
+A request entry recorded on a thrown exception took the thrown value's status
+(`error.status`, or 500), because the request watcher sees the exception before
+any filter does. An application's own catch-all filter that answered 422 had
+the request stored as 500. The entry now has the status the response went out
+with, and `failed: true` when the handler threw anything but an `HttpException`
+below 500. `failures-only` keeps such a request whatever status your filter
+chose, and the entry is tagged `ERROR`. A `filter` that read `statusCode` on a
+failed request now reads what was answered.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

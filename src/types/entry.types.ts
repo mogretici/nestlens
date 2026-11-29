@@ -110,6 +110,12 @@ export interface RequestEntry extends BaseEntry {
      */
     isGraphQL?: boolean;
     /**
+     * The handler threw something other than an HttpException below 500,
+     * whatever status the application's exception filter answered with.
+     * Absent otherwise.
+     */
+    failed?: boolean;
+    /**
      * The statements this request ran as an N+1, when the query watcher found
      * any. Absent otherwise. Each run of them is tagged `N+1`.
      */
