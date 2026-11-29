@@ -249,6 +249,35 @@ describe.skipIf(!REDIS_URL)('setupBullMQQueue through a Redis that blips', () =>
     );
   });
 
+  // Called while setupBullMQQueue() itself is still waiting its second for
+  // Redis's answer, not after: the close was read after that wait, and missed.
+  it('does not open a QueueEvents when the caller closed them during setup', async () => {
+    const target = new URL(withDatabase(REDIS_URL as string, 13));
+    const proxy = await slowProxy(target, 1_500);
+    closers.push(() => new Promise<void>((resolve) => proxy.server.close(() => resolve())));
+    const queue = new Queue('closed-during-setup', {
+      connection: { host: '127.0.0.1', port: proxy.port, db: 13 },
+      prefix: PREFIX,
+    });
+    closers.push(async () => {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    });
+    const { watcher } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+
+    const setup = watcher.setupBullMQQueue(queue);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await watcher.closeQueueEvents();
+    await setup;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    expect((watcher as unknown as { managedQueueEvents: unknown[] }).managedQueueEvents).toEqual(
+      [],
+    );
+    expect(watcher.watcherStatus().reason).not.toContain('closed-during-setup');
+  });
+
   // closeQueueEvents() is the caller's to call; a QueueEvents still waiting
   // for Redis's answer was opened after it all the same.
   it('does not open a QueueEvents after the caller closed them', async () => {

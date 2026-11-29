@@ -234,6 +234,10 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     const name = queueName || queue.name || 'unknown';
     const managed: ManagedQueue = { name, state: 'connecting' };
     this.bullmqQueues.push(managed);
+    // Read now, before anything is awaited: closing — the module, or the
+    // caller's own closeQueueEvents() — at any point from here on means this
+    // QueueEvents is not to be opened.
+    const generation = this.closeGeneration;
 
     try {
       const { QueueEvents } = require('bullmq') as {
@@ -246,12 +250,10 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       const startRead = this.lastEventIdOf(queue);
       const start = await within(startRead, START_ID_WAIT_MS);
 
-      // Closing — the module, or the caller's own closeQueueEvents() — while
-      // the read is still out means this QueueEvents is not to be opened.
-      const generation = this.closeGeneration;
       const open = (lastEventId: string | undefined): void => {
         if (this.closed || this.closeGeneration !== generation) {
-          this.bullmqQueues.splice(this.bullmqQueues.indexOf(managed), 1);
+          const index = this.bullmqQueues.indexOf(managed);
+          if (index >= 0) this.bullmqQueues.splice(index, 1);
           return;
         }
         this.openQueueEvents(QueueEvents, queue, name, managed, lastEventId);
