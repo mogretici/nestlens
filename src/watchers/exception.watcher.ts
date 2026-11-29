@@ -163,12 +163,21 @@ export class ExceptionWatcher
   }
 
   onModuleInit(): void {
-    this.routedFilters = [...this.applicationConfig.getGlobalFilters()];
+    this.routedFilters = [...this.globalFilters()];
+  }
+
+  /**
+   * Nest's global filters. A standalone application context has none, and on
+   * NestJS 9 no `ApplicationConfig` either: the token is provided as
+   * `undefined`, and reading the list off it stopped the context starting.
+   */
+  private globalFilters(): readonly ExceptionFilter[] {
+    return this.applicationConfig?.getGlobalFilters() ?? [];
   }
 
   /** The global filters Nest tries before this one, nearest first. */
   private filtersAhead(): { name: string; catches: ExceptionType[] }[] {
-    const globals = this.routedFilters ?? this.applicationConfig.getGlobalFilters();
+    const globals = this.routedFilters ?? this.globalFilters();
     const own = globals.findIndex((filter) => filter instanceof ExceptionWatcher);
     if (own < 0) return [];
 
