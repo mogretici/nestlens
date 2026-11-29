@@ -130,7 +130,12 @@ export const wrapMethodPreservingShape = <T extends AnyMethod, C = undefined>(
  * round wraps the last: one call, one entry per layer.
  */
 export class WrappedMethods {
-  private readonly originals = new Map<string, unknown>();
+  /**
+   * What each method was before, as found: its own property's descriptor, or
+   * `undefined` for one the object inherited — from its class, as a Nest
+   * service's methods are.
+   */
+  private readonly originals = new Map<string, PropertyDescriptor | undefined>();
 
   constructor(private readonly target: Record<string, unknown> | undefined) {}
 
@@ -146,17 +151,24 @@ export class WrappedMethods {
     const existing = this.target[name];
     if (typeof existing !== 'function') return false;
 
-    this.originals.set(name, existing);
+    this.originals.set(name, Object.getOwnPropertyDescriptor(this.target, name));
     this.target[name] = build((existing as AnyMethod).bind(this.target) as AnyMethod);
     return true;
   }
 
-  /** Puts every replaced method back. */
+  /**
+   * Puts every replaced method back as it was found: an own method as the
+   * same own property, an inherited one by taking the wrapper off, so the
+   * object follows its class again. Writing an inherited original back on
+   * the object left an own copy that a method replaced on the class later —
+   * a spy, a patch, a reload — never reached.
+   */
   restore(): void {
     if (!this.target) return;
 
-    for (const [name, original] of this.originals) {
-      this.target[name] = original;
+    for (const [name, descriptor] of this.originals) {
+      if (descriptor) Object.defineProperty(this.target, name, descriptor);
+      else delete this.target[name];
     }
     this.originals.clear();
   }
