@@ -1,6 +1,6 @@
 import { Entry, EntryType } from './types';
 import { NestLensConfig } from './nestlens.config';
-import { rateKeeps } from './core/sampling';
+import { DEFAULT_ALWAYS, rateKeeps } from './core/sampling';
 import { isThenable } from './core/thenable';
 
 /**
@@ -86,6 +86,12 @@ const PRESETS: Record<NestLensPreset, NestLensConfig> = {
  * the preset kept no request that worked, so the setting did nothing. Now the
  * rate means what it means without a preset — one request in twenty, whole —
  * and the failures are kept on top.
+ *
+ * The rate is asked here only about the types `always` names, which the
+ * sampler passed without asking it. Every other type the sampler has already
+ * decided, and an entry no request owns is decided by a coin flip: asked
+ * again, it flipped a second one, and a rate of 0.05 kept one cron job in four
+ * hundred.
  */
 export const applyPreset = (config: NestLensConfig): NestLensConfig => {
   if (!config.preset) return config;
@@ -93,9 +99,11 @@ export const applyPreset = (config: NestLensConfig): NestLensConfig => {
   const preset = PRESETS[config.preset];
   const sampling = { ...preset.sampling, ...config.sampling };
   const sampled = rateKeeps(sampling.rate ?? 1);
+  const always = new Set<EntryType>(sampling.always ?? DEFAULT_ALWAYS);
   const own = config.filter;
 
-  const kept = (entry: Entry): boolean => (sampled?.(entry) ?? true) || isFailure(entry);
+  const kept = (entry: Entry): boolean =>
+    !always.has(entry.type) || (sampled?.(entry) ?? true) || isFailure(entry);
   const filter = own
     ? (entry: Entry): boolean | Promise<boolean> => {
         if (!kept(entry)) return false;
