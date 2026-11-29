@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NestLens is a Laravel Telescope-inspired debugging and monitoring tool for NestJS. It provides real-time tracking of requests, queries, exceptions, jobs and more — 19 watchers in all, one per entry type in `ENTRY_TYPES` — through a web dashboard.
+NestLens is a Laravel Telescope-inspired debugging and monitoring tool for NestJS. It provides real-time tracking of requests, queries, exceptions, jobs and more — 21 watchers in all, one per entry type in `ENTRY_TYPES` — through a web dashboard.
 
 ## Commands
 
@@ -212,12 +212,14 @@ workflow, `sync-versions` and `.releaserc.json`.
 
 ### Watchers (`src/watchers/`)
 Each watcher monitors a specific aspect of the application:
-- **Request/Exception/Log/Query** - Core watchers (enabled by default)
+- **Request/Exception/Log/Query** - Core watchers (enabled by default); the
+  query watcher records TypeORM, Prisma and MongoDB (Mongoose, the native driver)
 - **GraphQL** (`graphql/`) - Multi-file module with N+1 detection, subscription tracking
 - **Job/Schedule/Event/Batch** - Background task watchers
 - **Cache/Redis/Model** - Data layer watchers
 - **HttpClient/Mail/Notification** - External communication watchers
 - **Command/Gate/View/Dump** - Utility watchers
+- **Message/WebSocket** - Microservice message and WebSocket gateway handlers
 
 Watchers create `Entry` objects via CollectorService. Entry types are defined in `src/types/`.
 
@@ -383,6 +385,12 @@ it is no longer required for Apollo or Mercurius.
   are safe against a Redis holding something else — but they are the only thing
   that exercises `redis.storage.ts`, and running without them leaves a
   supported backend measured only by its unit tests.
+- The MongoDB suite (`mongodb-real.integration.spec.ts`) is skipped unless
+  `MONGODB_URL` is set (CI runs a `mongo:7` service). Locally:
+  `MONGODB_URL=mongodb://127.0.0.1:27017 npm test`. Each run works in a
+  database of its own, `nestlens_mongodb_test_<pid>_<time>`, and drops it
+  afterwards; it is the only thing that runs Mongoose and the native driver's
+  command monitoring against a server.
 - `npm run test:smoke` installs the **published** package into a throwaway
   project, boots a real NestJS application against it and checks the dashboard,
   an asset and the API. `--tarball <path>` runs it against a local
