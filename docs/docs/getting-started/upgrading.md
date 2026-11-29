@@ -366,7 +366,8 @@ A request entry recorded on a thrown exception took the thrown value's status
 any filter does. An application's own catch-all filter that answered 422 had
 the request stored as 500. The entry now has the status the response went out
 with, and `failed: true` when the handler threw anything but an `HttpException`
-below 500. `failures-only` keeps such a request whatever status your filter
+below 500 — an error that only carries a 4xx `status`, such as an `AxiosError`
+for an upstream's 404, is not the handler's answer and counts. `failures-only` keeps such a request whatever status your filter
 chose, and the entry is tagged `ERROR`. A `filter` that read `statusCode` on a
 failed request now reads what was answered.
 

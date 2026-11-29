@@ -75,6 +75,13 @@ class ShopController {
     throw new BadRequestException('sku is required');
   }
 
+  @Get('upstream')
+  upstream(): never {
+    // What an AxiosError looks like to a filter: an Error carrying the
+    // upstream's status. Not an HttpException: the handler did not answer.
+    throw Object.assign(new Error('Request failed with status code 404'), { status: 404 });
+  }
+
   @Get('piped/:sku')
   piped(@Param('sku', RefusingPipe) sku: string): string {
     return sku;
@@ -122,6 +129,13 @@ describe('failures-only under an application catch-all filter', () => {
     await request(app.getHttpServer()).get('/shop/piped/42').expect(422);
 
     const [entry] = await kept('/shop/piped/42');
+    expect(entry?.payload).toMatchObject({ statusCode: 422, failed: true });
+  });
+
+  it('keeps a request that threw an error carrying a 4xx status, which is not an HttpException', async () => {
+    await request(app.getHttpServer()).get('/shop/upstream').expect(422);
+
+    const [entry] = await kept('/shop/upstream');
     expect(entry?.payload).toMatchObject({ statusCode: 422, failed: true });
   });
 

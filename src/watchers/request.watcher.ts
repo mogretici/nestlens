@@ -1,6 +1,7 @@
 import {
   CallHandler,
   ExecutionContext,
+  HttpException,
   Inject,
   Injectable,
   NestInterceptor,
@@ -36,6 +37,22 @@ import { ReplayService } from '../core/replay/replay.service';
 const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
 export { REQUEST_ID_HEADER };
+
+/**
+ * Whether a handler's throw is a failure: anything but an `HttpException` below
+ * 500. Recognised by its methods as well as its class, as a host may load a
+ * second copy of `@nestjs/common` whose class is not this one.
+ */
+const isFailure = (thrown: unknown): boolean => {
+  const exception = thrown as Partial<Pick<HttpException, 'getStatus' | 'getResponse'>> | null;
+  const isHttpException =
+    thrown instanceof HttpException ||
+    (typeof exception?.getStatus === 'function' && typeof exception.getResponse === 'function');
+  if (!isHttpException) return true;
+
+  const status = (exception as Pick<HttpException, 'getStatus'>).getStatus();
+  return typeof status !== 'number' || status >= 500;
+};
 
 /** How long a failed request's answer is waited for before the thrown status is recorded. */
 const ANSWER_WAIT_MS = 5000;
@@ -309,8 +326,10 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
               statusCode,
               // The handler threw something it did not mean as an answer: not
               // an HttpException below 500. A failure however the response
-              // reads, which is what `failures-only` keeps.
-              ...((error.status ?? 500) >= 500 ? { failed: true } : {}),
+              // reads, which is what `failures-only` keeps. An error merely
+              // carrying a 4xx `status` — an AxiosError for the upstream's
+              // 404 — is not the handler's answer, and counts.
+              ...(isFailure(thrown) ? { failed: true } : {}),
               responseBody: markStructure(
                 { error: error.message, name: error.name },
                 FAILED_RESPONSE,
