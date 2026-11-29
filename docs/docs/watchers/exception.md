@@ -69,6 +69,11 @@ interface ExceptionEntry {
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
     context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
+    cause?: {                     // What it replaced: the handler's error, mapped
+      name: string;               // to this one before the filter, or its own cause
+      message: string;
+      stack?: string;
+    };
     request?: {                   // The request that threw
       method: string;
       url: string;
@@ -279,7 +284,15 @@ answer and NestLens does not have to win that contest to see it:
   it: an exception thrown before a handler runs — by a guard, a middleware, or
   for a route that does not exist — when no filter of yours took it first.
 
-Each exception is recorded once per request, wherever it was seen first.
+A request gets **one** exception entry: the exception its answer was made
+from. An interceptor of yours that maps errors — Nest's documentation turns
+them into a `BadGatewayException` with `catchError` — may sit outside the
+request watcher, which then sees the handler's error while the filter is handed
+the mapped one. The entry is the mapped one, the exception the client was
+answered with, and the original is its `cause`, shown under **Caused By**. An
+exception that carries a `cause` of its own (`new BadGatewayException('…',
+{ cause: error })`) records that instead. With no NestLens filter reached, the
+entry is what the request watcher saw, recorded once the answer is out.
 
 NestLens's filter **never decides the answer**. When Nest hands it an exception,
 it records it and passes it to the filter Nest would have chosen had NestLens

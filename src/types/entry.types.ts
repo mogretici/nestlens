@@ -154,6 +154,13 @@ export interface ExceptionEntry extends BaseEntry {
     stack?: string;
     code?: string | number;
     context?: string;
+    /**
+     * What this exception replaced, when something between the handler and
+     * the filter mapped one error to another — an interceptor's
+     * `catchError(() => throwError(() => new BadGatewayException()))` — or its
+     * own `cause`. The entry is the exception the client was answered with.
+     */
+    cause?: { name: string; message: string; stack?: string };
     request?: {
       method: string;
       url: string;

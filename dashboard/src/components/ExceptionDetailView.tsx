@@ -79,6 +79,16 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
                 </span>
               }
             />
+            {payload.cause && (
+              <DetailRow
+                label="Caused By"
+                value={
+                  <span className="font-mono text-sm">
+                    {`${payload.cause.name}: ${payload.cause.message}`}
+                  </span>
+                }
+              />
+            )}
             {payload.code !== undefined && (
               <DetailRow
                 label="Error Code"

@@ -42,12 +42,15 @@ const ORIGIN_DATA_BYTES = 64 * 1024;
 const recordedMessages = new WeakSet<object>();
 
 /**
- * The exception recorded for each HTTP request, by whichever of the request
- * watcher and this filter saw it first. The request watcher sees what a
- * handler or a pipe threw before any filter runs; this filter may then be
- * handed the same exception, and records it only if it is another one.
+ * The exception recorded for each HTTP request: one entry per request.
  */
 const recordedForRequest = new WeakMap<object, unknown>();
+
+/**
+ * What the request watcher saw a handler, an interceptor or a pipe throw,
+ * before any filter ran, and that is not recorded yet. See `noteHttp`.
+ */
+const notedForRequest = new WeakMap<object, unknown>();
 
 /**
  * For a transport whose context is not an object — `undefined`, a string —
@@ -327,17 +330,51 @@ export class ExceptionWatcher
   }
 
   /**
-   * Records an exception an HTTP request ended in, once per request.
+   * Notes what a handler, an interceptor or a pipe threw, before any filter
+   * runs. Called by the request watcher.
    *
-   * Called by the request watcher with what a handler or a pipe threw, before
-   * any filter runs, and by this filter with what reaches it. The first is
-   * what records an exception when the application's own filter is tried
-   * ahead of this one and takes it; a guard's or a middleware's exception
-   * reaches no interceptor, and is recorded only when it reaches this filter.
+   * Noted, not recorded: an interceptor of the application's that wraps the
+   * request watcher may map it to another exception — Nest's documentation
+   * turns errors into a `BadGatewayException` — and the filter is then handed
+   * that one, which is what the client is answered with. Recording both put
+   * two entries on one request. The filter records the exception it is handed
+   * with this one as its cause; if no filter of NestLens's is reached, the
+   * request watcher records this one once the answer is out
+   * ({@link settleHttp}).
+   */
+  noteHttp(exception: unknown, request: NestLensRequest): void {
+    if (!this.config.enabled || recordedForRequest.has(request)) return;
+    notedForRequest.set(request, exception);
+  }
+
+  /**
+   * Records the exception the request watcher noted, if no filter of NestLens's
+   * recorded one for this request — an application filter tried first took
+   * it. Called once the request's answer is out.
+   */
+  settleHttp(request: NestLensRequest): void {
+    if (!notedForRequest.has(request)) return;
+
+    const noted = notedForRequest.get(request);
+    notedForRequest.delete(request);
+    this.recordHttpOnce(noted, request, undefined);
+  }
+
+  /**
+   * Records an exception an HTTP request ended in: the one this filter is
+   * handed, which is what the client is answered with. Once per request —
+   * whatever the request watcher noted becomes its cause when it is another
+   * exception. A guard's or a middleware's exception reaches no interceptor,
+   * and is recorded only when it reaches this filter.
    */
   recordHttp(exception: unknown, request: NestLensRequest): void {
-    if (!this.config.enabled) return;
-    if (recordedForRequest.has(request) && recordedForRequest.get(request) === exception) return;
+    const noted = notedForRequest.get(request);
+    notedForRequest.delete(request);
+    this.recordHttpOnce(exception, request, noted === exception ? undefined : noted);
+  }
+
+  private recordHttpOnce(exception: unknown, request: NestLensRequest, replaced: unknown): void {
+    if (!this.config.enabled || recordedForRequest.has(request)) return;
 
     // Skip NestLens's own traffic — dashboard, API and event stream.
     if (
@@ -358,12 +395,21 @@ export class ExceptionWatcher
     recordedForRequest.set(request, exception);
     const requestId = request.nestlensRequestId;
 
+    // An exception that names its own cause says what it replaced; one that
+    // does not may still have been mapped from what the handler threw.
+    const ownCause = (exception as { cause?: unknown } | null)?.cause;
+    const cause = ownCause !== undefined ? ownCause : replaced;
+    const described = cause === undefined ? undefined : describeThrown(cause);
+
     const payload: ExceptionEntry['payload'] = {
       name: thrown.name,
       message: thrown.message,
       stack: thrown.stack,
       code: this.getExceptionCode(exception),
       context: 'HTTP',
+      ...(described
+        ? { cause: { name: described.name, message: described.message, stack: described.stack } }
+        : {}),
       request: {
         method: request?.method,
         url: request?.originalUrl || request?.url,

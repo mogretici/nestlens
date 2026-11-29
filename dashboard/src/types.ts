@@ -199,6 +199,12 @@ export interface ExceptionPayload {
   stack?: string;
   code?: string | number;
   context?: string;
+  /** What this exception replaced: the handler's error, mapped to this one before the filter. */
+  cause?: {
+    name: string;
+    message: string;
+    stack?: string;
+  };
   request?: {
     method: string;
     url: string;

@@ -516,9 +516,15 @@ Nest gives an exception to one global filter, the last registered whose
   installed.**
 - A catch-all passed to `app.useGlobalFilters()`, or provided in a module
   imported after `NestLensModule`, is tried first and took every exception,
-  so none was recorded. The request watcher now records what a handler, an
-  interceptor or a pipe throws before any filter runs, once per request, so
-  these are recorded too.
+  so none was recorded. The request watcher now notes what a handler, an
+  interceptor or a pipe throws before any filter runs, so these are recorded
+  too.
+
+A request gets one exception entry, as in 0.20.3: the exception its answer was
+made from. When an interceptor of yours maps the handler's error to another —
+`catchError(() => throwError(() => new BadGatewayException()))` — the entry is
+the mapped one, with the original in its new `cause` field, shown under
+**Caused By**.
 
 What is thrown before a handler runs — by a guard or a middleware, or for a
 route that does not exist — reaches no interceptor, and is recorded only when

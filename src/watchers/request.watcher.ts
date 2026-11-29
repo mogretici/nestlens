@@ -262,7 +262,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
         error: async (thrown) => {
           // Before any filter runs: the application's own may be tried ahead
           // of NestLens's and take the exception, which then reaches no other.
-          this.exceptions?.recordHttp(thrown, request);
+          this.exceptions?.noteHttp(thrown, request);
 
           const nPlusOne = this.nPlusOneOf(requestId);
           // Anything can be thrown, including `null`. Reading `.status` off it
@@ -286,6 +286,9 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           );
           try {
             const statusCode = await answer.status;
+            // The answer is out, so a filter of NestLens's has run if it was
+            // going to: what it did not record, the noted exception is.
+            this.exceptions?.settleHttp(request);
 
             // Capture response headers (Telescope-like)
             const responseHeaders = this.captureResponseHeaders(response);
