@@ -85,7 +85,12 @@ npm run benchmark:sanitizer # GraphQL sanitizer and the response size probe
 ```
 
 `benchmark:load` prints an `entries` column on purpose: a configuration that
-recorded nothing once looked like the fastest one on the table.
+recorded nothing once looked like the fastest one on the table. It drives three
+routes: `GET /ping`, `POST /order` with a 2.5 KB body, and `GET /work`, which
+does what a handler usually does besides answering — five lookups in SQLite
+(an N+1, so the query watcher fingerprints, counts and tags), an outgoing
+`fetch` and a log line. The `defaults + http client` case records all three;
+`GET /work` is where the per-query, per-call and per-line costs show.
 
 To profile, run the benchmark server on its own and point Node at it:
 ```bash
