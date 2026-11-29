@@ -349,6 +349,22 @@ the upgrade. A notification's recipient is still shortened to its first
 character (`a***@example.com`), which shows whom it went to rather than hiding
 a value.
 
+### Leave out an outgoing call by its path
+
+`watchers.httpClient.ignorePaths` leaves out a call whose URL's path starts
+with one of its entries, on any host, the query string aside — the request
+watcher's `ignorePaths`, for outgoing calls. A health check a search engine or
+a sidecar is polled with every few seconds no longer buries the calls to the
+same host that matter:
+
+```typescript
+watchers: {
+  httpClient: { enabled: true, ignorePaths: ['/health'] },
+}
+```
+
+`ignoreHosts` leaves out every call to a host; nothing changes for it.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

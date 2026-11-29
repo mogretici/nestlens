@@ -115,6 +115,15 @@ const hostnameOf = (url: string): string | undefined => {
   }
 };
 
+/** A URL's path, without its query string or fragment, relative or not. */
+const pathnameOf = (url: string): string => {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url.split(/[?#]/, 1)[0];
+  }
+};
+
 const contentTypeOf = (headers: Record<string, unknown> | undefined): string | undefined => {
   for (const [name, value] of Object.entries(headers ?? {})) {
     if (name.toLowerCase() === 'content-type' && typeof value === 'string') return value;
@@ -303,7 +312,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   }
 
   private acceptsChannelCall(method: string, url: string): boolean | RedirectListener {
-    if (isNestLensApi(url) || this.isIgnoredHost(hostnameOf(url))) return false;
+    if (isNestLensApi(url) || this.isIgnored(url)) return false;
     // An OpenTelemetry exporter sending its batch: telemetry, not the application's call.
     if (this.tracingSuppressed?.()) return false;
 
@@ -386,10 +395,18 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     release(claim);
   }
 
-  private isIgnoredHost(hostname: string | undefined): boolean {
-    return (
-      hostname !== undefined && this.config.ignoreHosts?.some((h) => hostname.includes(h)) === true
-    );
+  /** Whether `ignoreHosts` or `ignorePaths` leaves this call out. */
+  private isIgnored(url: string): boolean {
+    const hostname = hostnameOf(url);
+    if (hostname !== undefined && this.config.ignoreHosts?.some((h) => hostname.includes(h))) {
+      return true;
+    }
+
+    const ignoredPaths = this.config.ignorePaths;
+    if (!ignoredPaths?.length) return false;
+
+    const path = pathnameOf(url);
+    return ignoredPaths.some((prefix) => path.startsWith(prefix));
   }
 
   /**
@@ -533,7 +550,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       path = call.url;
     }
 
-    if (this.isIgnoredHost(hostname)) {
+    if (this.isIgnored(call.url)) {
       return;
     }
 

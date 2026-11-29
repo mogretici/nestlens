@@ -440,6 +440,32 @@ describe('HttpClientWatcher', () => {
       expect(mockCollector.collect).not.toHaveBeenCalled();
     });
 
+    it('skips the paths in ignorePaths, on any host, by prefix as the request watcher does', async () => {
+      mockConfig.watchers = { httpClient: { enabled: true, ignorePaths: ['/health'] } };
+      const axios = createAxiosInstance();
+      watcher = await createWatcher(mockConfig, axios);
+      watcher.onModuleInit();
+
+      const call = (url: string) => ({
+        config: { method: 'GET', url, metadata: { nestlensStartTime: Date.now() } },
+        status: 200,
+        headers: {},
+        data: {},
+      });
+
+      responseInterceptor.onFulfilled(call('http://typesense:8108/health'));
+      responseInterceptor.onFulfilled(call('https://api.example.com/healthz?deep=1'));
+      responseInterceptor.onFulfilled(call('/health'));
+      responseInterceptor.onFulfilled(
+        call('http://typesense:8108/collections/p/documents/search?q=health'),
+      );
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect.mock.calls[0][1]).toMatchObject({
+        path: '/collections/p/documents/search?q=health',
+      });
+    });
+
     it('should collect non-ignored hosts', async () => {
       // Arrange
       mockConfig.watchers = {

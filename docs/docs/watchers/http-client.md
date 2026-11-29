@@ -100,7 +100,7 @@ call to the same URL made at the same moment is still recorded.
   [OpenTelemetry](../integrations/opentelemetry.md#an-exporters-own-calls).
   Any other telemetry or monitoring agent that sends over `fetch` or
   `node:http` is recorded like any call: list its host in `ignoreHosts`.
-- Hosts in `ignoreHosts`.
+- Hosts in `ignoreHosts`, and paths in `ignorePaths`.
 
 ### Two applications in one process
 
@@ -159,7 +159,8 @@ NestLensModule.forRoot({
 | `maxBodySize` | number | `64 * 1024` | Max body size to capture (bytes). `0` records the size only, never the content |
 | `captureRequestBody` | boolean | `true` | Capture request body |
 | `captureResponseBody` | boolean | `true` | Capture response body |
-| `ignoreHosts` | string[] | `[]` | Hosts to ignore |
+| `ignoreHosts` | string[] | `[]` | Hosts to ignore; a call is left out when its host contains one |
+| `ignorePaths` | string[] | `[]` | Paths to ignore, on any host; a call is left out when its URL's path starts with one, the query string aside, as the request watcher's `ignorePaths` |
 | `sensitiveHeaders` | string[] | `[]` | Headers to mask on outgoing calls, on top of `security.dataMasking.sensitiveHeaders` and its defaults |
 | `sensitiveRequestParams` | string[] | `[]` | Request params to mask |
 | `sensitiveResponseParams` | string[] | `[]` | Response params to mask |
@@ -354,6 +355,9 @@ NestLensModule.forRoot({
         'internal-api',
         'staging-api',
       ],
+      // A health check polled every few seconds, on a host whose other calls
+      // are worth keeping. `/health` also covers `/healthz` and `/health/ready`.
+      ignorePaths: ['/health'],
     },
   },
 })

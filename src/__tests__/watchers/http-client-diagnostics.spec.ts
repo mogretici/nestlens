@@ -458,6 +458,23 @@ describe('HttpClientWatcher through diagnostics channels', () => {
       expect(payloads(collect)).toEqual([]);
     });
 
+    it('leaves out the paths in ignorePaths, whatever the query string', async () => {
+      // A search engine's health check polled every few seconds buried the
+      // calls that mattered; the host carries those too, so ignoreHosts could
+      // not be the answer.
+      const { collect } = watch({ ignorePaths: ['/health'] });
+
+      await (await fetch(`${base}/health?probe=1`)).text();
+      await new Promise((resolve) => {
+        const req = httpRequest(`${base}/health`, (res) => res.resume().on('end', resolve));
+        req.end();
+      });
+      await (await fetch(`${base}/json?kept=1`)).text();
+      await settle();
+
+      expect(payloads(collect).map((p) => p.path)).toEqual(['/json?kept=1']);
+    });
+
     it('records nothing through the channels when diagnosticsChannels is false', async () => {
       const { watcher, collect } = watch({ diagnosticsChannels: false });
 

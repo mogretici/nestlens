@@ -267,6 +267,13 @@ export interface HttpClientWatcherConfig {
   captureRequestBody?: boolean; // default: true
   captureResponseBody?: boolean; // default: true
   ignoreHosts?: string[]; // hosts to ignore (e.g., ['localhost', 'internal-service'])
+  /**
+   * Paths whose calls are not recorded, on any host: a call is left out when
+   * its URL's path starts with one of them, the query string aside — as the
+   * request watcher's `ignorePaths`. Example: `['/health']` for a health check
+   * polled every few seconds.
+   */
+  ignorePaths?: string[];
   // Sensitive data masking (Telescope-like feature)
   sensitiveHeaders?: string[]; // headers to mask on outgoing calls, added to security.dataMasking.sensitiveHeaders (e.g., ['accesskey'])
   sensitiveRequestParams?: string[]; // request body params to mask (e.g., ['password', 'credit_card'])
