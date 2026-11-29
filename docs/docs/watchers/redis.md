@@ -108,6 +108,11 @@ import { NESTLENS_REDIS_CLIENT } from 'nestlens';
 export class AppModule {}
 ```
 
+While the client is not connected — ioredis's `status` is not `ready`, or
+node-redis's `isReady` is false, as when Redis is unreachable and the client
+keeps retrying — its commands wait, and the watcher reports `waiting` with the
+client's status rather than `recording`.
+
 ### Using Redis
 
 ```typescript

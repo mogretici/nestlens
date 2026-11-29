@@ -94,6 +94,20 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
   }
 
   watcherStatus(): WatcherStatus {
+    const status = this.hostStatus();
+    const unconnected = status.state === 'recording' ? notConnected(this.redisClient) : undefined;
+    if (unconnected === undefined) return status;
+
+    return {
+      ...status,
+      state: 'waiting',
+      reason:
+        `The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (${unconnected}), ` +
+        'so its commands wait and nothing is recorded until it is.',
+    };
+  }
+
+  private hostStatus(): WatcherStatus {
     return hostWatcherStatus({
       enabled: this.config.enabled === true,
       page: 'watchers/redis',
@@ -310,3 +324,15 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     return capturePayload(result, this.config.maxResultSize ?? 1024);
   }
 }
+
+/**
+ * Where a client stands when it says it is not connected, else `undefined`.
+ * ioredis keeps `status`, `ready` once connected; node-redis keeps `isReady`.
+ * A client that says neither is taken at its word: it is recorded.
+ */
+const notConnected = (client: unknown): string | undefined => {
+  const { status, isReady } = (client ?? {}) as { status?: unknown; isReady?: unknown };
+  if (typeof status === 'string') return status === 'ready' ? undefined : `status: ${status}`;
+  if (isReady === false) return 'isReady: false';
+  return undefined;
+};
