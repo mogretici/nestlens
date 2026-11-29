@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Filtering
 
-The API accepts 52 filter parameters, and the dashboard reaches them from the
+The API accepts 53 filter parameters, and the dashboard reaches them from the
 header, the search box and the values in each table.
 
 ## Filter Types
@@ -142,6 +142,8 @@ Available on every list:
 
 ### Command Filters
 
+- **Kinds** (`commandKinds`) - command, query, event: the CQRS bus it went
+  through. An entry recorded before 0.21.0 has no kind and counts as a command
 - **Names** (`commandNames`) - Contains, against the command's name
 - **Statuses** (`commandStatuses`) - executing, completed, failed
 

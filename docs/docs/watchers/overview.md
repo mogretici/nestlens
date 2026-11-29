@@ -39,7 +39,7 @@ NestLens provides 19 different watchers to cover various aspects of your applica
 | [Model](./model) | `model` | Disabled | Monitors ORM model operations (CRUD) |
 | [Notification](./notification) | `notification` | Disabled | Tracks notification delivery |
 | [View](./view) | `view` | Disabled | Monitors template rendering |
-| [Command](./command) | `command` | Disabled | Tracks CQRS command execution |
+| [Command](./command) | `command` | Disabled | Tracks CQRS commands, queries and events |
 | [Gate](./gate) | `gate` | Disabled | Monitors authorization checks |
 | [Batch](./batch) | `batch` | Disabled | Tracks batch/bulk operations |
 | [Dump](./dump) | `dump` | Disabled | Monitors database dumps and imports |
@@ -213,7 +213,7 @@ added to the request path.
 | Model | An entity subscriber under `NESTLENS_MODEL_SUBSCRIBER` was wrapped, or `setupPrismaClient()` was called. | `waiting` |
 | Notification | A service under `NESTLENS_NOTIFICATION_SERVICE` had a send method. | `waiting` |
 | View | An engine under `NESTLENS_VIEW_ENGINE` had `render()`. | `waiting` |
-| Command | A `CommandBus` under `NESTLENS_COMMAND_BUS` had `execute()`. | `waiting` |
+| Command | A `CommandBus`, `QueryBus` or `EventBus` of `@nestjs/cqrs` was found and wrapped, or a bus under `NESTLENS_COMMAND_BUS` had `execute()`. | `waiting` |
 | Gate | A service under `NESTLENS_GATE_SERVICE` was wrapped, or `trackCheck()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | Batch | A processor under `NESTLENS_BATCH_PROCESSOR` was wrapped, or `trackBatch()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | Dump | A service under `NESTLENS_DUMP_SERVICE` was wrapped, or `trackDump()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |

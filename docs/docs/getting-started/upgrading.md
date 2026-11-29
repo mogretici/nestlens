@@ -63,6 +63,25 @@ NestLensModule.forRoot({
 })
 ```
 
+### Queries and events on the Commands page
+
+With `watchers.command` on, the watcher finds the `CommandBus`, `QueryBus` and
+`EventBus` of `@nestjs/cqrs` itself and records all three. Queries and events
+are `command` entries, told apart by `payload.kind` (`command`, `query` or
+`event`), and the Commands page has a **Kind** filter; `GET entries/cursor`
+takes `commandKinds`. Entries recorded before have no `kind`: they are
+commands, and the filter counts them as such.
+
+`{ provide: NESTLENS_COMMAND_BUS, useExisting: CommandBus }` is no longer
+needed. Left in, it records nothing twice. To keep the Commands page to
+commands, filter by kind in the dashboard, or drop the others with `filter`:
+
+```typescript
+filter: (entry) => entry.type !== 'command' || (entry.payload.kind ?? 'command') === 'command',
+```
+
+See [the Command Watcher](../watchers/command.md).
+
 ### Entries carry the OpenTelemetry trace
 
 If `@opentelemetry/api` is installed, an entry recorded inside a span now has

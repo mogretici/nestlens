@@ -300,10 +300,18 @@ export interface ViewEntry extends BaseEntry {
   };
 }
 
+/** Which bus of `@nestjs/cqrs` a command entry was recorded on. */
+export type CommandKind = 'command' | 'query' | 'event';
+
 export interface CommandEntry extends BaseEntry {
   type: 'command';
   payload: TraceCorrelation & {
     name: string;
+    /**
+     * The CommandBus, the QueryBus or the EventBus. Absent on entries recorded
+     * before 0.21.0, which are all commands.
+     */
+    kind?: CommandKind;
     handler?: string;
     status: 'executing' | 'completed' | 'failed';
     duration?: number;
@@ -494,6 +502,8 @@ export interface CursorPaginationParams {
     // Command
     commandStatuses?: string[];
     commandNames?: string[];
+    /** Which CQRS bus: `command`, `query` or `event`. An entry with no `kind` is a command. */
+    commandKinds?: string[];
     // Gate
     gateNames?: string[];
     gateResults?: string[];

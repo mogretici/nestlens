@@ -226,6 +226,9 @@ function EntryHeading({ entry }: { entry: Entry }) {
                 </>
               ) : isCommandEntry(entry) ? (
                 <>
+                  <ClickableBadge listType="commands" filterType="kinds" filterValue={entry.payload.kind ?? 'command'}>
+                    {(entry.payload.kind ?? 'command').toUpperCase()}
+                  </ClickableBadge>
                   <ClickableBadge listType="commands" filterType="statuses" filterValue={entry.payload.status}>
                     {entry.payload.status.toUpperCase()}
                   </ClickableBadge>
@@ -834,6 +837,9 @@ function getEntrySummary(entry: Entry): string {
   }
   if (isGraphQLEntry(entry)) {
     return `${entry.payload.operationType} ${entry.payload.operationName || '(anonymous)'}`;
+  }
+  if (isCommandEntry(entry)) {
+    return `${entry.payload.kind ?? 'command'} ${entry.payload.name}`;
   }
   return `Entry #${entry.id}`;
 }

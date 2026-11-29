@@ -135,6 +135,7 @@ export interface CursorFilters {
   // Command
   commandStatuses?: string[];
   commandNames?: string[];
+  commandKinds?: string[];
   // Gate
   gateNames?: string[];
   gateResults?: string[];
@@ -229,6 +230,7 @@ export async function getEntriesWithCursor(params: {
     // Command filters
     if (f.commandStatuses && f.commandStatuses.length > 0) searchParams.set('commandStatuses', f.commandStatuses.join(','));
     if (f.commandNames && f.commandNames.length > 0) searchParams.set('commandNames', f.commandNames.join(','));
+    if (f.commandKinds && f.commandKinds.length > 0) searchParams.set('commandKinds', f.commandKinds.join(','));
     // Gate filters
     if (f.gateNames && f.gateNames.length > 0) searchParams.set('gateNames', f.gateNames.join(','));
     if (f.gateResults && f.gateResults.length > 0) searchParams.set('gateResults', f.gateResults.join(','));

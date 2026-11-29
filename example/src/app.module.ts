@@ -2,15 +2,11 @@ import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import { CacheModule } from '@nestjs/cache-manager';
 import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
-import { CommandBus, CqrsModule } from '@nestjs/cqrs';
+import { CqrsModule } from '@nestjs/cqrs';
 import { EventEmitter2, EventEmitterModule } from '@nestjs/event-emitter';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ScheduleModule } from '@nestjs/schedule';
-import {
-  NESTLENS_COMMAND_BUS,
-  NESTLENS_EVENT_EMITTER,
-  NestLensModule,
-} from 'nestlens';
+import { NESTLENS_EVENT_EMITTER, NestLensModule } from 'nestlens';
 import { AdminController } from './admin/admin.controller';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -118,7 +114,6 @@ const nestLensModule = NestLensModule.forRoot({
       useValue: new ValidationPipe({ whitelist: true, transform: true }),
     },
     { provide: NESTLENS_EVENT_EMITTER, useExisting: EventEmitter2 },
-    { provide: NESTLENS_COMMAND_BUS, useExisting: CommandBus },
   ],
 })
 export class AppModule {}

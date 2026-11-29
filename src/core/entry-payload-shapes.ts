@@ -242,6 +242,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
   command: {
     ...TRACE_FIELDS,
     name: 'owned',
+    kind: 'owned',
     handler: 'owned',
     status: 'owned',
     duration: 'owned',

@@ -80,6 +80,8 @@ the ranges are the ones npm checks when they are present — except
 - `ioredis` ^5.0.0 — Redis storage driver
 - `bullmq` ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 — Job watcher on BullMQ queues
 - `@nestjs/cache-manager` ^1.0.0 || ^2.0.0 || ^3.0.0 || ^12.0.0 — Cache watcher
+- `@nestjs/cqrs` ^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 — Command watcher: its
+  CommandBus, QueryBus and EventBus are found where `CqrsModule` provides them
 - `@opentelemetry/api` ^1.0.0 — trace ids on every entry, read from the active
   span (see [OpenTelemetry](../integrations/opentelemetry.md))
 - `graphql` ^15.0.0 || ^16.0.0 || ^17.0.0 — GraphQL watcher, with one of the two
@@ -97,7 +99,7 @@ the ranges are the ones npm checks when they are present — except
 `@nestjs/schedule` is not a peer: the Schedule watcher finds its
 `SchedulerRegistry` when the application has imported `ScheduleModule.forRoot()`,
 and records nothing otherwise. The other watchers that need a library — mail,
-notifications, views, commands, events, gates, Redis, HTTP clients and models —
+notifications, views, events, gates, Redis, HTTP clients and models —
 are handed the application's own client or service through a token
 (`NESTLENS_REDIS_CLIENT`, `NESTLENS_EVENT_EMITTER`, …), so the version is
 whichever the application uses.

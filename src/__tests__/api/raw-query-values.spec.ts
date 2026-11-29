@@ -87,6 +87,7 @@ const RAW: Record<string, string> = {
   viewStatuses: LIST,
   commandStatuses: LIST,
   commandNames: LIST,
+  commandKinds: 'query,event',
   gateNames: LIST,
   gateResults: LIST,
   batchStatuses: LIST,

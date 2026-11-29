@@ -149,7 +149,7 @@ export class NestLensApiController {
    */
   @NestLensTool({
     description:
-      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `traceId` takes an OpenTelemetry trace id and, without `type`, returns every entry recorded in that trace. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
+      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), commands (commandKinds — command, query or event — commandStatuses, commandNames), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `traceId` takes an OpenTelemetry trace id and, without `type`, returns every entry recorded in that trace. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
   })
   @Get('entries/cursor')
   async getEntriesWithCursor(

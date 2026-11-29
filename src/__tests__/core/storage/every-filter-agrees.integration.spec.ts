@@ -272,6 +272,20 @@ const CASES: Record<string, Case> = {
     keep: { name: 'migrate-db', status: 'completed' },
     drop: { name: 'seed-db', status: 'completed' },
   },
+  commandKinds: {
+    filters: { commandKinds: ['query'] },
+    type: 'command',
+    keep: { name: 'FindOrderQuery', kind: 'query', status: 'completed' },
+    drop: { name: 'ShipOrderCommand', kind: 'command', status: 'completed' },
+  },
+  commandKindsUnwritten: {
+    // An entry recorded before there were kinds is a command: the bus that
+    // recorded it was the CommandBus.
+    filters: { commandKinds: ['command'] },
+    type: 'command',
+    keep: { name: 'ShipOrderCommand', status: 'completed' },
+    drop: { name: 'OrderShippedEvent', kind: 'event', status: 'completed' },
+  },
   traceId: {
     filters: { traceId: '4bf92f3577b34da6a3ce929d0e0e4736' },
     type: 'log',

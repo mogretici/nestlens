@@ -464,6 +464,7 @@ describe('package contract', () => {
       '@nestjs/cache-manager',
       'bullmq',
       '@nestjs/graphql',
+      '@nestjs/cqrs',
       '@opentelemetry/api',
     ];
 

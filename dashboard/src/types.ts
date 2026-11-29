@@ -268,8 +268,13 @@ export interface ViewPayload {
   error?: string;
 }
 
+/** Which CQRS bus a command entry was recorded on. */
+export type CommandKind = 'command' | 'query' | 'event';
+
 export interface CommandPayload {
   name: string;
+  /** Absent on entries recorded before there were kinds: those are commands. */
+  kind?: CommandKind;
   handler?: string;
   status: 'executing' | 'completed' | 'failed';
   duration?: number;

@@ -288,6 +288,11 @@ export const matchesEntryFilters = (
     const name = payload.name as string;
     if (!filters.commandNames.some((n) => containsIgnoringCase(name, n))) return false;
   }
+  if (filters.commandKinds?.length && entry.type === 'command') {
+    // Recorded before there were kinds, by the one bus there was.
+    const kind = (payload.kind as string | undefined) ?? 'command';
+    if (!filters.commandKinds.includes(kind)) return false;
+  }
 
   // Gate filters
   if (filters.gateNames?.length && entry.type === 'gate') {

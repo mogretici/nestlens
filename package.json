@@ -108,6 +108,7 @@
     "@nestjs/cache-manager": "^1.0.0 || ^2.0.0 || ^3.0.0 || ^12.0.0",
     "@nestjs/common": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
     "@nestjs/core": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
+    "@nestjs/cqrs": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0",
     "@nestjs/graphql": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
     "@nestjs/mercurius": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
     "@opentelemetry/api": "^1.0.0",
@@ -130,6 +131,9 @@
       "optional": true
     },
     "@nestjs/cache-manager": {
+      "optional": true
+    },
+    "@nestjs/cqrs": {
       "optional": true
     },
     "@nestjs/graphql": {
@@ -174,6 +178,7 @@
     "@nestjs/cache-manager": "^12.0.5",
     "@nestjs/common": "^12.0.0",
     "@nestjs/core": "^12.0.0",
+    "@nestjs/cqrs": "^12.1.3",
     "@nestjs/graphql": "^14.2.2",
     "@nestjs/mercurius": "^14.2.2",
     "@nestjs/platform-express": "^12.0.0",

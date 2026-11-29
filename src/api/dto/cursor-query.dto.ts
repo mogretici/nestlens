@@ -298,6 +298,12 @@ export class CursorQueryDto {
   @IsCommaSeparatedStrings()
   commandNames?: string[];
 
+  /** Which CQRS bus: `command`, `query` or `event`. */
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  commandKinds?: string[];
+
   // ==================== Gate Filters ====================
 
   @IsOptionalParameter()
@@ -439,6 +445,7 @@ export class CursorQueryDto {
     'viewStatuses',
     'commandStatuses',
     'commandNames',
+    'commandKinds',
     'gateNames',
     'gateResults',
     'batchStatuses',
