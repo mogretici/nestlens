@@ -497,7 +497,10 @@ watchers: {
 }
 ```
 
-`ignoreHosts` leaves out every call to a host; nothing changes for it.
+`ignoreHosts` leaves out every call to a host. On an axios instance made with a
+`baseURL` — called as `instance.get('health')` — both now read the URL axios
+sends to: `ignoreHosts` used to see no host there, and the entry recorded the
+path alone. Such a call is now recorded with its full URL and host.
 
 ### Your exception filter answers, and the exception is recorded
 

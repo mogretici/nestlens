@@ -160,7 +160,7 @@ NestLensModule.forRoot({
 | `captureRequestBody` | boolean | `true` | Capture request body |
 | `captureResponseBody` | boolean | `true` | Capture response body |
 | `ignoreHosts` | string[] | `[]` | Hosts to ignore; a call is left out when its host contains one |
-| `ignorePaths` | string[] | `[]` | Paths to ignore, on any host; a call is left out when its URL's path starts with one, the query string aside, as the request watcher's `ignorePaths` |
+| `ignorePaths` | string[] | `[]` | Paths to ignore, on any host; a call is left out when its URL's path starts with one, the query string aside, as the request watcher's `ignorePaths`. For an axios instance, both ignore options read the URL axios sends to, its `baseURL` included |
 | `sensitiveHeaders` | string[] | `[]` | Headers to mask on outgoing calls, on top of `security.dataMasking.sensitiveHeaders` and its defaults |
 | `sensitiveRequestParams` | string[] | `[]` | Request params to mask |
 | `sensitiveResponseParams` | string[] | `[]` | Response params to mask |

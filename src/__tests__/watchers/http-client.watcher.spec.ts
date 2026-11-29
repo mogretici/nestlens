@@ -466,6 +466,30 @@ describe('HttpClientWatcher', () => {
       });
     });
 
+    it('joins baseURL and url, as axios does, where the instance has no getUri', async () => {
+      mockConfig.watchers = { httpClient: { enabled: true, ignoreHosts: ['internal.service'] } };
+      const axios = createAxiosInstance();
+      watcher = await createWatcher(mockConfig, axios);
+      watcher.onModuleInit();
+
+      const call = (baseURL: string, url: string) => ({
+        config: { method: 'GET', baseURL, url, metadata: { nestlensStartTime: Date.now() } },
+        status: 200,
+        headers: {},
+        data: {},
+      });
+
+      responseInterceptor.onFulfilled(call('http://internal.service/api/', 'health'));
+      responseInterceptor.onFulfilled(call('https://api.example.com/v1/', '/users'));
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect.mock.calls[0][1]).toMatchObject({
+        url: 'https://api.example.com/v1/users',
+        hostname: 'api.example.com',
+        path: '/v1/users',
+      });
+    });
+
     it('should collect non-ignored hosts', async () => {
       // Arrange
       mockConfig.watchers = {

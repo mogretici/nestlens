@@ -340,6 +340,28 @@ describe('HttpClientWatcher through diagnostics channels', () => {
       expect(payload.responseBody).toMatchObject({ token: '***REDACTED***' });
     });
 
+    it('leaves out an instance call by ignoreHosts and ignorePaths, under its baseURL', async () => {
+      // An instance made with a baseURL is called with a path alone — often
+      // without its leading slash. The checks read the URL axios sends to.
+      const instance = axios.create({ baseURL: base });
+      const { collect } = watch({ ignorePaths: ['/health'] }, instance);
+
+      await instance.get('health');
+      await instance.get('/health?deep=1');
+      await instance.get('json?kept=axios');
+      await settle();
+
+      expect(payloads(collect).map((p) => p.path)).toEqual(['/json?kept=axios']);
+      expect(payloads(collect)[0]).toMatchObject({ hostname: '127.0.0.1' });
+
+      const hosted = axios.create({ baseURL: base });
+      const { collect: hostCollect } = watch({ ignoreHosts: ['127.0.0.1'] }, hosted);
+      await hosted.get('/json?ignored=axios');
+      await settle();
+
+      expect(payloads(hostCollect)).toEqual([]);
+    });
+
     it('records a handed-over instance once when it fails', async () => {
       const instance = axios.create();
       const { collect } = watch({}, instance);

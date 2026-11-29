@@ -32,6 +32,7 @@ interface RequestConfigLike {
   metadata?: { nestlensStartTime?: number };
   method?: string;
   url?: string;
+  baseURL?: string;
   headers?: Record<string, unknown>;
   data?: unknown;
   transformRequest?: unknown;
@@ -120,8 +121,29 @@ const pathnameOf = (url: string): string => {
   try {
     return new URL(url).pathname;
   } catch {
-    return url.split(/[?#]/, 1)[0];
+    const path = url.split(/[?#]/, 1)[0];
+    return path.startsWith('/') ? path : `/${path}`;
   }
+};
+
+/**
+ * The URL an axios call goes to: its `baseURL` and `params` included, as axios
+ * itself resolves them. An instance made with a `baseURL` is called with a
+ * path alone — `instance.get('health')` — and its config's `url` is just that,
+ * so `ignoreHosts` saw no host and `ignorePaths` no leading slash, and the
+ * entry recorded no host either.
+ */
+const resolvedUrlOf = (config: RequestConfigLike, instance?: AxiosLike): string => {
+  const url = config.url ?? '';
+  try {
+    const resolved = instance?.getUri?.(config);
+    if (resolved) return resolved;
+  } catch {
+    // Joined by hand below, as axios joins them.
+  }
+  if (!config.baseURL || /^[a-z][a-z\d+.-]*:\/\//i.test(url)) return url;
+
+  return `${config.baseURL.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`;
 };
 
 const contentTypeOf = (headers: Record<string, unknown> | undefined): string | undefined => {
@@ -463,14 +485,28 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       id: candidate.interceptors.response.use(
         (response) => {
           this.releaseClaim(response.config);
-          this.collectEntry(response.config, response.status, response.headers, response.data);
+          this.collectEntry(
+            response.config,
+            response.status,
+            response.headers,
+            response.data,
+            undefined,
+            candidate,
+          );
           return response;
         },
         (error: unknown) => {
           const { config, response, message } = (error ?? {}) as RequestErrorLike;
 
           this.releaseClaim(config);
-          this.collectEntry(config, response?.status, response?.headers, response?.data, message);
+          this.collectEntry(
+            config,
+            response?.status,
+            response?.headers,
+            response?.data,
+            message,
+            candidate,
+          );
 
           return Promise.reject(error);
         },
@@ -513,6 +549,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     responseHeaders?: Record<string, unknown>,
     responseData?: unknown,
     errorMessage?: string,
+    instance?: AxiosLike,
   ): void {
     if (!config) return;
 
@@ -520,7 +557,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
 
     this.record({
       method: config.method || 'GET',
-      url: config.url || '',
+      url: resolvedUrlOf(config, instance),
       requestHeaders: config.headers,
       requestBody:
         typeof config.data === 'string'
