@@ -927,6 +927,19 @@ describe('DetailView Badge Filtering', () => {
       // Assert
       expect(mockNavigate).toHaveBeenCalledWith('/commands?commandStatuses=completed');
     });
+
+    // Recorded before 0.21, which wrote an entry when a command started.
+    it('still shows and links an executing entry, which is no longer a filter choice', async () => {
+      const user = userEvent.setup();
+      const entry = mockCommandEntry({ status: 'executing' });
+
+      render(<CommandDetailView entry={entry} />, { wrapper: RouterWrapper });
+      const badges = screen.getAllByText('EXECUTING');
+      const statusBadge = badges.find(el => el.getAttribute('role') === 'button');
+      await user.click(statusBadge!);
+
+      expect(mockNavigate).toHaveBeenCalledWith('/commands?commandStatuses=executing');
+    });
   });
 
   // ─────────────────────────────────────────────────────────────────────────

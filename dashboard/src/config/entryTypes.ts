@@ -411,7 +411,9 @@ export const ENTRY_TYPES = {
       statuses: {
         urlKey: 'commandStatuses',
         displayName: 'Status',
-        values: ['executing', 'completed', 'failed', 'cancelled', 'timeout', 'running'],
+        // What a command is recorded with since 0.21, once it settles. An
+        // `executing` entry from before is still shown, and its badge links.
+        values: ['completed', 'failed'],
       },
       names: {
         urlKey: 'commandNames',

@@ -338,6 +338,7 @@ export interface CommandPayload {
   /** Absent on entries recorded before there were kinds: those are commands. */
   kind?: CommandKind;
   handler?: string;
+  /** `executing` only on entries recorded before 0.21, which wrote one when a command started. */
   status: 'executing' | 'completed' | 'failed';
   duration?: number;
   payload?: JsonValue;

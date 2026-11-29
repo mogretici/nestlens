@@ -321,3 +321,11 @@ describe('Route Mapping', () => {
     expect(config?.displayName).toBe(expectedDisplayName);
   });
 });
+
+describe('the command status filter', () => {
+  // A command is recorded once, when it settles, since 0.21: `executing` is
+  // never written, and an old entry carrying it is still shown and linked.
+  it('offers only the statuses a command is recorded with', () => {
+    expect(ENTRY_TYPES.command.filters.statuses.values).toEqual(['completed', 'failed']);
+  });
+});
