@@ -16,29 +16,60 @@
  * ```
  *
  * A placeholder anywhere else — inside a function call, behind a JSON
- * operator, a `LIMIT` — is not named, and so is not masked by name. A
- * statement this cannot read the way the database does (an unterminated
- * quote or comment, placeholders of two styles, named placeholders) names
- * nothing at all: guessing is how a value would end up under the wrong name.
- *
- * Returns, for each zero-based parameter index, the columns it is bound to.
+ * operator, a `LIMIT` — is not attributed. The caller masks those whenever
+ * the statement mentions a sensitive name, which is why every name the
+ * statement mentions is listed too. A statement this cannot read the way the
+ * database does (an unterminated quote or comment, placeholders of two styles,
+ * named placeholders) or one past {@link MAX_READ_SQL} attributes nothing and
+ * is `complete: false`, with its words as the names.
  */
-export function parameterColumns(sql: string): Map<number, string[]> {
-  const columns = new Map<number, string[]>();
-  const tokens = tokenize(sql);
-  if (!tokens) return columns;
+export interface StatementRead {
+  /** For each zero-based parameter index, the columns it is bound to. */
+  readonly columns: ReadonlyMap<number, readonly string[]>;
+  /** Every identifier the statement mentions, and every key-like string literal. */
+  readonly names: readonly string[];
+  /** How many distinct placeholders it has; meaningful only when `complete`. */
+  readonly placeholders: number;
+  /** Whether it was read; when not, nothing is attributed. */
+  readonly complete: boolean;
+}
 
+/**
+ * Past this length a statement is not read but scanned for words, which is
+ * cheaper and attributes nothing — so the caller masks every value of one
+ * that mentions a sensitive name. A bulk INSERT of 2,000 rows is 45,000
+ * characters.
+ */
+export const MAX_READ_SQL = 64 * 1024;
+
+const WORD = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/g;
+
+const unread = (sql: string): StatementRead => ({
+  columns: new Map(),
+  names: [...new Set(sql.match(WORD) ?? [])],
+  placeholders: 0,
+  complete: false,
+});
+
+export function parameterColumns(sql: string): StatementRead {
+  if (sql.length > MAX_READ_SQL) return unread(sql);
+  const read = tokenize(sql);
+  if (!read) return unread(sql);
+
+  const { tokens } = read;
+  const columns = new Map<number, string[]>();
   const name = (index: number, column: string): void => {
     const names = columns.get(index) ?? [];
     if (!names.includes(column)) names.push(column);
     columns.set(index, names);
   };
 
+  const lists = readLists(tokens);
   nameComparisons(tokens, name);
-  nameLists(tokens, name);
-  nameInsertValues(tokens, name);
+  nameLists(tokens, lists, name);
+  nameInsertValues(tokens, lists, name);
 
-  return columns;
+  return { columns, names: [...read.names], placeholders: read.placeholders.size, complete: true };
 }
 
 /** How many statements' columns are kept. */
@@ -47,7 +78,7 @@ export const PARAMETER_COLUMNS_CACHE_SIZE = 512;
 /** Longer statements are read every time rather than kept as keys. */
 const MAX_CACHED_SQL = 4096;
 
-const cache = new Map<string, ReadonlyMap<number, readonly string[]>>();
+const cache = new Map<string, StatementRead>();
 
 /**
  * {@link parameterColumns}, remembered by the statement's text, as the query
@@ -56,7 +87,7 @@ const cache = new Map<string, ReadonlyMap<number, readonly string[]>>();
  * recently used {@link PARAMETER_COLUMNS_CACHE_SIZE} are kept, each at most
  * 4096 characters.
  */
-export function cachedParameterColumns(sql: string): ReadonlyMap<number, readonly string[]> {
+export function cachedParameterColumns(sql: string): StatementRead {
   const known = cache.get(sql);
   if (known !== undefined) {
     cache.delete(sql);
@@ -64,15 +95,15 @@ export function cachedParameterColumns(sql: string): ReadonlyMap<number, readonl
     return known;
   }
 
-  const columns = parameterColumns(sql);
+  const read = parameterColumns(sql);
   if (sql.length <= MAX_CACHED_SQL) {
     if (cache.size >= PARAMETER_COLUMNS_CACHE_SIZE) {
       const oldest = cache.keys().next();
       if (!oldest.done) cache.delete(oldest.value);
     }
-    cache.set(sql, columns);
+    cache.set(sql, read);
   }
-  return columns;
+  return read;
 }
 
 /** How many statements' columns are kept now. */
@@ -88,6 +119,8 @@ type Token =
   | { kind: 'other' };
 
 type Name = (index: number, column: string) => void;
+
+const KEY_LIKE = /^[A-Za-z_][A-Za-z0-9_$-]{0,63}$/;
 
 const COMPARISONS = new Set(['=', '<>', '!=', '<', '>', '<=', '>=', '<=>']);
 const OPERATOR_CHARS = new Set(['<', '>', '=', '!']);
@@ -129,8 +162,12 @@ const digitsFrom = (sql: string, start: number): { value: number; end: number } 
  * The statement as tokens, with each qualified name reduced to its last part,
  * or `undefined` when it cannot be read with confidence.
  */
-const tokenize = (sql: string): Token[] | undefined => {
+const tokenize = (
+  sql: string,
+): { tokens: Token[]; names: Set<string>; placeholders: Set<number> } | undefined => {
   const tokens: Token[] = [];
+  const names = new Set<string>();
+  const placeholders = new Set<number>();
   let style: 'dollar' | 'question' | 'at' | undefined;
   /** The highest `?` number given so far, as SQLite numbers a bare `?` after it. */
   let lastQuestion = 0;
@@ -138,6 +175,7 @@ const tokenize = (sql: string): Token[] | undefined => {
   const placeholder = (kind: typeof style, index: number): boolean => {
     if (style !== undefined && style !== kind) return false;
     style = kind;
+    placeholders.add(index);
     tokens.push({ kind: 'placeholder', index });
     return true;
   };
@@ -159,6 +197,9 @@ const tokenize = (sql: string): Token[] | undefined => {
     } else if (char === "'") {
       const end = endOfQuoted(sql, i, "'");
       if (end === undefined) return undefined;
+      // `data->>'password'`: a key, named in a literal.
+      const literal = sql.slice(i + 1, end - 1);
+      if (KEY_LIKE.test(literal)) names.add(literal);
       tokens.push({ kind: 'other' });
       i = end;
     } else if (char === '"' || char === '`' || char === '[') {
@@ -169,6 +210,7 @@ const tokenize = (sql: string): Token[] | undefined => {
         .slice(i + 1, end - 1)
         .split(`${close}${close}`)
         .join(close);
+      names.add(value);
       tokens.push({ kind: 'name', value, quoted: true });
       i = end;
     } else if (char === '$' && isDigit(next)) {
@@ -224,7 +266,9 @@ const tokenize = (sql: string): Token[] | undefined => {
     } else if (isWordStart(char)) {
       let end = i + 1;
       while (isWordChar(sql[end])) end += 1;
-      tokens.push({ kind: 'name', value: sql.slice(i, end), quoted: false });
+      const value = sql.slice(i, end);
+      names.add(value);
+      tokens.push({ kind: 'name', value, quoted: false });
       i = end;
     } else if (isDigit(char)) {
       let end = i + 1;
@@ -237,11 +281,14 @@ const tokenize = (sql: string): Token[] | undefined => {
     }
   }
 
-  return tokens;
+  return { tokens, names, placeholders };
 };
 
 /** Whether a token is the bare keyword `word`, in any case. */
-const isKeyword = (token: Token | undefined, word: string): boolean =>
+const isKeyword = (
+  token: Token | undefined,
+  word: string,
+): token is Extract<Token, { kind: 'name' }> =>
   token?.kind === 'name' && !token.quoted && token.value.toUpperCase() === word;
 
 const isPunctuation = (token: Token | undefined, value: string): boolean =>
@@ -293,6 +340,12 @@ const nameComparisons = (tokens: Token[], name: Name): void => {
     const right = after === -1 || before !== -1 ? undefined : columnAt(tokens, after + 1);
     if (right !== undefined) name(token.index, right);
 
+    // A row count, not data: attributed so a sensitive statement keeps it.
+    const previous = tokens[index - 1];
+    if (isKeyword(previous, 'LIMIT') || isKeyword(previous, 'OFFSET')) {
+      name(token.index, previous.value.toUpperCase());
+    }
+
     if (isKeyword(tokens[index - 1], 'BETWEEN')) {
       const column = columnAt(tokens, index - 2);
       if (column !== undefined) name(token.index, column);
@@ -308,48 +361,85 @@ const nameComparisons = (tokens: Token[], name: Name): void => {
   });
 };
 
-/**
- * The elements of the parenthesised list opening at `open`, each a run of
- * tokens, and the index past its `)`; `undefined` if it never closes.
- */
-const listAt = (
-  tokens: Token[],
-  open: number,
-): { elements: Token[][]; end: number } | undefined => {
-  const elements: Token[][] = [[]];
-  let depth = 0;
+/** What one element of a parenthesised list is, when it is simple enough to say. */
+type Element = { kind: 'placeholder'; index: number } | { kind: 'name'; value: string } | undefined;
 
-  for (let i = open + 1; i < tokens.length; i += 1) {
-    const token = tokens[i];
-    if (isPunctuation(token, '(')) depth += 1;
-    if (isPunctuation(token, ')')) {
-      if (depth === 0) return { elements, end: i + 1 };
-      depth -= 1;
-    }
-    if (depth === 0 && isPunctuation(token, ',')) {
-      elements.push([]);
-      continue;
-    }
-    elements[elements.length - 1]?.push(token);
+interface List {
+  readonly elements: readonly Element[];
+  /** The index past its `)`. */
+  readonly end: number;
+}
+
+/** A list being read: its elements so far, and the first tokens of the current one. */
+interface OpenList {
+  readonly open: number;
+  readonly elements: Element[];
+  current: Token[];
+  /** Tokens in the current element, which may be more than `current` keeps. */
+  length: number;
+}
+
+/** A placeholder alone or with a cast, or a name alone. */
+const elementOf = ({ current, length }: OpenList): Element => {
+  const [first, second, third] = current;
+  if (length === 1 && first?.kind === 'placeholder')
+    return { kind: 'placeholder', index: first.index };
+  if (length === 1 && first?.kind === 'name') return { kind: 'name', value: first.value };
+  if (
+    length === 3 &&
+    first?.kind === 'placeholder' &&
+    isPunctuation(second, '::') &&
+    third?.kind === 'name'
+  ) {
+    return { kind: 'placeholder', index: first.index };
   }
-
   return undefined;
 };
 
-/** The placeholder an element is, alone or with a cast; `undefined` if it is anything else. */
-const placeholderOf = (element: Token[]): number | undefined => {
-  const [first] = element;
-  if (first?.kind !== 'placeholder') return undefined;
-  const cast =
-    element.length === 3 && isPunctuation(element[1], '::') && element[2]?.kind === 'name';
-  return element.length === 1 || cast ? first.index : undefined;
+/**
+ * Every closed parenthesised list, by the index of its `(`, read in one pass.
+ *
+ * Read once per `(` that opened a list, a list was walked to its end each
+ * time — quadratic in nesting, and in a run of `(` that never closes: 5,000
+ * nested `IN (` took 470 ms and 20,000 unclosed ones 8.3 s.
+ */
+const readLists = (tokens: Token[]): Map<number, List> => {
+  const lists = new Map<number, List>();
+  const stack: OpenList[] = [];
+
+  const add = (token: Token): void => {
+    const top = stack[stack.length - 1];
+    if (!top) return;
+    top.length += 1;
+    if (top.current.length < 3) top.current.push(token);
+  };
+
+  tokens.forEach((token, index) => {
+    if (isPunctuation(token, '(')) {
+      add(token);
+      stack.push({ open: index, elements: [], current: [], length: 0 });
+    } else if (isPunctuation(token, ')')) {
+      const list = stack.pop();
+      if (!list) return;
+      list.elements.push(elementOf(list));
+      lists.set(list.open, { elements: list.elements, end: index + 1 });
+    } else if (isPunctuation(token, ',')) {
+      const top = stack[stack.length - 1];
+      if (!top) return;
+      top.elements.push(elementOf(top));
+      top.current = [];
+      top.length = 0;
+    } else {
+      add(token);
+    }
+  });
+
+  return lists;
 };
 
 /** `column IN (?, ?)`, `column NOT IN (…)`, `column = ANY(?)`. */
-const nameLists = (tokens: Token[], name: Name): void => {
-  tokens.forEach((token, open) => {
-    if (!isPunctuation(token, '(')) return;
-
+const nameLists = (tokens: Token[], lists: Map<number, List>, name: Name): void => {
+  for (const [open, list] of lists) {
     let column: string | undefined;
     const keyword = tokens[open - 1];
     if (isKeyword(keyword, 'IN')) {
@@ -362,45 +452,37 @@ const nameLists = (tokens: Token[], name: Name): void => {
       const comparison = comparisonEndingAt(tokens, open - 2);
       column = comparison === -1 ? undefined : columnAt(tokens, comparison - 1);
     }
-    if (column === undefined) return;
+    if (column === undefined) continue;
 
-    for (const element of listAt(tokens, open)?.elements ?? []) {
-      const index = placeholderOf(element);
-      if (index !== undefined) name(index, column);
+    for (const element of list.elements) {
+      if (element?.kind === 'placeholder') name(element.index, column);
     }
-  });
+  }
 };
 
 /** `INSERT INTO t (a, b) VALUES (?, ?), (?, ?)`: each value by its column's position. */
-const nameInsertValues = (tokens: Token[], name: Name): void => {
+const nameInsertValues = (tokens: Token[], lists: Map<number, List>, name: Name): void => {
   const first = tokens[0];
   if (!isKeyword(first, 'INSERT') && !isKeyword(first, 'REPLACE')) return;
 
   // `INSERT OR IGNORE INTO`, `INSERT IGNORE INTO`, `INSERT LOW_PRIORITY INTO`.
   const into = tokens.findIndex((token, index) => index <= 3 && isKeyword(token, 'INTO'));
-  if (into === -1 || tokens[into + 1]?.kind !== 'name' || !isPunctuation(tokens[into + 2], '(')) {
-    return;
-  }
+  if (into === -1 || tokens[into + 1]?.kind !== 'name') return;
 
-  const columnList = listAt(tokens, into + 2);
+  const columnList = lists.get(into + 2);
   if (!columnList) return;
-  const columns = columnList.elements.map((element) => {
-    const [only] = element;
-    return element.length === 1 && only?.kind === 'name' ? only.value : undefined;
-  });
+  const columns = columnList.elements.map((element) =>
+    element?.kind === 'name' ? element.value : undefined,
+  );
 
   let at = columnList.end;
   if (!isKeyword(tokens[at], 'VALUES')) return;
   at += 1;
 
-  while (isPunctuation(tokens[at], '(')) {
-    const row = listAt(tokens, at);
-    if (!row) return;
-
+  for (let row = lists.get(at); row; row = lists.get(at)) {
     row.elements.forEach((element, position) => {
-      const index = placeholderOf(element);
       const column = columns[position];
-      if (index !== undefined && column !== undefined) name(index, column);
+      if (element?.kind === 'placeholder' && column !== undefined) name(element.index, column);
     });
 
     at = row.end;

@@ -209,15 +209,31 @@ The column is read where an ORM writes it: a comparison either way round
 (`=`, `<>`, `<`, `LIKE`, `ILIKE`, `NOT LIKE` …), `IN (…)`, `= ANY(…)`,
 `BETWEEN … AND …`, `SET column = …` and an `INSERT`'s column list against its
 `VALUES` rows, with a qualified name (`"public"."User"."email"`) read as its
-last part and a cast (`$1::text`) allowed after the placeholder. A placeholder
-anywhere else names nothing; a statement mixing placeholder styles, using named
-ones (`:name`, `@name`) or not closing a quote names nothing at all. A
-MongoDB command document and the arguments Prisma's middleware recorded have
+last part and a cast (`$1::text`) allowed after the placeholder. A value after
+`LIMIT` or `OFFSET` is a row count and is kept.
+
+A placeholder no column is read beside — `crypt($1, …)`, `lower(password) =
+$1`, `password = lower($1)`, `data->>'password' = $1`, `(email, password) =
+($1, $2)`, `INSERT … SELECT $1`, an `INSERT` without a column list, `CASE …
+THEN $2` — is masked whenever the statement mentions a name a term covers: an
+identifier, quoted or not, or a key-like string literal such as `'password'`.
+So is every value of a statement that cannot be read — placeholder styles
+mixed, named ones (`:name`, `@name`), a quote left open, or longer than 64 KB —
+when its text mentions such a name. A statement that mentions none keeps its
+values, and a placeholder read beside a column follows that column:
+
+```text
+UPDATE "user" SET "password" = crypt($1, gen_salt('bf')) WHERE "id" = $2
+parameters  ["***REDACTED***", 7]
+```
+
+A MongoDB command document and the arguments Prisma's middleware recorded have
 field names of their own, which are masked like any other.
 
-Where a value must never be stored, do not rely on the column being readable:
-parameters are recorded only in `development`, `local` and `test` by default,
-and `watchers.query.captureParameters: false` stops them there as well. See
+Where a value must never be stored, do not rely on the statement being
+readable: parameters are recorded only in `development`, `local` and `test` by
+default — an unset `NODE_ENV` counts as `development` — and
+`watchers.query.captureParameters: false` stops them everywhere. See
 [Query Watcher: parameters](../watchers/query.md#parameters).
 
 ## What Masking Cannot Reach

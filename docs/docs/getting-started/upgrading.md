@@ -33,10 +33,15 @@ sections below.
 
 1. **Query parameters are no longer recorded outside `development`, `local`
    and `test`.** If you read them on staging or production, set
-   `watchers.query.captureParameters: true` there.
+   `watchers.query.captureParameters: true` there. An unset `NODE_ENV` (or
+   whichever variable `authorization.environmentVariable` names) counts as
+   `development` and records them: set `NODE_ENV=production` or
+   `captureParameters: false` on a deployment that leaves it unset.
 2. Where they are recorded, a parameter bound to a column a masking term covers
-   reads `***REDACTED***`. A query plan of a statement with such a value is
-   refused on MySQL, MariaDB and SQLite, as for any masked parameter.
+   reads `***REDACTED***`, and so does every parameter no column is read beside
+   in a statement that mentions such a name. A query plan of a statement with
+   such a value is refused on MySQL, MariaDB and SQLite, as for any masked
+   parameter.
 3. A command entry has no `metadata` with `capturePayload: false` or
    `maxPayloadSize: 0`.
 4. On Redis, check the eviction policy NestLens now warns about at startup.
@@ -62,7 +67,10 @@ NestLensModule.forRoot({
 
 Where they are recorded, a value bound to a column that a body or query masking
 term covers is masked: with the built-in terms a `password` or `token` column,
-and whatever `security.dataMasking.sensitiveParams` adds. Without parameters, a
+and whatever `security.dataMasking.sensitiveParams` adds. A value no column is
+read beside — `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1`
+— is masked whenever the statement mentions such a name, as is every value of a
+statement NestLens cannot read that does. Without parameters, a
 plan of a statement with placeholders on MySQL, MariaDB or SQLite is refused
 with `missing-parameters`; Postgres 12 and later plan it generically. See
 [Query Watcher: parameters](../watchers/query.md#parameters).

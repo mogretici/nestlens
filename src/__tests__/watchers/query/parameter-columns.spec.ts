@@ -14,7 +14,8 @@ import {
   PARAMETER_COLUMNS_CACHE_SIZE,
 } from '../../../watchers/query/parameter-columns';
 
-const named = (sql: string): Record<number, string[]> => Object.fromEntries(parameterColumns(sql));
+const named = (sql: string): Record<number, readonly string[]> =>
+  Object.fromEntries(parameterColumns(sql).columns);
 
 describe('parameterColumns', () => {
   it.each([
@@ -26,12 +27,12 @@ describe('parameterColumns', () => {
     [
       'Prisma, Postgres',
       'SELECT "public"."User"."id" FROM "public"."User" WHERE ("public"."User"."email" = $1 AND 1=1) LIMIT $2 OFFSET $3',
-      { 0: ['email'] },
+      { 0: ['email'], 1: ['LIMIT'], 2: ['OFFSET'] },
     ],
     [
       'Prisma, MySQL',
       'SELECT `ceku`.`User`.`id` FROM `ceku`.`User` WHERE `ceku`.`User`.`email` = ? LIMIT ? OFFSET ?',
-      { 0: ['email'] },
+      { 0: ['email'], 1: ['LIMIT'], 2: ['OFFSET'] },
     ],
     [
       'TypeORM, SQLite',
@@ -130,7 +131,7 @@ describe('parameterColumns', () => {
       named(
         'SELECT * FROM t WHERE lower("email") = lower($1) AND "data"->>\'token\' = $2 LIMIT $3',
       ),
-    ).toEqual({});
+    ).toEqual({ 2: ['LIMIT'] });
   });
 
   it('reads placeholders the way the database does: not inside quotes or comments', () => {
@@ -172,5 +173,38 @@ describe('parameterColumns', () => {
       cachedParameterColumns(`SELECT * FROM t${i} WHERE "token" = ?`);
     }
     expect(parameterColumnsCacheSize()).toBe(PARAMETER_COLUMNS_CACHE_SIZE);
+  });
+
+  /**
+   * Reading a list once per `(` that opens one walked to its end each time:
+   * 5,000 nested `IN (` took 552 ms and 20,000 unclosed ones 7.8 s, on the
+   * event loop of the query that sent them.
+   */
+  it('reads nested and unclosed lists in time proportional to the statement', () => {
+    const nested = `SELECT * FROM t WHERE "a" IN (${'"a" IN ('.repeat(5_000)}$1${')'.repeat(5_001)}`;
+    const unclosed = `SELECT * FROM t WHERE ${'"a" IN ('.repeat(20_000)}$1`;
+
+    const started = performance.now();
+    const read = parameterColumns(nested);
+    parameterColumns(unclosed);
+    const elapsed = performance.now() - started;
+
+    expect(read.columns.get(0)).toEqual(['a']);
+    expect(elapsed).toBeLessThan(250);
+  });
+
+  it('lists every name a statement mentions, quoted, bare or as a key', () => {
+    const { names } = parameterColumns(
+      `SELECT "User"."email", data->>'apiKey' FROM users WHERE lower(token) = $1`,
+    );
+
+    expect(names).toEqual(expect.arrayContaining(['User', 'email', 'apiKey', 'users', 'token']));
+  });
+
+  it('says when it could not read a statement, and still lists its words', () => {
+    const read = parameterColumns(`SELECT * FROM t WHERE "secret" = $1 AND "note" = 'oops`);
+
+    expect(read.complete).toBe(false);
+    expect(read.names).toContain('secret');
   });
 });

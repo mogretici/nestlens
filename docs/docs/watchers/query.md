@@ -57,7 +57,15 @@ hash in an `INSERT`, a token in a session query. They are recorded where a plan
 may be asked for by default — `development`, `local` and `test`, read from the
 variable `authorization.environmentVariable` names (`NODE_ENV` by default, and
 `development` when it is unset) — and left out everywhere else. The statement is
-recorded either way, with its placeholders:
+recorded either way, with its placeholders.
+
+:::caution An unset variable counts as development
+A deployment that does not set `NODE_ENV` (or the variable
+`authorization.environmentVariable` names) is `development` to NestLens, as it
+is to the dashboard's own environment gate and to query plans, and records
+parameters. Set `NODE_ENV=production`, or `captureParameters: false`.
+:::
+
 
 ```typescript
 NestLensModule.forRoot({
@@ -79,8 +87,9 @@ tool, records them — which is what the default does in development.
 
 Where they are recorded, a value bound to a column a masking term covers is
 masked — `"password" = $1`, `INSERT INTO "user" ("email", "password") VALUES
-($1, $2)` — as [Data Masking](../security/data-masking.md#query-parameters)
-describes, with what it can and cannot read. A MongoDB command's document holds
+($1, $2)` — and so is a value no column is read beside, in a statement that
+mentions such a name (`crypt($1, …)` next to `"password"`), as
+[Data Masking](../security/data-masking.md#query-parameters) describes. A MongoDB command's document holds
 its values, so it follows the same setting; the command's shape, values taken
 out, is always recorded.
 
