@@ -182,6 +182,101 @@ describe.skipIf(!REDIS_URL)('setupBullMQQueue with a Redis slower than its bound
   });
 });
 
+/** A pass-through proxy to Redis that can drop every connection and come back. */
+const blippingProxy = async (
+  target: URL,
+): Promise<{ port: number; drop: () => Promise<void>; restore: () => Promise<void> }> => {
+  const sockets = new Set<import('net').Socket>();
+  const server = createServer((client) => {
+    const upstream = createConnection(Number(target.port || 6379), target.hostname);
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on('error', () => socket.destroy());
+      socket.on('close', () => sockets.delete(socket));
+    }
+    client.pipe(upstream).pipe(client);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    port,
+    drop: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        for (const socket of sockets) socket.destroy();
+      }),
+    restore: () => new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve)),
+  };
+};
+
+describe.skipIf(!REDIS_URL)('setupBullMQQueue through a Redis that blips', () => {
+  // A QueueEvents error marked the queue failing, and nothing cleared it when
+  // the connection came back: after one blip the queue was named "not
+  // recorded" for good.
+  it('names the queue while Redis is gone, and stops once it is back', async () => {
+    const target = new URL(withDatabase(REDIS_URL as string, 13));
+    const proxy = await blippingProxy(target);
+    const queue = new Queue('blip', {
+      connection: { host: '127.0.0.1', port: proxy.port, db: 13 },
+      prefix: PREFIX,
+    });
+    queue.on('error', () => undefined);
+    closers.push(async () => {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    });
+    const { watcher } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+    const logger = (watcher as unknown as { logger: Record<string, () => void> }).logger;
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    await watcher.setupBullMQQueue(queue);
+    await vi.waitFor(() =>
+      expect(watcher.watcherStatus().reason).toBe('Recording the queues it was handed.'),
+    );
+
+    await proxy.drop();
+    await vi.waitFor(() => expect(watcher.watcherStatus().reason).toContain('blip'), {
+      timeout: 5_000,
+    });
+
+    await proxy.restore();
+    await vi.waitFor(
+      () => expect(watcher.watcherStatus().reason).toBe('Recording the queues it was handed.'),
+      { timeout: 10_000 },
+    );
+  });
+
+  // closeQueueEvents() is the caller's to call; a QueueEvents still waiting
+  // for Redis's answer was opened after it all the same.
+  it('does not open a QueueEvents after the caller closed them', async () => {
+    const target = new URL(withDatabase(REDIS_URL as string, 13));
+    const proxy = await slowProxy(target, 1_500);
+    closers.push(() => new Promise<void>((resolve) => proxy.server.close(() => resolve())));
+    const queue = new Queue('closed-early', {
+      connection: { host: '127.0.0.1', port: proxy.port, db: 13 },
+      prefix: PREFIX,
+    });
+    closers.push(async () => {
+      await queue.obliterate({ force: true });
+      await queue.close();
+    });
+    const { watcher } = await watcherWith();
+    closers.push(() => watcher.onModuleDestroy());
+
+    await watcher.setupBullMQQueue(queue);
+    await watcher.closeQueueEvents();
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    expect((watcher as unknown as { managedQueueEvents: unknown[] }).managedQueueEvents).toEqual(
+      [],
+    );
+    expect(watcher.watcherStatus().reason).not.toContain('closed-early');
+  });
+});
+
 describe('setupBullMQQueue without a server to reach', () => {
   const silenced = (watcher: JobWatcher): void => {
     const logger = (watcher as unknown as { logger: Record<string, () => void> }).logger;

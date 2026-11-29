@@ -95,6 +95,8 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   private readonly callerConnections = new Map<BullQueueEventsLike, unknown>();
   /** Set when the module closes: a QueueEvents still to be opened is not. */
   private closed = false;
+  /** Counts `closeQueueEvents()` calls, so a QueueEvents still to be opened is not. */
+  private closeGeneration = 0;
   /** Every listener installed, so `onModuleDestroy` can remove it. */
   private readonly listeners: {
     emitter: EmittingQueue;
@@ -244,8 +246,14 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       const startRead = this.lastEventIdOf(queue);
       const start = await within(startRead, START_ID_WAIT_MS);
 
+      // Closing — the module, or the caller's own closeQueueEvents() — while
+      // the read is still out means this QueueEvents is not to be opened.
+      const generation = this.closeGeneration;
       const open = (lastEventId: string | undefined): void => {
-        if (this.closed) return;
+        if (this.closed || this.closeGeneration !== generation) {
+          this.bullmqQueues.splice(this.bullmqQueues.indexOf(managed), 1);
+          return;
+        }
         this.openQueueEvents(QueueEvents, queue, name, managed, lastEventId);
       };
 
@@ -295,6 +303,19 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
         this.logger.warn(
           `The QueueEvents for queue ${name} cannot reach Redis (${managed.code}); it keeps retrying.`,
         );
+      });
+
+      // Connected again after a blip: the queue is recorded again, and a later
+      // failure is logged again. QueueEvents itself forwards errors but not
+      // `ready`; its connection emits it on every connect — `backend` on
+      // BullMQ 6, `connection` (a RedisConnection) on 3 to 5.
+      const connection =
+        (queueEvents as { backend?: ConnectionEvents; connection?: ConnectionEvents }).backend ??
+        (queueEvents as { connection?: ConnectionEvents }).connection;
+      connection?.on?.('ready', () => {
+        managed.state = 'recording';
+        managed.code = undefined;
+        logged = undefined;
       });
 
       // Listening from now on, so nothing is missed once it connects.
@@ -441,6 +462,7 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * Called automatically when the module closes; safe to call yourself.
    */
   async closeQueueEvents(): Promise<void> {
+    this.closeGeneration += 1;
     const opened = this.managedQueueEvents.splice(0);
     await Promise.all(opened.map((queueEvents) => this.closeQueueEventsWithin(queueEvents)));
   }
@@ -716,6 +738,11 @@ const START_ID_WAIT_MS = 1_000;
 
 /** How long closing a QueueEvents may take before its client is disconnected. */
 const CLOSE_WAIT_MS = 1_000;
+
+/** What BullMQ's backend (6) or RedisConnection (3 to 5) emits. */
+interface ConnectionEvents {
+  on?: (event: string, listener: () => void) => unknown;
+}
 
 interface ManagedQueue {
   name: string;
