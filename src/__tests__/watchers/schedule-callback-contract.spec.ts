@@ -179,4 +179,43 @@ describe('a watched cron job', () => {
 
     expect(entries.map((e) => e.status)).toEqual(['started', 'completed']);
   });
+
+  // A PrismaPromise and its kind run when `then` is called. cron 2 and 3 do
+  // not call it without waitForCompletion, so neither may the watcher.
+  describe('whose callback returns a lazy thenable', () => {
+    const lazy = (): { then: (ok: (v: unknown) => unknown) => unknown; ran: number } => {
+      const thenable = {
+        ran: 0,
+        then(ok: (v: unknown) => unknown) {
+          thenable.ran += 1;
+          return Promise.resolve('ran').then(ok);
+        },
+      };
+      return thenable;
+    };
+
+    it('does not run it where cron would not', async () => {
+      const result = lazy();
+      jobs.set('lazy', new Cron35Job(() => result));
+      watcher.onApplicationBootstrap();
+
+      await jobs.get('lazy')!.fireOnTick();
+      await settle();
+
+      expect(result.ran).toBe(0);
+      expect(entries.map((e) => e.status)).toEqual(['started', 'completed']);
+    });
+
+    it('runs it once, and watches it, where cron awaits it', async () => {
+      const result = lazy();
+      jobs.set('lazy', new Cron35Job(() => result, true));
+      watcher.onApplicationBootstrap();
+
+      await jobs.get('lazy')!.fireOnTick();
+      await settle();
+
+      expect(result.ran).toBe(1);
+      expect(entries.map((e) => e.status)).toEqual(['started', 'completed']);
+    });
+  });
 });

@@ -543,7 +543,11 @@ export class ScheduleWatcher
 
     callbacks.forEach((callback, index) => {
       if (typeof callback !== 'function' || wrappers.has(callback)) return;
-      const wrapper = observeCallback(callback as (...args: unknown[]) => unknown, report);
+      const wrapper = observeCallback(
+        callback as (...args: unknown[]) => unknown,
+        report,
+        () => job.waitForCompletion === true,
+      );
       wrappers.set(wrapper, callback);
       callbacks[index] = wrapper;
     });
@@ -623,6 +627,7 @@ export class ScheduleWatcher
 const observeCallback = (
   original: (...args: unknown[]) => unknown,
   report: (outcome: Promise<CallbackOutcome>) => void,
+  awaitedByCron: () => boolean,
 ): ((...args: unknown[]) => unknown) =>
   function (this: unknown, ...args: unknown[]): unknown {
     let result: unknown;
@@ -634,6 +639,18 @@ const observeCallback = (
     }
 
     if (!isThenable(result)) {
+      report(Promise.resolve({ failed: false }));
+      return result;
+    }
+
+    // A thenable that is not a native promise may be lazy — a PrismaPromise
+    // runs its query only when `then` is called. cron calls it only with
+    // `waitForCompletion` (cron 2 and 3 never otherwise; cron 4 calls `catch`
+    // on it, job.js:126-139), so without that it is handed back untouched and
+    // its outcome is not watched: the run is recorded as completed, as it was
+    // before callbacks were watched at all. A native promise is already
+    // running, so reading its outcome changes nothing.
+    if (!(result instanceof Promise) && !awaitedByCron()) {
       report(Promise.resolve({ failed: false }));
       return result;
     }
