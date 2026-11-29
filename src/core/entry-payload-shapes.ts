@@ -15,6 +15,10 @@ import { Entry, EntryType, TraceCorrelation } from '../types';
  * - `user`: the authenticated user, as NestLens recorded it. Masked as
  *   `content`, and by `sensitiveUserFields` as well — the key and every key
  *   under it.
+ * - `headers`: a set of HTTP headers, as a request, a response, an outgoing
+ *   call, a GraphQL operation or a message carried them. Masked as `content`,
+ *   and each header by `sensitiveHeaders` as well — the one place those terms
+ *   apply, so a header is masked the same way in every entry that records it.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
  *   describes each item. Its exact name masks it whole; a term its name only
@@ -25,7 +29,7 @@ import { Entry, EntryType, TraceCorrelation } from '../types';
  * query string masked, and an object found where a string was expected is
  * masked as data.
  */
-export type FieldRule = 'owned' | 'content' | 'user' | PayloadShape;
+export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | PayloadShape;
 
 /** A payload's keys, each with what it holds. A key not listed is data. */
 export interface PayloadShape {
@@ -38,6 +42,7 @@ type RuleFor<V> =
   | 'owned'
   | 'content'
   | 'user'
+  | 'headers'
   | (NonNullable<Element<V>> extends object ? ShapeOf<NonNullable<Element<V>>> : never);
 
 /**
@@ -81,7 +86,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     path: 'owned',
     query: 'content',
     params: 'content',
-    headers: 'content',
+    headers: 'headers',
     body: 'content',
     // The caller's address and client, as it reported them: personal data a
     // reader may have named to hide.
@@ -89,7 +94,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     userAgent: 'content',
     statusCode: 'owned',
     responseBody: 'content',
-    responseHeaders: 'content',
+    responseHeaders: 'headers',
     duration: 'owned',
     memory: 'owned',
     controllerAction: 'owned',
@@ -191,10 +196,10 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     url: 'owned',
     hostname: 'owned',
     path: 'owned',
-    requestHeaders: 'content',
+    requestHeaders: 'headers',
     requestBody: 'content',
     statusCode: 'owned',
-    responseHeaders: 'content',
+    responseHeaders: 'headers',
     responseBody: 'content',
     duration: 'owned',
     error: 'content',
@@ -321,7 +326,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     potentialN1: { field: 'owned', parentType: 'owned', count: 'owned', suggestion: 'owned' },
     ip: 'content',
     userAgent: 'content',
-    headers: 'content',
+    headers: 'headers',
     user: 'user',
     tags: 'owned',
     batchIndex: 'owned',
@@ -369,7 +374,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
       retain: 'owned',
       service: 'owned',
       method: 'owned',
-      headers: 'content',
+      headers: 'headers',
       remoteAddress: 'content',
     },
   },

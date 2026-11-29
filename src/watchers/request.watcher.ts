@@ -324,15 +324,19 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     return nPlusOneOf(this.nPlusOne, requestId);
   }
 
+  /**
+   * The request's headers, flattened to strings.
+   *
+   * Masked by the collector, as every entry's headers are, by
+   * `security.dataMasking.sensitiveHeaders` and its defaults. This used to
+   * mask a fixed list of its own, so a header term a reader configured never
+   * reached a request.
+   */
   private captureHeaders(headers: Request['headers']): Record<string, string> {
-    const sensitiveHeaders = ['authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-auth-token'];
-
     const result: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      if (sensitiveHeaders.includes(key.toLowerCase())) {
-        result[key] = '***';
-      } else if (typeof value === 'string') {
+      if (typeof value === 'string') {
         result[key] = value;
       } else if (Array.isArray(value)) {
         result[key] = value.join(', ');

@@ -256,8 +256,8 @@ const normalised = (name: string): string => name.toLowerCase().replace(/[^a-z0-
 
 /**
  * The terms each field is tried against: the common words, every name the
- * entry type defines, and each name less its first letter — a term the name
- * contains without being it.
+ * entry type defines, and each name less its first letter — a term that ends
+ * the name without being it.
  */
 const termsFor = (type: EntryType): string[] => {
   const names = Object.keys(KEPT[type]);

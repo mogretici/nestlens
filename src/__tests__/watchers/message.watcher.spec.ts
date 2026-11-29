@@ -11,6 +11,7 @@ import { EventPattern, GrpcMethod, MessagePattern, NatsContext } from '@nestjs/m
 import { firstValueFrom, of, throwError } from 'rxjs';
 import { CollectorService } from '../../core/collector.service';
 import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { MessageWatcherConfig } from '../../nestlens.config';
 import { MessageEntry } from '../../types';
 import { ExceptionWatcher } from '../../watchers/exception.watcher';
@@ -53,7 +54,6 @@ const make = (
     { collect } as unknown as CollectorService,
     { watchers: { message } },
     discovery(controllers),
-    new DataMaskerService(),
     exceptions,
   );
   return { watcher, collect };
@@ -83,6 +83,13 @@ const recorded = (collect: ReturnType<typeof vi.fn>): MessageEntry['payload'] =>
   return collect.mock.calls[0][1] as MessageEntry['payload'];
 };
 
+/** What storage receives: the watcher's payload, masked by the collector. */
+const stored = (collect: ReturnType<typeof vi.fn>): MessageEntry['payload'] =>
+  new DataMaskerService().maskPayload(
+    recorded(collect),
+    ENTRY_PAYLOAD_SHAPES.message,
+  ) as MessageEntry['payload'];
+
 describe('MessageWatcher', () => {
   it('records the transport, the headers with their credentials masked, and the answer', async () => {
     const { watcher, collect } = make(true);
@@ -92,7 +99,7 @@ describe('MessageWatcher', () => {
     );
     watcher.onModuleDestroy();
 
-    expect(recorded(collect)).toMatchObject({
+    expect(stored(collect)).toMatchObject({
       transport: 'nats',
       pattern: 'orders.get',
       kind: 'request',
@@ -125,7 +132,7 @@ describe('MessageWatcher', () => {
     await firstValueFrom(watcher.intercept(grpc, answering({ name: 'Ada' })));
     watcher.onModuleDestroy();
 
-    expect(recorded(collect)).toMatchObject({
+    expect(stored(collect)).toMatchObject({
       transport: 'grpc',
       pattern: JSON.stringify(
         Reflect.getMetadata('microservices:pattern', HeroesController.prototype.findOne)[0],

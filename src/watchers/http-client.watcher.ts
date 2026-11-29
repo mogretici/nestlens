@@ -184,6 +184,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   private readonly installed: InstalledInterceptor[] = [];
   private matchesRequestParam?: (fieldName: string) => boolean;
   private matchesResponseParam?: (fieldName: string) => boolean;
+  private matchesHeader?: (fieldName: string) => boolean;
   /** Unsubscribes from the diagnostics channels; set while subscribed. */
   private stopChannels?: () => void;
   /** A sibling records its host through interceptors; the channels are the first watcher's. */
@@ -571,15 +572,6 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     }
   }
 
-  // Default sensitive headers to mask
-  private static readonly DEFAULT_SENSITIVE_HEADERS = [
-    'authorization',
-    'cookie',
-    'set-cookie',
-    'x-api-key',
-    'x-auth-token',
-  ];
-
   // Default sensitive request params to mask
   private static readonly DEFAULT_SENSITIVE_REQUEST_PARAMS = [
     'password',
@@ -607,19 +599,23 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     'token',
   ];
 
+  /**
+   * A call's headers, flattened to strings, with this watcher's own terms masked.
+   *
+   * `security.dataMasking.sensitiveHeaders` and its defaults are the
+   * collector's to apply, as for every entry's headers. `sensitiveHeaders`
+   * here adds to them for outgoing calls alone.
+   */
   private captureHeaders(headers?: Record<string, unknown>): Record<string, string> | undefined {
     if (!headers) return undefined;
 
-    const sensitiveHeaders = [
-      ...HttpClientWatcher.DEFAULT_SENSITIVE_HEADERS,
-      ...(this.config.sensitiveHeaders ?? []),
-    ].map((h) => h.toLowerCase());
-
+    const matchesHeader = (this.matchesHeader ??= createTermMatcher(
+      this.config.sensitiveHeaders ?? [],
+    ));
     const result: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      const lowerKey = key.toLowerCase();
-      if (sensitiveHeaders.includes(lowerKey)) {
+      if (matchesHeader(key)) {
         result[key] = '********';
       } else if (typeof value === 'string') {
         result[key] = value;

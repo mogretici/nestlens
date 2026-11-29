@@ -8,6 +8,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { HttpClientWatcher, NESTLENS_HTTP_CLIENT } from '../../watchers/http-client.watcher';
 
@@ -496,17 +498,20 @@ describe('HttpClientWatcher', () => {
       // Act
       responseInterceptor.onFulfilled(response);
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'http-client',
-        expect.objectContaining({
-          requestHeaders: expect.objectContaining({
-            Authorization: '********',
-            Cookie: '********',
-            'Content-Type': 'application/json',
-          }),
-        }),
-      );
+      // Assert: the built-in header terms are the collector's, for every
+      // entry's headers, so storage receives them masked.
+      const payload = mockCollector.collect.mock.calls[0][1];
+      expect(
+        (
+          new DataMaskerService().maskPayload(payload, ENTRY_PAYLOAD_SHAPES['http-client']) as {
+            requestHeaders: Record<string, string>;
+          }
+        ).requestHeaders,
+      ).toEqual({
+        Authorization: '***REDACTED***',
+        Cookie: '***REDACTED***',
+        'Content-Type': 'application/json',
+      });
     });
 
     it('should mask custom sensitive headers', async () => {

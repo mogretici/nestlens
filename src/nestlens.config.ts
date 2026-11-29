@@ -268,7 +268,7 @@ export interface HttpClientWatcherConfig {
   captureResponseBody?: boolean; // default: true
   ignoreHosts?: string[]; // hosts to ignore (e.g., ['localhost', 'internal-service'])
   // Sensitive data masking (Telescope-like feature)
-  sensitiveHeaders?: string[]; // headers to mask (e.g., ['authorization', 'x-api-key'])
+  sensitiveHeaders?: string[]; // headers to mask on outgoing calls, added to security.dataMasking.sensitiveHeaders (e.g., ['accesskey'])
   sensitiveRequestParams?: string[]; // request body params to mask (e.g., ['password', 'credit_card'])
   sensitiveResponseParams?: string[]; // response body params to mask (e.g., ['access_token', 'api_key'])
   diagnosticsChannels?: boolean; // default: true - record fetch and node:http(s) calls through Node's diagnostics channels
@@ -420,13 +420,11 @@ export interface GraphQLWatcherConfig {
   /** Capture request headers (sensitive headers masked). Default: true */
   captureHeaders?: boolean;
   /**
-   * Additional header names to mask (case-insensitive), merged with the
-   * built-in defaults ['authorization', 'cookie', 'set-cookie', 'x-api-key',
-   * 'x-auth-token']. Example: ['x-csrf-token', 'x-session-id']
-   *
-   * `{ replace: [...] }` masks exactly these instead; see {@link MaskingTerms}.
+   * Header names to mask on GraphQL operations, added to
+   * `security.dataMasking.sensitiveHeaders` and its defaults, which the
+   * collector applies to every entry's headers. Example: ['x-session-id']
    */
-  sensitiveHeaders?: MaskingTerms;
+  sensitiveHeaders?: string[];
   /** Skip introspection queries (__schema, __type). Default: true */
   ignoreIntrospection?: boolean;
   /** Operation names to ignore. Example: ['HealthCheck', 'InternalMetrics'] */

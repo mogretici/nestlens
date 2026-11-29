@@ -160,7 +160,7 @@ NestLensModule.forRoot({
 | `captureRequestBody` | boolean | `true` | Capture request body |
 | `captureResponseBody` | boolean | `true` | Capture response body |
 | `ignoreHosts` | string[] | `[]` | Hosts to ignore |
-| `sensitiveHeaders` | string[] | `[]` | Additional headers to mask |
+| `sensitiveHeaders` | string[] | `[]` | Headers to mask on outgoing calls, on top of `security.dataMasking.sensitiveHeaders` and its defaults |
 | `sensitiveRequestParams` | string[] | `[]` | Request params to mask |
 | `sensitiveResponseParams` | string[] | `[]` | Response params to mask |
 | `diagnosticsChannels` | boolean | `true` | Record `fetch`, `http.request` and `https.request` calls through Node's diagnostics channels. `false` records only an axios instance handed over |

@@ -393,7 +393,7 @@ import { NestLensModule } from 'nestlens';
         httpClient: {
           enabled: true,
           ignoreHosts: ['localhost'],
-          sensitiveHeaders: ['authorization', 'x-api-key'],
+          sensitiveHeaders: ['accesskey'], // on top of security.dataMasking.sensitiveHeaders
           sensitiveRequestParams: ['password', 'creditCard'],
           sensitiveResponseParams: ['accessToken', 'apiKey'],
         },

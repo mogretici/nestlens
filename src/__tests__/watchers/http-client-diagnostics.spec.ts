@@ -17,6 +17,8 @@ import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import axios from 'axios';
 import { CollectorService } from '../../core/collector.service';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { runInRequestContext } from '../../core/request-context';
 import { withoutRecording } from '../../core/unrecorded-calls';
 import { HttpClientWatcherConfig, NestLensConfig } from '../../nestlens.config';
@@ -133,6 +135,10 @@ describe('HttpClientWatcher through diagnostics channels', () => {
     return matching[0];
   };
 
+  /** What storage receives: the watcher's payload, masked by the collector. */
+  const stored = (payload: Payload): Payload =>
+    new DataMaskerService().maskPayload(payload, ENTRY_PAYLOAD_SHAPES['http-client']) as Payload;
+
   /** Lets anything that would be recorded late be recorded. */
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -153,13 +159,14 @@ describe('HttpClientWatcher through diagnostics channels', () => {
         statusCode: 200,
       });
       expect(payload.duration).toBeGreaterThanOrEqual(0);
-      expect(payload.requestHeaders).toMatchObject({
-        authorization: '********',
+      // Header terms are the collector's, applied to every entry's headers.
+      expect(stored(payload).requestHeaders).toMatchObject({
+        authorization: '***REDACTED***',
         'x-trace': 'abc',
       });
-      expect(payload.responseHeaders).toMatchObject({
+      expect(stored(payload).responseHeaders).toMatchObject({
         'content-type': 'application/json',
-        'set-cookie': '********',
+        'set-cookie': '***REDACTED***',
       });
       expect(payload.error).toBeUndefined();
     });
@@ -273,8 +280,8 @@ describe('HttpClientWatcher through diagnostics channels', () => {
         hostname: '127.0.0.1',
         statusCode: 200,
       });
-      expect(payload.requestHeaders).toMatchObject({ 'x-api-key': '********' });
-      expect(payload.responseHeaders).toMatchObject({ 'set-cookie': '********' });
+      expect(stored(payload).requestHeaders).toMatchObject({ 'x-api-key': '***REDACTED***' });
+      expect(stored(payload).responseHeaders).toMatchObject({ 'set-cookie': '***REDACTED***' });
       // node:http publishes no body on its channels.
       expect(payload.requestBody).toBeUndefined();
       expect(payload.responseBody).toBeUndefined();

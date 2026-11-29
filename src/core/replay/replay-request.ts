@@ -241,7 +241,11 @@ export const checkReplayPath = (
   return path;
 };
 
-/** The request watcher's own mask for an authorization or cookie header. */
+/**
+ * What the request watcher stored for an authorization or cookie header before
+ * 0.21.0, when it masked headers itself. Such entries outlive an upgrade in
+ * SQLite and Redis, and replaying one would send this as the credential.
+ */
 const WATCHER_HEADER_MASK = '***';
 
 /** What NestLens stores in place of a body over the capture limit. */

@@ -377,7 +377,9 @@ export class DataMaskerService {
   }
 
   /**
-   * Mask sensitive headers.
+   * Masks a set of headers as the collector masks one in an entry: by the
+   * header terms and the body and query terms. For headers that go somewhere
+   * other than storage — the response a replay hands back.
    */
   maskHeaders(headers: Record<string, unknown>): Record<string, string> {
     if (!headers || typeof headers !== 'object') {
@@ -387,7 +389,7 @@ export class DataMaskerService {
     const masked: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      if (this.matchesHeader(key)) {
+      if (this.matchesHeader(key) || this.matchesParam(key)) {
         assignKey(masked, key, this.maskReplacement);
       } else {
         assignKey(masked, key, String(value ?? ''));
@@ -438,10 +440,13 @@ export class DataMaskerService {
    * `userData` is set below a key the shape marks `user`, where the
    * user-field terms apply as well as the body and query ones.
    *
-   * `hidden` is set below a nested shape whose name a term contains without
-   * being it — `error` in `errors`, `req` in `request`. Before shapes that term
-   * masked the whole structure, and what the application put inside it went
-   * with it; it still does. Only NestLens's own fields beneath come back.
+   * `hidden` is set below a nested shape whose name a term covers without
+   * being it — `error` covers `errors`. Before shapes that term masked the
+   * whole structure, and what the application put inside it went with it; it
+   * still does. Only NestLens's own fields beneath come back.
+   *
+   * `headerNames` is set on the value of a key the shape marks `headers`: its
+   * keys are header names, matched by the header terms as well.
    */
   private maskValue(
     value: unknown,
@@ -451,6 +456,7 @@ export class DataMaskerService {
     shape?: PayloadShape,
     userData = false,
     hidden = false,
+    headerNames = false,
   ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
@@ -505,9 +511,17 @@ export class DataMaskerService {
       // A shape given for an array describes each of its items.
       return Array.isArray(value)
         ? value.map((item) =>
-            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden),
+            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden, headerNames),
           )
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData, hidden);
+        : this.maskObjectAt(
+            value as Record<string, unknown>,
+            depth,
+            walk,
+            own,
+            userData,
+            hidden,
+            headerNames,
+          );
     } finally {
       walk.path.delete(value);
     }
@@ -754,6 +768,7 @@ export class DataMaskerService {
     shape?: PayloadShape,
     userData = false,
     hidden = false,
+    headerNames = false,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
@@ -767,7 +782,10 @@ export class DataMaskerService {
       const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
       const nestlens = rule === 'owned' || nested !== undefined;
       const ofUser = userData || rule === 'user';
-      const contains = this.matchesParam(key) || (ofUser && this.matchesUserField(key));
+      const contains =
+        this.matchesParam(key) ||
+        (ofUser && this.matchesUserField(key)) ||
+        (headerNames && this.matchesHeader(key));
       const masks = nestlens
         ? this.namesParam(key) || (ofUser && this.namesUserField(key))
         : contains;
@@ -791,7 +809,7 @@ export class DataMaskerService {
         assignKey(
           masked,
           key,
-          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides),
+          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides, rule === 'headers'),
         );
       }
     }

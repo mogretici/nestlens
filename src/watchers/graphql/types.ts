@@ -88,7 +88,9 @@ export const GRAPHQL_DEFAULTS = {
     'pin',
   ],
   captureHeaders: true,
-  sensitiveHeaders: ['authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-auth-token'],
+  // Added to `security.dataMasking.sensitiveHeaders`, which the collector
+  // applies to every entry's headers; this list holds GraphQL's own.
+  sensitiveHeaders: [] as string[],
   ignoreIntrospection: true,
   ignoreOperations: [] as string[],
   traceFieldResolvers: false,
@@ -189,10 +191,7 @@ export function resolveGraphQLConfig(
     captureVariables: config.captureVariables ?? GRAPHQL_DEFAULTS.captureVariables,
     sensitiveVariables: mergeSensitiveVariables(collectorTerms, config.sensitiveVariables),
     captureHeaders: config.captureHeaders ?? GRAPHQL_DEFAULTS.captureHeaders,
-    sensitiveHeaders: resolveMaskingTerms(
-      GRAPHQL_DEFAULTS.sensitiveHeaders,
-      config.sensitiveHeaders,
-    ),
+    sensitiveHeaders: config.sensitiveHeaders ?? GRAPHQL_DEFAULTS.sensitiveHeaders,
     ignoreIntrospection: config.ignoreIntrospection ?? GRAPHQL_DEFAULTS.ignoreIntrospection,
     ignoreOperations: config.ignoreOperations ?? GRAPHQL_DEFAULTS.ignoreOperations,
     traceFieldResolvers: config.traceFieldResolvers ?? GRAPHQL_DEFAULTS.traceFieldResolvers,

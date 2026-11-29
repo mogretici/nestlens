@@ -11,7 +11,6 @@ import { DiscoveryService } from '@nestjs/core';
 import { Observable } from 'rxjs';
 import { finalize, tap } from 'rxjs/operators';
 import { CollectorService } from '../core/collector.service';
-import { DataMaskerService } from '../core/data-masker.service';
 import {
   EVENT_PATTERN_HANDLER,
   PATTERN_HANDLER_METADATA_KEY,
@@ -58,7 +57,6 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
     @Inject(NESTLENS_CONFIG)
     nestlensConfig: NestLensConfig,
     discovery: DiscoveryService,
-    private readonly masker: DataMaskerService,
     @Optional()
     private readonly exceptions?: ExceptionWatcher,
     @Optional()
@@ -162,15 +160,16 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
     );
   }
 
-  /** What the transport said, its credentials masked, and a gRPC call's service and method. */
+  /**
+   * What the transport said, and a gRPC call's service and method. Its
+   * headers are masked by the collector, as every entry's are.
+   */
   private transportContext(
     described: DescribedMessage,
     declared: unknown,
   ): MessageTransportContext | undefined {
-    const headers = described.context?.headers;
     const context: MessageTransportContext = {
       ...described.context,
-      ...(headers ? { headers: this.masker.maskHeaders(headers) } : {}),
       ...(described.transport === 'grpc' ? grpcMethodOf(declared) : {}),
     };
     const kept = Object.entries(context).filter(([, value]) => value !== undefined);

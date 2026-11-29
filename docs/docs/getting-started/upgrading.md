@@ -300,6 +300,36 @@ matched whole words before, and left them readable.
 
 Entries already stored keep what they were stored with.
 
+### `sensitiveHeaders` masks every entry's headers
+
+`security.dataMasking.sensitiveHeaders` was read and documented, and reached
+only a replay's response and a microservice message. Each watcher masked a list
+of its own: the request watcher five headers (`authorization`, `cookie`,
+`set-cookie`, `x-api-key`, `x-auth-token`), the HTTP client and GraphQL watchers
+the same five, and a response's headers none at all. So
+`sensitiveHeaders: ['x-tenant-key']` stored every request's tenant key, and a
+response's `Set-Cookie`, the session it hands out, was stored in the clear.
+
+The collector now applies the header terms, with their defaults, to every set
+of headers an entry records — a request's and its response's, an outgoing
+call's, a GraphQL operation's and a message's — and matches each header by the
+body and query terms as well. Recorded after the upgrade:
+
+- a response's `Set-Cookie`, and any header your terms name, are masked;
+- `x-access-token`, `x-refresh-token`, `x-csrf-token` and `proxy-authorization`,
+  which were defaults on paper, are masked in requests, outgoing calls and
+  GraphQL operations;
+- a masked header reads `***REDACTED***` (or your `maskReplacement`), where a
+  request's read `***` and an outgoing call's `********`.
+
+`watchers.httpClient.sensitiveHeaders` and `watchers.graphql.sensitiveHeaders`
+now add to these for that watcher alone. The GraphQL option takes a list of
+names: `{ replace: [...] }` there is a TypeScript error, because a watcher can
+no longer unmask what the collector masks. To mask fewer headers, narrow them
+for every entry with `security.dataMasking.sensitiveHeaders: { replace: [...] }`.
+That now replaces the list everywhere; it used to leave the request watcher's
+five masked regardless.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

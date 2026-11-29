@@ -65,7 +65,13 @@ headers: {
 
 ### Masked Header Patterns
 
-By default, these 9 headers are masked (case-insensitive):
+These terms, and any you add with `security.dataMasking.sensitiveHeaders`,
+are applied to every set of headers an entry records — a request's and its
+response's, an outgoing call's, a GraphQL operation's and a microservice
+message's — by the collector, so a header is masked the same way in every tab.
+A header is matched by the [usual rule](#how-a-field-name-is-matched) and by the
+[body and query terms](#default-masked-bodyquery-parameters) as well. By
+default, these 9 are masked (case-insensitive):
 
 - `authorization`
 - `cookie`
@@ -81,18 +87,17 @@ The default replacement string is `***REDACTED***`.
 
 ### HTTP Client Requests
 
-Outbound HTTP requests also mask sensitive headers:
+Outbound calls have their headers masked by the terms above. A header that only
+outgoing calls carry can be added for them alone; the GraphQL watcher's
+`sensitiveHeaders` does the same for operations:
 
 ```typescript
 // HTTP Client Watcher config
 NestLensModule.forRoot({
   watchers: {
     httpClient: {
-      sensitiveHeaders: [
-        'authorization',
-        'x-api-key',
-        'api-key',
-      ],
+      // On top of security.dataMasking.sensitiveHeaders and its defaults
+      sensitiveHeaders: ['accesskey', 'x-firebase-appcheck'],
     },
   },
 })

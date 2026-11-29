@@ -10,6 +10,7 @@ import { GraphQLPayload, MAX_RECORDED_ERRORS } from '@/types';
 import { ResolvedGraphQLConfig } from '../types';
 import { selectsIntrospection } from '../utils/query-parser';
 import { assignKey } from '../../../core/safe-assign';
+import { createTermMatcher } from '../../../core/term-matcher';
 
 /** What an error from either server carries, of which four parts are read. */
 export interface GraphQLErrorLike {
@@ -28,6 +29,7 @@ export type OnOperationCollected = (payload: GraphQLPayload, requestId: string) 
  */
 export abstract class BaseGraphQLAdapter {
   protected config!: ResolvedGraphQLConfig;
+  private headerMatcher?: (name: string) => boolean;
   protected collector!: CollectorService;
   protected onCollect?: OnOperationCollected;
 
@@ -50,6 +52,7 @@ export abstract class BaseGraphQLAdapter {
     onCollect?: OnOperationCollected,
   ): void {
     this.config = config;
+    this.headerMatcher = undefined;
     this.collector = collector;
     this.onCollect = onCollect;
   }
@@ -216,14 +219,16 @@ export abstract class BaseGraphQLAdapter {
   }
 
   /**
-   * Mask sensitive header values
+   * An operation's headers, flattened to strings, with this watcher's own
+   * `sensitiveHeaders` masked. `security.dataMasking.sensitiveHeaders` and its
+   * defaults are the collector's to apply, as for every entry's headers.
    */
   protected maskHeaders(headers: Record<string, unknown>): Record<string, string> {
-    const sensitiveHeaders = this.config.sensitiveHeaders.map((h) => h.toLowerCase());
+    const matchesHeader = (this.headerMatcher ??= createTermMatcher(this.config.sensitiveHeaders));
     const result: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      if (sensitiveHeaders.includes(key.toLowerCase())) {
+      if (matchesHeader(key)) {
         assignKey(result, key, '***');
       } else if (typeof value === 'string') {
         assignKey(result, key, value);

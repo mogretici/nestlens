@@ -409,7 +409,7 @@ describe('Documentation consistency with code', () => {
       // still reaches by its own name.
       const contentKeys = (shape: PayloadShape): string[] =>
         Object.entries(shape).flatMap(([key, rule]) =>
-          rule === 'content' || rule === 'user'
+          rule === 'content' || rule === 'user' || rule === 'headers'
             ? [key]
             : typeof rule === 'object'
               ? contentKeys(rule)
