@@ -47,6 +47,9 @@ import { NestLensTool, NestLensToolManifest, buildToolManifest } from './tools';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
 
+/** The entry types whose watcher opens a request context: the rest are recorded inside one. */
+const CONTEXT_OWNERS: ReadonlySet<EntryType> = new Set(['request', 'message', 'websocket']);
+
 /**
  * Every handler here takes an unused `@Res() _res` parameter. It is not a
  * mistake and the value is never touched: its presence is how a handler tells
@@ -152,7 +155,7 @@ export class NestLensApiController {
    */
   @NestLensTool({
     description:
-      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
+      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), message (messageStatuses, messageTransports, messagePatterns), websocket (websocketStatuses, websocketEvents, gateways), and so on. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
   })
   @Get('entries/cursor')
   async getEntriesWithCursor(
@@ -230,7 +233,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'One entry in full by id. For a request entry it also returns what that request produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why a request was slow or failed.',
+      'One entry in full by id. For a request, a microservice message or a WebSocket message it also returns what handling it produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why it was slow or failed.',
   })
   @Get('entries/:id')
   async getEntry(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
@@ -240,8 +243,9 @@ export class NestLensApiController {
       throw NestLensApiException.entryNotFound(id);
     }
 
-    // If it's a request entry, also get related queries, exceptions, logs
-    if (entry.type === 'request' && entry.requestId) {
+    // An entry that opens a request context — an HTTP request, a message a
+    // microservice or a gateway handled — comes with what was recorded in it.
+    if (CONTEXT_OWNERS.has(entry.type) && entry.requestId) {
       const related = await this.storage.find({
         requestId: entry.requestId,
         limit: 100,

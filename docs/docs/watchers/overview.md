@@ -21,7 +21,7 @@ Watchers are specialized services that hook into different parts of your applica
 
 ## Available Watchers
 
-NestLens provides 19 different watchers to cover various aspects of your application:
+NestLens provides 21 different watchers to cover various aspects of your application:
 
 | Watcher | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -44,6 +44,8 @@ NestLens provides 19 different watchers to cover various aspects of your applica
 | [Batch](./batch) | `batch` | Disabled | Tracks batch/bulk operations |
 | [Dump](./dump) | `dump` | Disabled | Monitors database dumps and imports |
 | [GraphQL](./graphql) | `graphql` | Disabled | Tracks GraphQL operations and subscriptions |
+| [Message](./message) | `message` | Disabled | Tracks microservice messages on every transport |
+| [WebSocket](./websocket) | `websocket` | Disabled | Tracks WebSocket gateway messages |
 
 ## Default Enabled vs Disabled Watchers
 
@@ -56,7 +58,7 @@ The following watchers are enabled by default because they provide essential mon
 - **Exception** - Error tracking
 - **Log** - Application logging
 
-### Disabled by Default (15 watchers)
+### Disabled by Default (17 watchers)
 
 Most watchers are disabled by default to avoid overhead and because they require specific integrations or services:
 
@@ -218,6 +220,8 @@ added to the request path.
 | Batch | A processor under `NESTLENS_BATCH_PROCESSOR` was wrapped, or `trackBatch()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | Dump | A service under `NESTLENS_DUMP_SERVICE` was wrapped, or `trackDump()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | GraphQL | Its plugin is registered: an Apollo server started with it, Mercurius accepted its hooks, or `getPlugin()` handed it out to be [wired by hand](./graphql.md#manual-wiring). | `waiting`: no server package, or a plugin no server has taken. |
+| Message | A controller has a `@MessagePattern` or `@EventPattern` handler, which it is bound to. | `waiting`: there is none. |
+| WebSocket | A `@WebSocketGateway` provider has a `@SubscribeMessage` handler, which it is bound to. | `waiting`: there is none. |
 
 ## Watcher Configuration Patterns
 
@@ -314,7 +318,7 @@ do nothing and it installs nothing.
 
 ## Request Correlation
 
-Watchers automatically correlate entries with HTTP requests when possible. Each request is assigned a unique ID that propagates through related operations:
+Watchers automatically correlate entries with HTTP requests when possible. Each request — and each message a microservice handler or a WebSocket gateway receives — is assigned a unique ID that propagates through related operations:
 
 ```typescript
 // Request generates ID: abc-123

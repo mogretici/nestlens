@@ -3,11 +3,15 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import { Transport } from '@nestjs/microservices';
 import { CollectorService, NestLensLogger } from 'nestlens';
+import { createServer } from 'node:net';
+import { io } from 'socket.io-client';
 import { AppModule } from './../src/app.module';
 import Redis from 'ioredis';
 import { redisUrl } from './../src/redis/redis-url';
 import { QUEUE_PREFIX } from './../src/redis/redis-features.module';
+import { microservicePort } from './../src/pricing/pricing.constants';
 
 const API = '/nestlens/__nestlens__/api';
 const ADMIN = '1';
@@ -35,6 +39,8 @@ const IN_PROCESS = [
   'command',
   'view',
   'graphql',
+  'message',
+  'websocket',
 ] as const;
 
 const NEEDS_REDIS = ['job', 'redis'] as const;
@@ -47,8 +53,43 @@ interface WatcherStatus {
 
 interface Entry<P = Record<string, unknown>> {
   type: string;
+  requestId?: string;
   payload: P;
 }
+
+interface MessagePayload {
+  transport: string;
+  pattern: string;
+  kind: string;
+  status: string;
+  response?: { total?: number };
+}
+
+interface WebSocketPayload {
+  event: string;
+  gateway: string;
+  adapter?: string;
+  namespace?: string;
+  status: string;
+  response?: unknown;
+}
+
+interface ExceptionPayload {
+  name: string;
+  context?: string;
+  origin?: { type: string; pattern: string; transport?: string };
+}
+
+/** A port nothing on 127.0.0.1 holds, for the pricing microservice. */
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
 
 /**
  * The example application, booted the way `main.ts` boots it and driven over
@@ -88,12 +129,20 @@ describe('the example application', () => {
   };
 
   beforeAll(async () => {
+    process.env.MICROSERVICE_PORT = String(await freePort());
+
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
 
     app = moduleFixture.createNestApplication({ bufferLogs: true });
     app.useLogger(app.get(NestLensLogger));
+    // Hybrid, as `main.ts` connects it: the pricing microservice's handlers.
+    app.connectMicroservice({
+      transport: Transport.TCP,
+      options: { host: '127.0.0.1', port: microservicePort() },
+    });
+    await app.startAllMicroservices();
     // A real port: the HTTP client calls this application's own warehouse API
     // and webhook receiver, so it has to be listening.
     await app.listen(0, '127.0.0.1');
@@ -217,6 +266,29 @@ describe('the example application', () => {
     const lines = await http().get('/orders/lines').expect(200);
     orderLines = (lines.body as unknown[]).length;
 
+    // The pricing microservice, over TCP through the app's own ClientProxy.
+    await http().get('/pricing/1?quantity=2').expect(200);
+    await http().get('/pricing/999').expect(404);
+
+    // The stock gateway, over Socket.IO.
+    const socket = io(`${selfUrl}/stock`, {
+      transports: ['websocket'],
+      forceNew: true,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve());
+        socket.once('connect_error', reject);
+      });
+      await socket.emitWithAck('stock.watch', { productId: 1 });
+      await new Promise<void>((resolve) => {
+        socket.once('exception', () => resolve());
+        socket.emit('stock.reserve', { productId: 1, quantity: 3 });
+      });
+    } finally {
+      socket.close();
+    }
+
     // Entries are buffered for up to a second; the tests read what is stored,
     // and the N+1 tags follow each save.
     await app.get(CollectorService).flush();
@@ -244,6 +316,81 @@ describe('the example application', () => {
 
   it.each(IN_PROCESS)('records %s entries from the traffic', async (type) => {
     expect(await eventually(type)).not.toEqual([]);
+  });
+
+  it('records the pricing microservice: a quote, an event and a refusal', async () => {
+    const messages = await eventually<MessagePayload>(
+      'message',
+      ({ payload }) => payload.pattern === 'pricing.viewed',
+    );
+    const quotes = messages.filter(
+      ({ payload }) => payload.pattern === 'pricing.quote',
+    );
+    const answered = quotes.find(
+      ({ payload }) => payload.status === 'completed',
+    );
+    const refused = quotes.find(({ payload }) => payload.status === 'failed');
+
+    expect(answered?.payload).toMatchObject({
+      transport: 'tcp',
+      kind: 'request',
+    });
+    expect(answered?.payload.response?.total).toBeGreaterThan(0);
+    expect(refused).toBeDefined();
+    expect(
+      messages.find(({ payload }) => payload.pattern === 'pricing.viewed')
+        ?.payload.kind,
+    ).toBe('event');
+
+    const exceptions = await entries<ExceptionPayload>('exception');
+    const thrown = exceptions.find(
+      ({ payload }) => payload.origin?.pattern === 'pricing.quote',
+    );
+    expect(thrown?.payload).toMatchObject({
+      name: 'RpcException',
+      context: 'RPC',
+      origin: { type: 'message', transport: 'tcp' },
+    });
+    expect(thrown?.requestId).toBe(refused?.requestId);
+
+    // The query the quote ran belongs to the message, as one would to a request.
+    const queries = await entries('query');
+    expect(
+      queries.some((query) => query.requestId === answered?.requestId),
+    ).toBe(true);
+  });
+
+  it('records the stock gateway: an acknowledged watch and a refused reservation', async () => {
+    const events = await eventually<WebSocketPayload>(
+      'websocket',
+      ({ payload }) => payload.event === 'stock.reserve',
+    );
+    const watched = events.find(
+      ({ payload }) => payload.event === 'stock.watch',
+    );
+    const reserved = events.find(
+      ({ payload }) => payload.event === 'stock.reserve',
+    );
+
+    expect(watched?.payload).toMatchObject({
+      gateway: 'StockGateway',
+      adapter: 'socket.io',
+      namespace: '/stock',
+      status: 'completed',
+      response: { productId: 1 },
+    });
+    expect(reserved?.payload.status).toBe('failed');
+
+    const exceptions = await entries<ExceptionPayload>('exception');
+    const thrown = exceptions.find(
+      ({ payload }) => payload.origin?.pattern === 'stock.reserve',
+    );
+    expect(thrown?.payload).toMatchObject({
+      name: 'WsException',
+      context: 'WebSocket',
+      origin: { type: 'websocket' },
+    });
+    expect(thrown?.requestId).toBe(reserved?.requestId);
   });
 
   it('records the SQL TypeORM ran, with its parameters', async () => {

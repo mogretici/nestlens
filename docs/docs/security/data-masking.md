@@ -304,7 +304,8 @@ Your application's fields — those of a body, a query string, headers, route
 parameters, a session, the signed-in user, a job's data and result, an event's
 payload, a cached value, a model's data and `where`, a command's payload, a log
 line's metadata, a gate's context, a view's locals, a notification's metadata,
-GraphQL variables, responses and error `extensions` — are matched as described
+GraphQL variables, responses and error `extensions`, a microservice message's
+or a WebSocket message's data and response — are matched as described
 above, at any depth: `password` masks `confirmPassword`.
 
 The fields NestLens defines to describe an entry — `statusCode`, `duration`,
@@ -348,7 +349,7 @@ other field, its own name included:
 | HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody`, `error` |
 | GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `message` and `extensions` |
 | Query | `parameters`, `connection`, `error` |
-| Exception | the `body` of its `request` |
+| Exception | the `body` of its `request`, the `data` of its `origin` |
 | Log | `metadata` |
 | Cache | `value` |
 | Event | `payload` |
@@ -363,6 +364,8 @@ other field, its own name included:
 | Gate | `userId`, `reason`, `context` |
 | Batch | `errors` |
 | Dump | `source`, `destination`, `error` |
+| Message | `data`, `response`, `error`, and in its `context` the `key`, the `headers` and the `remoteAddress` |
+| WebSocket | `ip`, `data`, `response`, `error` |
 
 So a term such as `data` still masks a job's data whole, and
 `headers.authorization` and `body.password` are masked as before.

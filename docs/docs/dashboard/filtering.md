@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Filtering
 
-The API accepts 51 filter parameters, and the dashboard reaches them from the
+The API accepts 57 filter parameters, and the dashboard reaches them from the
 header, the search box and the values in each table.
 
 ## Filter Types
@@ -165,6 +165,20 @@ Available on every list:
   error badge on a row sets it
 - **N+1** (`hasN1`) - `true` for operations with a suspected N+1; the N+1
   badge on a row sets it
+
+### Message Filters
+
+- **Statuses** (`messageStatuses`) - completed, failed
+- **Transports** (`messageTransports`) - tcp, redis, nats, mqtt, rmq, kafka,
+  grpc, or a custom strategy's name
+- **Patterns** (`messagePatterns`) - Contains, against the pattern as recorded
+  (an object pattern is JSON)
+
+### WebSocket Filters
+
+- **Statuses** (`websocketStatuses`) - completed, failed
+- **Events** (`websocketEvents`) - Contains, against the event name
+- **Gateways** (`gateways`) - The gateway's class name
 
 ## Filter UI Components
 

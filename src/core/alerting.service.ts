@@ -271,10 +271,14 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
         name?: string;
         message?: string;
         request?: { method?: string; url?: string };
+        origin?: { type?: string; pattern?: string; transport?: string };
       };
+      // Where it was thrown: the route, or the message or gateway event.
       const route = payload.request?.url
         ? ` (${payload.request.method ?? 'GET'} ${payload.request.url})`
-        : '';
+        : payload.origin?.pattern
+          ? ` (${payload.origin.transport ?? payload.origin.type ?? 'message'} ${payload.origin.pattern})`
+          : '';
       return {
         type: entry.type,
         title: payload.name ?? 'Exception',

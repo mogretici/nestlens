@@ -31,6 +31,7 @@ import {
 } from '../../index';
 import { WatcherStatusReport, WatcherStatusService } from '../../watchers/watcher-status.service';
 import { CollectorService } from '../../core/collector.service';
+import { ENTRY_TYPES } from '../../types';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -421,7 +422,7 @@ describe('GET __nestlens__/api/watchers', () => {
 
     // Assert
     expect(response.status).toBe(200);
-    expect(body.data).toHaveLength(19);
+    expect(body.data.map((report) => report.type)).toEqual([...ENTRY_TYPES]);
     expect(body.data.find((report) => report.type === 'redis')).toMatchObject({
       option: 'watchers.redis',
       state: 'waiting',

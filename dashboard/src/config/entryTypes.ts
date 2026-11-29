@@ -529,6 +529,62 @@ export const ENTRY_TYPES = {
       // not through the filter config (similar to slow/resolved in other pages)
     },
   },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // MESSAGE
+  // ─────────────────────────────────────────────────────────────────────────
+  message: {
+    displayName: 'Message',
+    pluralName: 'Messages',
+    route: 'messages',
+    icon: 'Send',
+    measuresDuration: true,
+    filters: {
+      statuses: {
+        urlKey: 'messageStatuses',
+        displayName: 'Status',
+        values: ['completed', 'failed'],
+      },
+      transports: {
+        urlKey: 'messageTransports',
+        displayName: 'Transport',
+        values: ['tcp', 'redis', 'nats', 'mqtt', 'rmq', 'kafka', 'grpc'],
+      },
+      patterns: {
+        urlKey: 'messagePatterns',
+        displayName: 'Pattern',
+        values: [], // Dynamic
+      },
+    },
+  },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // WEBSOCKET
+  // ─────────────────────────────────────────────────────────────────────────
+  websocket: {
+    displayName: 'WebSocket',
+    pluralName: 'WebSockets',
+    route: 'websockets',
+    icon: 'Plug',
+    measuresDuration: true,
+    filters: {
+      statuses: {
+        urlKey: 'websocketStatuses',
+        displayName: 'Status',
+        values: ['completed', 'failed'],
+      },
+      events: {
+        urlKey: 'websocketEvents',
+        displayName: 'Event',
+        values: [], // Dynamic
+      },
+      gateways: {
+        urlKey: 'gateways',
+        displayName: 'Gateway',
+        values: [], // Dynamic
+      },
+    },
+  },
 } as const;
 
 // ============================================================================
@@ -543,7 +599,7 @@ export type ListType =
   | 'requests' | 'queries' | 'exceptions' | 'logs' | 'events'
   | 'jobs' | 'cache' | 'mail' | 'schedule' | 'http-client'
   | 'redis' | 'models' | 'notifications' | 'views' | 'commands'
-  | 'gates' | 'batches' | 'dumps' | 'graphql';
+  | 'gates' | 'batches' | 'dumps' | 'graphql' | 'messages' | 'websockets';
 
 /** Generate all possible URL keys from the config */
 type ExtractUrlKeys<T> = T extends { filters: infer F }
@@ -563,7 +619,8 @@ export type FilterCategory =
   | 'types' | 'sources' | 'names' | 'levels' | 'contexts'
   | 'queues' | 'operations' | 'commands' | 'formats'
   | 'actions' | 'entities' | 'results'
-  | 'operationTypes' | 'operationNames';
+  | 'operationTypes' | 'operationNames'
+  | 'transports' | 'patterns' | 'events' | 'gateways';
 
 /**
  * Filter type for ClickableBadge navigation.
@@ -608,6 +665,8 @@ const ROUTE_TO_TYPE: Record<string, EntryTypeName> = {
   batches: 'batch',
   dumps: 'dump',
   graphql: 'graphql',
+  messages: 'message',
+  websockets: 'websocket',
 };
 
 // ============================================================================

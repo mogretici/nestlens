@@ -65,10 +65,24 @@ function describeObject(value: Record<string, unknown>): string {
   return describeValue(value);
 }
 
+/**
+ * An error's own name, or its class's when it never set one.
+ *
+ * `RpcException` and `WsException` leave `name` at `Error.prototype`'s, as
+ * does any `class OutOfStock extends Error {}` — so every one of them was
+ * recorded as `Error`, and grouped with every other.
+ */
+const errorName = (error: Error): string => {
+  if (error.name && error.name !== 'Error') return error.name;
+
+  const className = error.constructor?.name;
+  return className && className !== 'Object' ? className : 'Error';
+};
+
 export function describeThrown(value: unknown): ThrownValue {
   if (value instanceof Error) {
     return {
-      name: value.name || 'Error',
+      name: errorName(value),
       message: value.message || '',
       status: readStatus(value),
       stack: value.stack,

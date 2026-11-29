@@ -55,6 +55,8 @@ export type FilterCategory =
   | 'results'
   // GraphQL categories
   | 'operationTypes' | 'operationNames'
+  // Message and WebSocket categories
+  | 'transports' | 'patterns' | 'events' | 'gateways'
   // Special category for custom tags
   | 'tags';
 

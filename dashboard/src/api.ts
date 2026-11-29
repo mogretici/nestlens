@@ -182,6 +182,14 @@ export interface CursorFilters {
   hasN1?: boolean;
   /** Requests and queries tagged N+1 by the query watcher. */
   nPlusOne?: boolean;
+  // Message
+  messageStatuses?: string[];
+  messageTransports?: string[];
+  messagePatterns?: string[];
+  // WebSocket
+  websocketStatuses?: string[];
+  websocketEvents?: string[];
+  gateways?: string[];
   // Common
   /** Everything one request produced. */
   requestId?: string;
@@ -273,6 +281,14 @@ export async function getEntriesWithCursor(params: {
     if (f.hasErrors !== undefined) searchParams.set('hasErrors', f.hasErrors.toString());
     if (f.hasN1 !== undefined) searchParams.set('hasN1', f.hasN1.toString());
     if (f.nPlusOne !== undefined) searchParams.set('nPlusOne', f.nPlusOne.toString());
+    // Message filters
+    if (f.messageStatuses && f.messageStatuses.length > 0) searchParams.set('messageStatuses', f.messageStatuses.join(','));
+    if (f.messageTransports && f.messageTransports.length > 0) searchParams.set('messageTransports', f.messageTransports.join(','));
+    if (f.messagePatterns && f.messagePatterns.length > 0) searchParams.set('messagePatterns', f.messagePatterns.join(','));
+    // WebSocket filters
+    if (f.websocketStatuses && f.websocketStatuses.length > 0) searchParams.set('websocketStatuses', f.websocketStatuses.join(','));
+    if (f.websocketEvents && f.websocketEvents.length > 0) searchParams.set('websocketEvents', f.websocketEvents.join(','));
+    if (f.gateways && f.gateways.length > 0) searchParams.set('gateways', f.gateways.join(','));
     // Common filters
     if (f.requestId) searchParams.set('requestId', f.requestId);
     if (f.tags && f.tags.length > 0) searchParams.set('tags', f.tags.join(','));

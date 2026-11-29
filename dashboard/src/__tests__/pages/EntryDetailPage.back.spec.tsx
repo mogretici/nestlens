@@ -38,6 +38,8 @@ const PAYLOADS: Record<string, Record<string, unknown>> = {
   log: { level: 'log', message: 'hello' },
   'http-client': { method: 'GET', url: 'https://x.test', hostname: 'x.test', path: '/', duration: 1, statusCode: 200 },
   dump: { operation: 'export', status: 'completed', duration: 1 },
+  message: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'completed', duration: 1 },
+  websocket: { event: 'chat', gateway: 'ChatGateway', status: 'completed', duration: 1 },
 };
 
 const open = async (type: string) => {
@@ -69,6 +71,8 @@ describe('the back arrow', () => {
     ['log', '/logs'],
     ['http-client', '/http-client'],
     ['dump', '/dumps'],
+    ['message', '/messages'],
+    ['websocket', '/websockets'],
   ])('sends a %s to %s', async (type, route) => {
     const arrow = await open(type);
 

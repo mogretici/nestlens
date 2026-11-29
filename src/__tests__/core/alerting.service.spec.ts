@@ -114,6 +114,24 @@ describe('AlertingService', () => {
     service.onModuleDestroy();
   });
 
+  it.each([
+    [{ type: 'message', pattern: 'orders.create', transport: 'kafka' }, '(kafka orders.create)'],
+    [{ type: 'websocket', pattern: 'chat:send' }, '(websocket chat:send)'],
+  ] as const)(
+    'says which message or gateway event an exception came from',
+    async (origin, where) => {
+      const service = createService({ enabled: true, webhooks: [{ url: 'https://generic/x' }] });
+      service.onModuleInit();
+
+      stream.next(exceptionEntry({ request: undefined, context: 'RPC', origin }));
+      await flush();
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(body.entry.description).toBe(`boom ${where}`);
+      service.onModuleDestroy();
+    },
+  );
+
   it('ignores entry types not in the webhook events list', async () => {
     const service = createService({
       enabled: true,

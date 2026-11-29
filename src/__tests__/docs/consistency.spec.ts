@@ -74,7 +74,20 @@ describe('Documentation consistency with code', () => {
     it('counts the watchers that are off by default the way the code does', () => {
       const defaults = (DEFAULT_CONFIG.watchers ?? {}) as Record<string, unknown>;
       const off = watcherKeys.filter((key) => defaults[key] === false);
-      const words = ['eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
+      const words = [
+        'eleven',
+        'twelve',
+        'thirteen',
+        'fourteen',
+        'fifteen',
+        'sixteen',
+        'seventeen',
+        'eighteen',
+        'nineteen',
+      ];
+      // A count past the list would read `The other undefined`, and fail as a
+      // missing word rather than as a list that ran out.
+      expect(words[off.length - 11]).toBeDefined();
 
       expect(page()).toContain(`The other ${words[off.length - 11]}`);
     });

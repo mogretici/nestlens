@@ -15,7 +15,7 @@ import {
 
 describe('ENTRY_TYPES', () => {
   describe('Structure', () => {
-    it('contains all 18 entry types', () => {
+    it('contains every entry type', () => {
       // Arrange & Act
       const entryTypes = Object.keys(ENTRY_TYPES);
 
@@ -39,7 +39,9 @@ describe('ENTRY_TYPES', () => {
       expect(entryTypes).toContain('batch');
       expect(entryTypes).toContain('dump');
       expect(entryTypes).toContain('graphql');
-      expect(entryTypes).toHaveLength(19);
+      expect(entryTypes).toContain('message');
+      expect(entryTypes).toContain('websocket');
+      expect(entryTypes).toHaveLength(21);
     });
 
     it('each entry type has required properties', () => {

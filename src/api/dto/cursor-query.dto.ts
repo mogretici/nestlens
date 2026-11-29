@@ -349,6 +349,40 @@ export class CursorQueryDto {
   @IsBooleanLike()
   nPlusOne?: boolean;
 
+  // ==================== Message Filters ====================
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  messageStatuses?: string[];
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  messageTransports?: string[];
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  messagePatterns?: string[];
+
+  // ==================== WebSocket Filters ====================
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  websocketStatuses?: string[];
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  websocketEvents?: string[];
+
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  gateways?: string[];
+
   // ==================== Common Filters ====================
 
   @IsOptionalParameter()
@@ -432,6 +466,12 @@ export class CursorQueryDto {
     'hasErrors',
     'hasN1',
     'nPlusOne',
+    'messageStatuses',
+    'messageTransports',
+    'messagePatterns',
+    'websocketStatuses',
+    'websocketEvents',
+    'gateways',
     'tags',
     'search',
   ] as const;

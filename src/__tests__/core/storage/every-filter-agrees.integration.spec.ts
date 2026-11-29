@@ -368,6 +368,44 @@ const CASES: Record<string, Case> = {
     },
     dropTags: ['N+1'],
   },
+  messageStatuses: {
+    filters: { messageStatuses: ['failed'] },
+    type: 'message',
+    keep: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'failed', duration: 1 },
+    drop: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'completed', duration: 1 },
+  },
+  messageTransports: {
+    filters: { messageTransports: ['kafka'] },
+    type: 'message',
+    keep: { transport: 'kafka', pattern: 'orders', kind: 'event', status: 'completed' },
+    drop: { transport: 'nats', pattern: 'orders', kind: 'event', status: 'completed' },
+  },
+  messagePatterns: {
+    // Matched as text inside the pattern, ignoring case: an object pattern
+    // is recorded as JSON, and nobody types a whole one.
+    filters: { messagePatterns: ['CMD":"SUM'] },
+    type: 'message',
+    keep: { transport: 'tcp', pattern: '{"cmd":"sum"}', kind: 'request', status: 'completed' },
+    drop: { transport: 'tcp', pattern: '{"cmd":"max"}', kind: 'request', status: 'completed' },
+  },
+  websocketStatuses: {
+    filters: { websocketStatuses: ['failed'] },
+    type: 'websocket',
+    keep: { event: 'chat', gateway: 'ChatGateway', status: 'failed', duration: 1 },
+    drop: { event: 'chat', gateway: 'ChatGateway', status: 'completed', duration: 1 },
+  },
+  websocketEvents: {
+    filters: { websocketEvents: ['Chat:'] },
+    type: 'websocket',
+    keep: { event: 'chat:send', gateway: 'ChatGateway', status: 'completed' },
+    drop: { event: 'presence', gateway: 'ChatGateway', status: 'completed' },
+  },
+  gateways: {
+    filters: { gateways: ['ChatGateway'] },
+    type: 'websocket',
+    keep: { event: 'join', gateway: 'ChatGateway', status: 'completed' },
+    drop: { event: 'join', gateway: 'LobbyGateway', status: 'completed' },
+  },
   tags: {
     filters: { tags: ['SLOW'] },
     type: 'request',

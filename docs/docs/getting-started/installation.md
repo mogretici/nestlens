@@ -89,6 +89,10 @@ the ranges are the ones npm checks when they are present — except
 - `@nestjs/mercurius` ^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0 —
   with `mercurius`, for Mercurius on Fastify
 - `mercurius` ^12.0.0 || ^13.0.0 || ^14.0.0 || ^15.0.0 || ^16.0.0
+- `@nestjs/microservices` ^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0 — Message
+  watcher, and the exception watcher's answer to a microservice
+- `@nestjs/websockets` ^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0 — WebSocket
+  watcher, on `@nestjs/platform-socket.io` or `@nestjs/platform-ws`
 - `@modelcontextprotocol/sdk` ^1.32.0 — `nestlens/mcp`, to run the MCP server from
   your own code (the `nestlens-mcp` package brings its own)
 - `winston` ^3.0.0 — `NestLensLogger.winstonTransport()`

@@ -18,6 +18,8 @@ import { GateWatcher } from './gate.watcher';
 import { BatchWatcher } from './batch.watcher';
 import { DumpWatcher } from './dump.watcher';
 import { GraphQLWatcher } from './graphql';
+import { MessageWatcher } from './message.watcher';
+import { WebSocketWatcher } from './websocket.watcher';
 
 /**
  * Who reports the status of each entry type. A `Record` over `EntryType`, so a
@@ -52,4 +54,6 @@ export const WATCHER_STATUS_REGISTRY: WatcherStatusSources = {
   batch: { option: 'batch', reporter: BatchWatcher, page: 'watchers/batch' },
   dump: { option: 'dump', reporter: DumpWatcher, page: 'watchers/dump' },
   graphql: { option: 'graphql', reporter: GraphQLWatcher, page: 'watchers/graphql' },
+  message: { option: 'message', reporter: MessageWatcher, page: 'watchers/message' },
+  websocket: { option: 'websocket', reporter: WebSocketWatcher, page: 'watchers/websocket' },
 };

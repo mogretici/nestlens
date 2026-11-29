@@ -23,6 +23,6 @@
 
   <text x="340" y="190" font-family="system-ui, -apple-system, sans-serif" font-size="68" font-weight="bold" fill="white">NestLens</text>
   <text x="342" y="240" font-family="system-ui, -apple-system, sans-serif" font-size="24" fill="#94a3b8">Laravel Telescope-like debugging for NestJS</text>
-  <text x="342" y="290" font-family="system-ui, -apple-system, sans-serif" font-size="18" fill="#0ea5e9">19 Watchers • Real-time Dashboard • MCP Server</text>
+  <text x="342" y="290" font-family="system-ui, -apple-system, sans-serif" font-size="18" fill="#0ea5e9">21 Watchers • Real-time Dashboard • MCP Server</text>
   <rect x="342" y="320" width="300" height="4" rx="2" fill="#0ea5e9"/>
 </svg>

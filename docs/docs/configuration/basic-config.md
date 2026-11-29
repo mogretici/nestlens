@@ -227,6 +227,8 @@ NestLensModule.forRoot({
     batch: false,       // Monitor batch operations (disabled by default)
     dump: false,        // Monitor dump/debug operations (disabled by default)
     graphql: false,     // Monitor GraphQL operations (disabled by default)
+    message: false,     // Monitor microservice messages (disabled by default)
+    websocket: false,   // Monitor WebSocket gateway messages (disabled by default)
   },
 });
 ```

@@ -736,6 +736,19 @@ describe('NestLensApiController', () => {
       });
     });
 
+    it.each(['message', 'websocket'] as EntryType[])(
+      'returns what a %s produced, as for a request',
+      async (type) => {
+        const entry = createMockEntry({ id: 1, type, requestId: 'msg-1' });
+        const query = createMockEntry({ id: 2, type: 'query', requestId: 'msg-1' });
+        mockStorage.findById.mockResolvedValue(entry);
+        mockStorage.find.mockResolvedValue([entry, query]);
+
+        expect(await controller.getEntry(1)).toEqual({ data: entry, related: [query] });
+        expect(mockStorage.find).toHaveBeenCalledWith({ requestId: 'msg-1', limit: 100 });
+      },
+    );
+
     it('should not fetch related for non-request types', async () => {
       const entry = createMockEntry({ id: 1, type: 'query' as EntryType });
       mockStorage.findById.mockResolvedValue(entry);

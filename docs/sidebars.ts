@@ -93,6 +93,14 @@ const sidebars: SidebarsConfig = {
             'watchers/view',
           ],
         },
+        {
+          type: 'category',
+          label: 'Microservices & WebSockets',
+          items: [
+            'watchers/message',
+            'watchers/websocket',
+          ],
+        },
       ],
     },
     {

@@ -24,6 +24,8 @@ const GatesPage = lazy(() => import('./pages/GatesPage'));
 const BatchesPage = lazy(() => import('./pages/BatchesPage'));
 const DumpsPage = lazy(() => import('./pages/DumpsPage'));
 const GraphQLPage = lazy(() => import('./pages/GraphQLPage'));
+const MessagesPage = lazy(() => import('./pages/MessagesPage'));
+const WebSocketsPage = lazy(() => import('./pages/WebSocketsPage'));
 const EntryDetailPage = lazy(() => import('./pages/EntryDetailPage'));
 
 function App() {
@@ -190,6 +192,22 @@ function App() {
             </Suspense>
           }
         />
+        <Route
+          path="messages"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <MessagesPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="websockets"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <WebSocketsPage />
+            </Suspense>
+          }
+        />
         {/* Type-specific detail routes */}
         <Route
           path="requests/:id"
@@ -337,6 +355,22 @@ function App() {
         />
         <Route
           path="graphql/:id"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <EntryDetailPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="messages/:id"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <EntryDetailPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="websockets/:id"
           element={
             <Suspense fallback={<PageLoader />}>
               <EntryDetailPage />
