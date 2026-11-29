@@ -66,8 +66,10 @@ listeners. Where the counts differ, an anonymous listener of your own is among
 them, and every anonymous listener is left `anonymous` rather than risk
 calling yours a handler. A listener with a function name keeps it. A handler
 declared with a wildcard pattern (`order.*`) is not matched to the events it
-receives. Handlers are read again when an event's listener count changes, so a
-lazily loaded module's are found too.
+receives. Handlers are read once, and again only when an event has more anonymous
+listeners than handlers and a module has been loaded since — so a lazily
+loaded module's are found, and an event named per entity (`user.42.updated`)
+or a `once()` listener per emission costs no rescan.
 
 ## Duration
 

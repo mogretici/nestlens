@@ -6,7 +6,7 @@ import {
   Optional,
   OnModuleDestroy,
 } from '@nestjs/common';
-import { DiscoveryService, ModuleRef } from '@nestjs/core';
+import { DiscoveryService, ModuleRef, ModulesContainer } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
 import { EventWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
@@ -72,6 +72,8 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     private readonly moduleRef?: ModuleRef,
     @Optional()
     private readonly discovery?: DiscoveryService,
+    @Optional()
+    private readonly modules?: ModulesContainer,
   ) {
     const watcherConfig = nestlensConfig.watchers?.event;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -95,6 +97,7 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
           host as never,
           undefined,
           this.discovery,
+          this.modules,
         ),
     });
     this.eventEmitter = attached.host as typeof this.eventEmitter;
@@ -213,8 +216,8 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       const anonymous = listeners.filter(
         (listener) => typeof listener === 'function' && !listener.name,
       ).length;
-      const declared = this.handlersOf(eventName, listeners.length);
-      const named = anonymous > 0 && declared.length === anonymous ? [...declared] : [];
+      const declared = anonymous === 0 ? [] : this.handlersOf(eventName, anonymous);
+      const named = declared.length === anonymous ? [...declared] : [];
 
       return listeners.map((listener: unknown) => {
         if (typeof listener !== 'function') return 'unknown';
@@ -228,19 +231,25 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
   /** Every `@OnEvent` handler, `Class.method`, by the event it listens to. */
   private handlerNamesByEvent?: Map<string, string[]>;
-  /** How many listeners each event had when its handlers were last read. */
-  private readonly listenerCountAtScan = new Map<string, number>();
+  /** How many modules the container held when the handlers were last read. */
+  private modulesAtScan?: number;
 
   /**
-   * An event's declared handlers, read again when its listener count has
-   * changed since — a provider of a lazily loaded module registers its
-   * handlers after the first emission.
+   * An event's declared handlers.
+   *
+   * Read once, and again only when there are fewer handlers than anonymous
+   * listeners and the container has gained a module since — a lazily loaded
+   * one, whose providers can declare handlers after the first emission. An
+   * event named per entity (`user.42.updated`) or a `once()` listener added
+   * per emission changes neither, so neither costs a scan of every provider.
    */
-  private handlersOf(eventName: string, listenerCount: number): string[] {
-    if (this.listenerCountAtScan.get(eventName) !== listenerCount) {
-      this.handlerNamesByEvent = undefined;
-      this.listenerCountAtScan.set(eventName, listenerCount);
+  private handlersOf(eventName: string, anonymous: number): string[] {
+    const declared = this.handlerNames().get(eventName) ?? [];
+    if (declared.length >= anonymous || this.modules?.size === this.modulesAtScan) {
+      return declared;
     }
+
+    this.handlerNamesByEvent = undefined;
     return this.handlerNames().get(eventName) ?? [];
   }
 
@@ -274,6 +283,7 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     }
 
     this.handlerNamesByEvent = byEvent;
+    this.modulesAtScan = this.modules?.size;
     return byEvent;
   }
 

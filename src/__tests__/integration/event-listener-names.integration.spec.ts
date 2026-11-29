@@ -15,7 +15,7 @@
  *
  * Following AAA (Arrange-Act-Assert).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { Injectable, Module, OnApplicationBootstrap } from '@nestjs/common';
 import { DiscoveryService, DiscoveryModule, LazyModuleLoader } from '@nestjs/core';
@@ -217,5 +217,24 @@ describe('the listeners of an event', () => {
     );
 
     expect(after?.payload.listeners).toEqual(['audit', 'RefundListener.refund']);
+  });
+
+  // The handlers are found by scanning every provider's methods, which is not
+  // something to do per emission.
+  it('are not looked for again for per-entity event names or once() listeners', async () => {
+    moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    await moduleRef.init();
+    const emitter = moduleRef.get(EventEmitter2);
+    emitter.emit('order.created', {});
+    const scans = vi.spyOn(DiscoveryService.prototype, 'getProviders');
+
+    for (let id = 0; id < 50; id += 1) {
+      emitter.on(`user.${id}.updated`, () => undefined);
+      emitter.emit(`user.${id}.updated`, { id });
+      emitter.once('order.created', () => undefined);
+      emitter.emit('order.created', {});
+    }
+
+    expect(scans).not.toHaveBeenCalled();
   });
 });
