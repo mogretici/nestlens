@@ -17,7 +17,8 @@ import { capturePayload } from './capture-payload';
 
 /** The @nestjs/cqrs CommandBus surface this watcher touches. */
 interface CommandBusLike {
-  execute?: (command: unknown) => Promise<unknown>;
+  /** `@nestjs/cqrs` 11 and later take a context as well: `execute(command, context?)`. */
+  execute?: (command: unknown, ...rest: unknown[]) => Promise<unknown>;
 }
 
 /**
@@ -38,7 +39,7 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
   private siblings: CommandWatcher[] = [];
   /** Gives back the hosts this watcher took; nothing, if it took none. */
   private releaseHosts: () => void = () => undefined;
-  private originalExecute?: (command: unknown) => Promise<unknown>;
+  private originalExecute?: (command: unknown, ...rest: unknown[]) => Promise<unknown>;
   /**
    * The property exactly as it was found, for putting back.
    *
@@ -126,14 +127,16 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
     }
 
     // Wrap execute method
-    this.commandBus.execute = async (command: unknown): Promise<unknown> => {
+    // Every argument goes through: `@nestjs/cqrs` 11 and later pass an
+    // `AsyncContext` second, and a wrapper of `(command)` dropped it.
+    this.commandBus.execute = async (command: unknown, ...rest: unknown[]): Promise<unknown> => {
       const startTime = Date.now();
       const commandName = this.getCommandName(command);
       // Track command started
       this.collectEntry(commandName, 'executing', 0, command, undefined, undefined);
 
       try {
-        const result = await originalExecute(command);
+        const result = await originalExecute(command, ...rest);
         const duration = Date.now() - startTime;
 
         // Track command completed
