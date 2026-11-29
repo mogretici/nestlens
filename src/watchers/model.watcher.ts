@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleInit,
-  Optional,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, Optional, OnModuleDestroy } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods } from './wrap-method';
 import { capturePayload } from './capture-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The TypeORM subscriber surface this watcher touches.
@@ -113,7 +107,7 @@ const MAX_ENTITY_SIZE = 64 * 1024;
  */
 @Injectable()
 export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(ModelWatcher.name);
+  private readonly logger = new InternalLogger(ModelWatcher.name);
   private readonly config: ModelWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: ModelWatcher[] = [];

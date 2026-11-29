@@ -102,11 +102,16 @@ release.
 ### Opt-in — depends on a third-party library
 
 `cache` · `redis` · `model` · `mail` · `job` · `event` · `schedule` ·
-`httpClient` · `notification` · `view` · `command` · `gate` · `batch` · `dump`
+`httpClient` · `notification` · `view` · `command` · `gate` · `batch` · `dump` ·
+`message` · `websocket`
 
 These attach to a library NestLens does not control, by wrapping methods that
 library exposes. When that library changes its shape in a major release, the
 watcher can stop collecting until NestLens catches up.
+
+The message and WebSocket watchers read the decorator metadata of
+`@nestjs/microservices` and `@nestjs/websockets`, and are new: they stay here
+until a release cycle has shown their entry shapes need no change.
 
 **What that means in practice:** a watcher in this list breaking after an
 upstream major is fixed in a patch release, not treated as a violation of the

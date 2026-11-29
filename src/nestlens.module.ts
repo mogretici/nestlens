@@ -4,7 +4,6 @@ import {
   NestModule,
   DynamicModule,
   Global,
-  Logger,
   Module,
   OnModuleInit,
   Optional,
@@ -27,9 +26,12 @@ import { AlertingService } from './core/alerting.service';
 import { PruningService } from './core/pruning.service';
 import { TagService } from './core/tag.service';
 import { FamilyHashService } from './core/family-hash.service';
+import { NPlusOneDetector } from './watchers/query/n-plus-one-detector';
+import { QueryExplainService } from './watchers/query/explain/query-explain.service';
 import { STORAGE } from './core/storage';
 import { RequestContextMiddleware } from './core/request-context.middleware';
 import { DataMaskerService } from './core/data-masker.service';
+import { assertTraceUrl, traceUrlTemplate } from './core/trace-context';
 import { createStorage } from './core/storage/storage.factory';
 import {
   NestLensApiController,
@@ -39,9 +41,11 @@ import {
   NestLensStreamController,
   NESTLENS_SERVER_CONFIG,
   SpaRouteRegistrar,
+  ReplayController,
   TagController,
   WatcherStatusController,
 } from './api';
+import { ReplayService } from './core/replay/replay.service';
 import {
   RequestWatcher,
   QueryWatcher,
@@ -62,6 +66,8 @@ import {
   BatchWatcher,
   DumpWatcher,
   GraphQLWatcher,
+  MessageWatcher,
+  WebSocketWatcher,
 } from './watchers';
 import {
   NestLensApolloPlugin,
@@ -70,6 +76,7 @@ import {
 } from './watchers/graphql/adapters';
 import { WATCHER_STATUS_SOURCES, WatcherStatusService } from './watchers/watcher-status.service';
 import { WATCHER_STATUS_REGISTRY } from './watchers/watcher-status.registry';
+import { InternalLogger } from './core/internal-logger';
 
 /**
  * Internal module for core services
@@ -106,6 +113,14 @@ class NestLensCoreModule {
       FamilyHashService,
       CollectorService,
       PruningService,
+      // Shared by the query watcher, which counts, and the request watcher,
+      // which records what was found.
+      NPlusOneDetector,
+      // The query watcher hands it what it records; the API asks it for plans.
+      QueryExplainService,
+      // Here, in the application, so a dashboard on a listener of its own
+      // borrows the one that replays into the application's server.
+      ReplayService,
       // Here rather than beside the watchers: the ones that attach during
       // bootstrap live in modules of their own, and hold its startup report.
       { provide: WATCHER_STATUS_SOURCES, useValue: WATCHER_STATUS_REGISTRY },
@@ -121,6 +136,9 @@ class NestLensCoreModule {
       | typeof CollectorService
       | typeof PruningService
       | typeof WatcherStatusService
+      | typeof NPlusOneDetector
+      | typeof QueryExplainService
+      | typeof ReplayService
       | typeof GraphQLWatcher
     )[] = [
       NESTLENS_CONFIG,
@@ -131,6 +149,9 @@ class NestLensCoreModule {
       CollectorService,
       PruningService,
       WatcherStatusService,
+      NPlusOneDetector,
+      QueryExplainService,
+      ReplayService,
     ];
 
     // Add GraphQL Watcher to core module (global) so it's accessible from other modules
@@ -308,7 +329,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
     consumer.apply(RequestContextMiddleware).forRoutes('*');
   }
 
-  private static readonly logger = new Logger('NestLens');
+  private static readonly logger = new InternalLogger('NestLens');
 
   /** Where a previous `forRoot` put the dashboard, if there was one. */
   private static mountedAt?: string;
@@ -339,6 +360,10 @@ export class NestLensModule implements NestModule, OnModuleInit {
       };
     }
 
+    // Rendered as an `href` on every entry's page, so refused before anything
+    // is built rather than discovered as a link that runs script.
+    assertTraceUrl(traceUrlTemplate(mergedConfig.openTelemetry));
+
     // Given an address of its own, the dashboard is not registered on this
     // application at all. Leaving the controllers here as well and filtering by
     // address later would still put NestLens on the application's socket, where
@@ -362,6 +387,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
           NestLensApiController,
           TagController,
           WatcherStatusController,
+          ReplayController,
           NestLensStreamController,
           DashboardController,
         ];
@@ -399,6 +425,17 @@ export class NestLensModule implements NestModule, OnModuleInit {
         provide: APP_FILTER,
         useClass: ExceptionWatcher,
       });
+    }
+
+    // Bound to the handlers they record while they are constructed, which is
+    // before any `connectMicroservice()`; see `bindInterceptor`. Here rather
+    // than in a module of their own so they can take the exception watcher.
+    if (mergedConfig.watchers?.message) {
+      providers.push(MessageWatcher);
+    }
+
+    if (mergedConfig.watchers?.websocket) {
+      providers.push(WebSocketWatcher);
     }
 
     // Add Log Watcher
@@ -491,6 +528,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
       [NestLensApiController, withPrefix(`${NESTLENS_API_PREFIX}/api`)],
       [TagController, withPrefix(`${NESTLENS_API_PREFIX}/api/tags`)],
       [WatcherStatusController, withPrefix(`${NESTLENS_API_PREFIX}/api/watchers`)],
+      [ReplayController, withPrefix(`${NESTLENS_API_PREFIX}/api/replay`)],
       [NestLensStreamController, withPrefix(`${NESTLENS_API_PREFIX}/stream`)],
     ];
 

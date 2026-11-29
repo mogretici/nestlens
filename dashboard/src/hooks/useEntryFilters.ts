@@ -51,10 +51,14 @@ export type FilterCategory =
   | 'operations' | 'formats'
   // Redis categories
   | 'commands'
+  // Command categories: which @nestjs/cqrs bus
+  | 'kinds'
   // Gate categories
   | 'results'
   // GraphQL categories
   | 'operationTypes' | 'operationNames'
+  // Message and WebSocket categories
+  | 'transports' | 'patterns' | 'events' | 'gateways'
   // Special category for custom tags
   | 'tags';
 

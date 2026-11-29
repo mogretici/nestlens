@@ -1,15 +1,17 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
 import { Entry, EntryType } from '../types';
 import { DataMaskerService } from './data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from './entry-payload-shapes';
 import { createSampler, Sampler } from './sampling';
 import { currentRequestId } from './request-context';
+import { ActiveTraceReader, resolveTraceReader } from './trace-context';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { TagService } from './tag.service';
 import { FamilyHashService } from './family-hash.service';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from './thenable';
+import { InternalLogger } from './internal-logger';
 
 /**
  * How long the final flush may take before shutdown proceeds without it.
@@ -19,11 +21,19 @@ import { settled } from './thenable';
  */
 const SHUTDOWN_FLUSH_TIMEOUT = 3000;
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 @Injectable()
 export class CollectorService implements OnModuleDestroy {
-  private readonly logger = new Logger(CollectorService.name);
+  private readonly logger = new InternalLogger(CollectorService.name);
   private buffer: Entry[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  /**
+   * Entries a watcher has begun and not collected yet, each with a way to
+   * finish it at once. See {@link holdForShutdown}.
+   */
+  private readonly held = new Map<Promise<void>, () => void>();
   private readonly BUFFER_SIZE = 100;
   private readonly FLUSH_INTERVAL = 1000; // 1 second
   /**
@@ -83,7 +93,28 @@ export class CollectorService implements OnModuleDestroy {
     private readonly familyHashService?: FamilyHashService,
   ) {
     this.sampler = createSampler(this.config.sampling);
+    this.readTrace = resolveTraceReader(this.config.openTelemetry);
     this.startFlushTimer();
+  }
+
+  /**
+   * The active OpenTelemetry span's ids, read as each entry arrives.
+   *
+   * `undefined` without `@opentelemetry/api`, or with `openTelemetry` off, so
+   * an application that does not trace pays for one property read per entry.
+   */
+  private readonly readTrace?: ActiveTraceReader;
+
+  /**
+   * The payload with the active trace on it, as a copy: the watcher's object
+   * is its own, and some keep it after handing it over.
+   *
+   * Read here, while the watcher's call is still in the context of the work it
+   * recorded — an entry buffered and written a second later is past it.
+   */
+  private traced<E extends Entry>(entry: E): E {
+    const trace = this.readTrace?.();
+    return trace ? ({ ...entry, payload: { ...entry.payload, ...trace } } as E) : entry;
   }
 
   /**
@@ -187,13 +218,23 @@ export class CollectorService implements OnModuleDestroy {
   }
 
   /**
+   * What to tell once a buffered entry is saved. Weak, so an entry the buffer
+   * drops takes its callback with it.
+   */
+  private readonly onSaved = new WeakMap<Entry, (entryId: number) => void>();
+
+  /**
    * Collect an entry
    * Uses discriminated union pattern - the type parameter determines the expected payload type
+   *
+   * `onSaved` is called with the entry's id once it has been saved, and never
+   * for an entry that is not: one paused, sampled out, filtered or dropped.
    */
   async collect<T extends EntryType>(
     type: T,
     payload: Extract<Entry, { type: T }>['payload'],
     requestId?: string,
+    onSaved?: (entryId: number) => void,
   ): Promise<void> {
     // Skip collection if paused
     if (this.isPaused) {
@@ -201,7 +242,7 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     // Entry construction is type-safe: type and payload are correlated via the generic constraint
-    const entry = {
+    const entry = this.traced({
       type,
       payload,
       // Stamped here, where the thing happened, rather than wherever it is
@@ -214,7 +255,7 @@ export class CollectorService implements OnModuleDestroy {
       // the ambient context, which is how a query recorded by TypeORM's logger
       // ends up on the detail page of the request that ran it.
       requestId: requestId ?? currentRequestId(),
-    } as Extract<Entry, { type: T }>;
+    } as Extract<Entry, { type: T }>);
 
     if (this.sampler && !this.sampler.shouldRecord(entry)) {
       this.droppedBySampling += 1;
@@ -231,7 +272,9 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     try {
-      this.buffer.push(this.mask(entry));
+      const masked = this.mask(entry);
+      if (onSaved) this.onSaved.set(masked, onSaved);
+      this.buffer.push(masked);
     } catch (error) {
       // Masking walks a payload the application handed us; a getter that
       // throws or a hostile `toJSON` is its failure, not a reason to reject a
@@ -265,12 +308,12 @@ export class CollectorService implements OnModuleDestroy {
     }
 
     // Entry construction is type-safe: type and payload are correlated via the generic constraint
-    const entry = {
+    const entry = this.traced({
       type,
       payload,
       createdAt: new Date().toISOString(),
       requestId: requestId ?? currentRequestId(),
-    } as Extract<Entry, { type: T }>;
+    } as Extract<Entry, { type: T }>);
 
     if (this.sampler && !this.sampler.shouldRecord(entry)) {
       this.droppedBySampling += 1;
@@ -473,6 +516,8 @@ export class CollectorService implements OnModuleDestroy {
       // Optimized: Apply auto-tagging in parallel instead of sequentially
       await Promise.all(savedEntries.map((entry) => this.applyAutoTagging(entry)));
 
+      this.tellSaved(entries, savedEntries);
+
       // Notify real-time subscribers (SSE, alerting) after persistence
       savedEntries.forEach((entry) => this.emit(entry));
 
@@ -497,6 +542,27 @@ export class CollectorService implements OnModuleDestroy {
       this.buffer = [...entries, ...this.buffer];
       this.enforceBufferLimit();
     }
+  }
+
+  /**
+   * Calls each saved entry's `onSaved`. A storage returns its batch in the
+   * order it was given, which is how a saved entry is matched to the one
+   * buffered; one that returns another number of entries is not matched.
+   */
+  private tellSaved(entries: Entry[], savedEntries: Entry[]): void {
+    if (savedEntries.length !== entries.length) return;
+
+    entries.forEach((entry, index) => {
+      const onSaved = this.onSaved.get(entry);
+      const id = savedEntries[index]?.id;
+      if (!onSaved || id === undefined) return;
+      this.onSaved.delete(entry);
+      try {
+        onSaved(id);
+      } catch (error) {
+        this.logger.warn(`A saved entry's callback failed: ${messageOf(error)}`);
+      }
+    });
   }
 
   /** Reported once: a callback that is wrong is wrong on every flush. */
@@ -544,6 +610,21 @@ export class CollectorService implements OnModuleDestroy {
   }
 
   /**
+   * Keeps the final flush waiting for an entry a watcher is still completing.
+   *
+   * The request watcher waits for a failed request's answer, which the
+   * application's exception filter writes after the watcher has seen the
+   * error. Nest runs `onModuleDestroy` — this flush — before it closes the
+   * HTTP server, so a request still waiting for its answer was collected after
+   * the flush and lost. At shutdown each held entry is told to finish now,
+   * with what it has, and the flush waits for it under the same deadline.
+   */
+  holdForShutdown(completed: Promise<void>, finishNow: () => void): void {
+    this.held.set(completed, finishNow);
+    void completed.finally(() => this.held.delete(completed));
+  }
+
+  /**
    * Stop flush timer and flush remaining entries
    *
    * The last flush is given a deadline. A storage that has stopped answering
@@ -565,6 +646,8 @@ export class CollectorService implements OnModuleDestroy {
       this.flushTimer = null;
     }
 
+    for (const finishNow of this.held.values()) finishNow();
+
     await this.flushBeforeShutdown();
     this.entrySubject.complete();
   }
@@ -580,7 +663,11 @@ export class CollectorService implements OnModuleDestroy {
     });
 
     try {
-      const outcome = await Promise.race([this.flush().then(() => 'flushed' as const), deadline]);
+      const held = Promise.allSettled([...this.held.keys()]);
+      const outcome = await Promise.race([
+        held.then(() => this.flush()).then(() => 'flushed' as const),
+        deadline,
+      ]);
 
       if (outcome === 'timeout') {
         this.logger.warn(

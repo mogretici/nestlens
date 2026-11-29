@@ -47,6 +47,7 @@ const RAW: Record<string, string> = {
   minDuration: '500',
   maxDuration: '2000',
   requestId: 'req-1',
+  traceId: '4BF92F3577B34DA6A3CE929D0E0E4736',
   level: 'error',
   logic: 'AND',
   search: 'checkout',
@@ -56,6 +57,7 @@ const RAW: Record<string, string> = {
   resolved: 'false',
   hasErrors: 'true',
   hasN1: 'false',
+  nPlusOne: 'true',
   levels: LIST,
   contexts: LIST,
   queryTypes: LIST,
@@ -85,6 +87,7 @@ const RAW: Record<string, string> = {
   viewStatuses: LIST,
   commandStatuses: LIST,
   commandNames: LIST,
+  commandKinds: 'query,event',
   gateNames: LIST,
   gateResults: LIST,
   batchStatuses: LIST,
@@ -94,6 +97,12 @@ const RAW: Record<string, string> = {
   dumpFormats: LIST,
   operationTypes: LIST,
   operationNames: LIST,
+  messageStatuses: LIST,
+  messageTransports: LIST,
+  messagePatterns: LIST,
+  websocketStatuses: LIST,
+  websocketEvents: LIST,
+  gateways: LIST,
 };
 
 /** The largest raw value each bounded property allows, which must pass too. */

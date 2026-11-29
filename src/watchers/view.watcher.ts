@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleInit,
-  Optional,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, Optional, OnModuleDestroy } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -16,6 +9,7 @@ import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watche
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
 import { capturePayload } from './capture-payload';
 import { serializePayload } from '../core/storage/serialize-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The view engine surface this watcher touches — a single `render` method.
@@ -62,7 +56,7 @@ export const NESTLENS_VIEW_ENGINE = Symbol('NESTLENS_VIEW_ENGINE');
  */
 @Injectable()
 export class ViewWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(ViewWatcher.name);
+  private readonly logger = new InternalLogger(ViewWatcher.name);
   private readonly config: ViewWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: ViewWatcher[] = [];

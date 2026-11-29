@@ -18,7 +18,7 @@ import { GraphQLWatcherConfig } from '../../../nestlens.config';
 import { GRAPHQL_DEFAULTS, resolveGraphQLConfig } from '../../../watchers/graphql/types';
 import { sanitizeVariables } from '../../../watchers/graphql/utils/variable-sanitizer';
 
-const MASKED = '***';
+const MASKED = '***REDACTED***';
 
 /**
  * The list the watcher would really use, resolved the way it resolves it.
@@ -116,13 +116,11 @@ describe('the terms the GraphQL sanitizer masks for', () => {
       expect(collectorTerms).toEqual(expect.arrayContaining(['password', 'iban']));
     });
 
-    it('replaces the header list on the same terms', () => {
-      const resolved = resolveGraphQLConfig(
-        { sensitiveHeaders: { replace: ['x-tenant-key'] } },
-        [],
-      );
-
-      expect(resolved.sensitiveHeaders).toEqual(['x-tenant-key']);
+    it("holds only its own header terms: the defaults are the collector's, for every entry", () => {
+      expect(resolveGraphQLConfig(true, []).sensitiveHeaders).toEqual([]);
+      expect(
+        resolveGraphQLConfig({ sensitiveHeaders: ['x-tenant-key'] }, []).sensitiveHeaders,
+      ).toEqual(['x-tenant-key']);
     });
 
     it('deduplicates so the compiled matcher sees each term once', () => {

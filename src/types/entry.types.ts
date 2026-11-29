@@ -1,4 +1,5 @@
 import { GraphQLEntry } from './graphql.types';
+import { TraceCorrelation } from './trace.types';
 
 /**
  * Every kind of entry there is, at runtime.
@@ -31,6 +32,8 @@ export const ENTRY_TYPES = [
   'batch',
   'dump',
   'graphql',
+  'message',
+  'websocket',
 ] as const;
 
 export type EntryType = (typeof ENTRY_TYPES)[number];
@@ -55,9 +58,22 @@ export interface RequestUser {
   email?: string;
 }
 
+/**
+ * A statement a request ran over and over: an N+1, by the query watcher's
+ * `nPlusOne` rule.
+ */
+export interface NPlusOneFinding {
+  /** The statement with its values taken out, as it was compared. */
+  query: string;
+  /** How many times the request ran it. */
+  count: number;
+  /** Milliseconds those runs took between them. */
+  duration: number;
+}
+
 export interface RequestEntry extends BaseEntry {
   type: 'request';
-  payload: {
+  payload: TraceCorrelation & {
     method: string;
     url: string;
     path: string;
@@ -93,19 +109,35 @@ export interface RequestEntry extends BaseEntry {
      * and only shown in the GraphQL watcher.
      */
     isGraphQL?: boolean;
+    /**
+     * The handler threw something other than an HttpException below 500,
+     * whatever status the application's exception filter answered with.
+     * Absent otherwise.
+     */
+    failed?: boolean;
+    /**
+     * The statements this request ran as an N+1, when the query watcher found
+     * any. Absent otherwise. Each run of them is tagged `N+1`.
+     */
+    nPlusOne?: NPlusOneFinding[];
+    /**
+     * The id of the entry this request replays, when it was sent by request
+     * replay. Absent otherwise. Such a request is tagged `REPLAY`.
+     */
+    replayOf?: number;
   };
 }
 
 export interface QueryEntry extends BaseEntry {
   type: 'query';
-  payload: {
+  payload: TraceCorrelation & {
     query: string;
     parameters?: unknown[];
     duration: number;
     slow: boolean;
-    /** `'typeorm'` or `'prisma'` from the watcher; whatever a custom integration sets. */
+    /** `'typeorm'`, `'prisma'` or `'mongodb'` from the watcher; whatever a custom integration sets. */
     source?: string;
-    /** The TypeORM `DataSource` name. Prisma queries carry none. */
+    /** The TypeORM `DataSource` name, or a MongoDB command's database. Prisma queries carry none. */
     connection?: string;
     /** The driver's message, when the query failed; absent when it succeeded. */
     error?: string;
@@ -116,24 +148,40 @@ export interface QueryEntry extends BaseEntry {
 
 export interface ExceptionEntry extends BaseEntry {
   type: 'exception';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     message: string;
     stack?: string;
     code?: string | number;
     context?: string;
+    /**
+     * What this exception replaced, when something between the handler and
+     * the filter mapped one error to another — an interceptor's
+     * `catchError(() => throwError(() => new BadGatewayException()))` — or its
+     * own `cause`. The entry is the exception the client was answered with.
+     */
+    cause?: { name: string; message: string; stack?: string };
     request?: {
       method: string;
       url: string;
       body?: unknown;
+    };
+    /** The microservice message or WebSocket event being handled, for an exception outside HTTP. */
+    origin?: {
+      type: 'message' | 'websocket';
+      /** The message pattern, or the WebSocket event name. */
+      pattern: string;
+      /** The microservice transport; absent for a WebSocket event. */
+      transport?: string;
+      data?: unknown;
     };
   };
 }
 
 export interface LogEntry extends BaseEntry {
   type: 'log';
-  payload: {
-    level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+  payload: TraceCorrelation & {
+    level: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
     message: string;
     context?: string;
     stack?: string;
@@ -144,7 +192,7 @@ export interface LogEntry extends BaseEntry {
 
 export interface CacheEntry extends BaseEntry {
   type: 'cache';
-  payload: {
+  payload: TraceCorrelation & {
     operation: 'get' | 'set' | 'del' | 'clear';
     key: string;
     hit?: boolean;
@@ -156,7 +204,7 @@ export interface CacheEntry extends BaseEntry {
 
 export interface EventEntry extends BaseEntry {
   type: 'event';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     payload: unknown;
     listeners: string[];
@@ -166,7 +214,7 @@ export interface EventEntry extends BaseEntry {
 
 export interface JobEntry extends BaseEntry {
   type: 'job';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     queue: string;
     data: unknown;
@@ -180,7 +228,7 @@ export interface JobEntry extends BaseEntry {
 
 export interface ScheduleEntry extends BaseEntry {
   type: 'schedule';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     cron?: string;
     interval?: number;
@@ -194,7 +242,7 @@ export interface ScheduleEntry extends BaseEntry {
 
 export interface MailEntry extends BaseEntry {
   type: 'mail';
-  payload: {
+  payload: TraceCorrelation & {
     to: string | string[];
     cc?: string | string[];
     bcc?: string | string[];
@@ -210,7 +258,7 @@ export interface MailEntry extends BaseEntry {
 
 export interface HttpClientEntry extends BaseEntry {
   type: 'http-client';
-  payload: {
+  payload: TraceCorrelation & {
     method: string;
     url: string;
     hostname?: string;
@@ -227,7 +275,7 @@ export interface HttpClientEntry extends BaseEntry {
 
 export interface RedisEntry extends BaseEntry {
   type: 'redis';
-  payload: {
+  payload: TraceCorrelation & {
     command: string;
     args: unknown[];
     duration: number;
@@ -240,7 +288,7 @@ export interface RedisEntry extends BaseEntry {
 
 export interface ModelEntry extends BaseEntry {
   type: 'model';
-  payload: {
+  payload: TraceCorrelation & {
     action: 'find' | 'create' | 'update' | 'delete' | 'save';
     entity: string;
     source: 'typeorm' | 'prisma';
@@ -254,7 +302,7 @@ export interface ModelEntry extends BaseEntry {
 
 export interface NotificationEntry extends BaseEntry {
   type: 'notification';
-  payload: {
+  payload: TraceCorrelation & {
     type: 'email' | 'sms' | 'push' | 'socket' | 'webhook';
     recipient: string | string[];
     title?: string;
@@ -268,7 +316,7 @@ export interface NotificationEntry extends BaseEntry {
 
 export interface ViewEntry extends BaseEntry {
   type: 'view';
-  payload: {
+  payload: TraceCorrelation & {
     template: string;
     format: 'html' | 'json' | 'xml' | 'pdf';
     duration: number;
@@ -281,11 +329,23 @@ export interface ViewEntry extends BaseEntry {
   };
 }
 
+/** Which bus of `@nestjs/cqrs` a command entry was recorded on. */
+export type CommandKind = 'command' | 'query' | 'event';
+
 export interface CommandEntry extends BaseEntry {
   type: 'command';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
+    /**
+     * The CommandBus, the QueryBus or the EventBus. Absent on entries recorded
+     * before 0.21.0, which are all commands.
+     */
+    kind?: CommandKind;
     handler?: string;
+    /**
+     * How the execution ended, recorded once it has. `executing` is on entries
+     * recorded before 0.21.0 only, which recorded each command twice.
+     */
     status: 'executing' | 'completed' | 'failed';
     duration?: number;
     payload?: unknown;
@@ -297,7 +357,7 @@ export interface CommandEntry extends BaseEntry {
 
 export interface GateEntry extends BaseEntry {
   type: 'gate';
-  payload: {
+  payload: TraceCorrelation & {
     gate: string;
     action: string;
     subject?: string;
@@ -311,7 +371,7 @@ export interface GateEntry extends BaseEntry {
 
 export interface BatchEntry extends BaseEntry {
   type: 'batch';
-  payload: {
+  payload: TraceCorrelation & {
     name: string;
     operation: string;
     totalItems: number;
@@ -327,7 +387,7 @@ export interface BatchEntry extends BaseEntry {
 
 export interface DumpEntry extends BaseEntry {
   type: 'dump';
-  payload: {
+  payload: TraceCorrelation & {
     operation: 'export' | 'import' | 'backup' | 'restore' | 'migrate';
     format: 'sql' | 'json' | 'csv' | 'binary';
     source?: string;
@@ -339,6 +399,87 @@ export interface DumpEntry extends BaseEntry {
     compressed?: boolean;
     encrypted?: boolean;
     error?: string;
+  };
+}
+
+/**
+ * What a transport tells a handler about the message it delivered, beyond the
+ * data. Each transport sets the fields it has: Kafka a topic, partition, offset
+ * and key, NATS a subject, Redis a channel, RabbitMQ an exchange and routing
+ * key, MQTT a topic, gRPC a service and method, TCP the peer's address.
+ */
+export interface MessageTransportContext {
+  topic?: string;
+  partition?: number;
+  offset?: string;
+  /** Kafka's message key: chosen by the producer, often an id. */
+  key?: string;
+  subject?: string;
+  channel?: string;
+  exchange?: string;
+  routingKey?: string;
+  redelivered?: boolean;
+  qos?: number;
+  retain?: boolean;
+  service?: string;
+  method?: string;
+  /** Kafka and NATS headers, RabbitMQ's message headers, gRPC metadata, MQTT 5 user properties. */
+  headers?: Record<string, string>;
+  /** The TCP peer. */
+  remoteAddress?: string;
+}
+
+/** A message a microservice handler (`@MessagePattern`, `@EventPattern`) received. */
+export interface MessageEntry extends BaseEntry {
+  type: 'message';
+  payload: TraceCorrelation & {
+    /** `tcp`, `redis`, `nats`, `mqtt`, `rmq`, `kafka`, `grpc`, or a custom strategy's name. */
+    transport: string;
+    /** The pattern the handler matched, as text: an object pattern is written as JSON. */
+    pattern: string;
+    /** `request` for `@MessagePattern`, which answers; `event` for `@EventPattern`, which does not. */
+    kind: 'request' | 'event';
+    /** `Controller.method`. */
+    handler?: string;
+    data?: unknown;
+    /** What a request handler answered; an event handler answers nothing. */
+    response?: unknown;
+    status: 'completed' | 'failed';
+    /** The thrown value's message, when the handler failed. */
+    error?: string;
+    duration: number;
+    context?: MessageTransportContext;
+    /** The statements this handler ran as an N+1, when the query watcher found any. */
+    nPlusOne?: NPlusOneFinding[];
+  };
+}
+
+/** A message a WebSocket gateway's `@SubscribeMessage` handler received. */
+export interface WebSocketEntry extends BaseEntry {
+  type: 'websocket';
+  payload: TraceCorrelation & {
+    /** The event name `@SubscribeMessage` was given. */
+    event: string;
+    /** The gateway's class name. */
+    gateway: string;
+    /** `Gateway.method`. */
+    handler?: string;
+    /** `socket.io` or `ws`, read from the client; absent for an adapter NestLens does not know. */
+    adapter?: string;
+    /** The Socket.IO namespace. */
+    namespace?: string;
+    /** The Socket.IO socket id. */
+    clientId?: string;
+    /** The client's address, from the handshake. */
+    ip?: string;
+    data?: unknown;
+    /** What the handler returned: the acknowledgement, or the event it sends back. */
+    response?: unknown;
+    status: 'completed' | 'failed';
+    error?: string;
+    duration: number;
+    /** The statements this handler ran as an N+1, when the query watcher found any. */
+    nPlusOne?: NPlusOneFinding[];
   };
 }
 
@@ -361,7 +502,9 @@ export type Entry =
   | GateEntry
   | BatchEntry
   | DumpEntry
-  | GraphQLEntry;
+  | GraphQLEntry
+  | MessageEntry
+  | WebSocketEntry;
 
 /**
  * An entry that has been through storage.
@@ -424,6 +567,11 @@ export interface CursorPaginationParams {
     maxDuration?: number;
     /** Everything one request produced. */
     requestId?: string;
+    /**
+     * Everything recorded inside one OpenTelemetry trace, of any type: the
+     * `traceId` the collector put on each entry.
+     */
+    traceId?: string;
     // Logs
     levels?: string[];
     contexts?: string[];
@@ -470,6 +618,8 @@ export interface CursorPaginationParams {
     // Command
     commandStatuses?: string[];
     commandNames?: string[];
+    /** Which CQRS bus: `command`, `query` or `event`. An entry with no `kind` is a command. */
+    commandKinds?: string[];
     // Gate
     gateNames?: string[];
     gateResults?: string[];
@@ -485,6 +635,19 @@ export interface CursorPaginationParams {
     operationNames?: string[];
     hasErrors?: boolean;
     hasN1?: boolean;
+    /**
+     * Requests and queries the query watcher found an N+1 in: the entries
+     * tagged `N+1`. `false` asks for the ones without it.
+     */
+    nPlusOne?: boolean;
+    // Message
+    messageStatuses?: string[];
+    messageTransports?: string[];
+    messagePatterns?: string[];
+    // WebSocket
+    websocketStatuses?: string[];
+    websocketEvents?: string[];
+    gateways?: string[];
     // Common
     tags?: string[];
     search?: string;

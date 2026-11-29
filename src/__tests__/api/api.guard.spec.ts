@@ -269,6 +269,62 @@ describe('NestLensGuard', () => {
   });
 
   // ============================================================================
+  // Host names over a loopback connection (DNS rebinding)
+  // ============================================================================
+
+  describe('host names over a loopback connection', () => {
+    const over = (localAddress: string, host: string) =>
+      createMockContext({
+        headers: { host },
+        socket: { remoteAddress: '127.0.0.1', localAddress } as any,
+      });
+
+    it.each(['127.0.0.1', '::1', '::ffff:127.0.0.1', '127.0.1.1'])(
+      'refuses a name that is not loopback over %s',
+      async (localAddress) => {
+        await expect(
+          guard.canActivate(over(localAddress, 'rebind.attacker.example')),
+        ).rejects.toThrow(ForbiddenException);
+      },
+    );
+
+    it('reads the connection of a Fastify request through raw', async () => {
+      const context = createMockContext({
+        headers: { host: 'rebind.attacker.example' },
+        socket: undefined,
+        raw: { socket: { localAddress: '127.0.0.1' } },
+      } as any);
+
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('leaves any name alone over an address that is not loopback', async () => {
+      await expect(guard.canActivate(over('10.0.0.5', 'nestlens.example.com'))).resolves.toBe(true);
+      await expect(guard.canActivate(over('203.0.113.9', 'rebind.attacker.example'))).resolves.toBe(
+        true,
+      );
+    });
+
+    it('answers a name in allowedHosts over loopback', async () => {
+      mockConfig.authorization!.allowedHosts = ['dev.myapp.test'];
+
+      await expect(guard.canActivate(over('127.0.0.1', 'DEV.myapp.test:3000'))).resolves.toBe(true);
+      await expect(guard.canActivate(over('127.0.0.1', 'other.myapp.test:3000'))).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+
+    it('answers a request without a Host, which no browser sends', async () => {
+      const context = createMockContext({
+        headers: {},
+        socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' } as any,
+      });
+
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+    });
+  });
+
+  // ============================================================================
   // IP Whitelist
   // ============================================================================
 

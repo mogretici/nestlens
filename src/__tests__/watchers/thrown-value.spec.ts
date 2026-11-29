@@ -17,6 +17,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
 import { describeThrown } from '../../watchers/thrown-value';
 
 describe('describing a thrown value', () => {
@@ -26,6 +27,14 @@ describe('describing a thrown value', () => {
 
       expect(described.name).toBe('TypeError');
       expect(described.message).toBe('bad input');
+    });
+
+    it("takes its class's name when it never set one of its own", () => {
+      class OutOfStock extends Error {}
+
+      expect(describeThrown(new OutOfStock('none left')).name).toBe('OutOfStock');
+      expect(describeThrown(new RpcException('refused')).name).toBe('RpcException');
+      expect(describeThrown(new Error('plain')).name).toBe('Error');
     });
 
     it('keeps its stack', () => {

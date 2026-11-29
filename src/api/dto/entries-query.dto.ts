@@ -93,12 +93,25 @@ export class LogsQueryDto extends PageQueryDto {
   level?: string;
 }
 
-/** `GET queries`, which narrows to the slow ones. */
+/** `GET requests`, which narrows to the ones the query watcher found an N+1 in. */
+export class RequestsQueryDto extends PageQueryDto {
+  @IsOptionalParameter()
+  @TransformStringToBoolean()
+  @IsBooleanLike()
+  nPlusOne?: boolean;
+}
+
+/** `GET queries`, which narrows to the slow ones, or to the runs of an N+1. */
 export class QueriesQueryDto extends PageQueryDto {
   @IsOptionalParameter()
   @TransformStringToBoolean()
   @IsBooleanLike()
   slow?: boolean;
+
+  @IsOptionalParameter()
+  @TransformStringToBoolean()
+  @IsBooleanLike()
+  nPlusOne?: boolean;
 }
 
 /**

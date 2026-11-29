@@ -4,12 +4,15 @@
  * Tests for the logger that extends ConsoleLogger and collects log entries.
  * Follows AAA (Arrange-Act-Assert) pattern.
  */
-import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { ConsoleLogger, Logger } from '@nestjs/common';
+import { InternalLogger } from '../../core/internal-logger';
 import type { Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { NestLensLogger } from '../../watchers/log.watcher';
+import { itWithFatal } from '../support/nest-major';
 
 describe('NestLensLogger', () => {
   let logger: NestLensLogger;
@@ -289,6 +292,77 @@ describe('NestLensLogger', () => {
       // Assert - 4 logs collected (debug, log, warn, error), verbose filtered
       expect(mockCollector.collect).toHaveBeenCalledTimes(4);
     });
+
+    itWithFatal('records a fatal line, the level Nest 10 added', async () => {
+      logger = await createLogger(mockConfig);
+
+      logger.fatal('Out of memory', 'Main');
+
+      expect(mockCollector.collect).toHaveBeenCalledWith(
+        'log',
+        expect.objectContaining({ level: 'fatal', message: 'Out of memory', context: 'Main' }),
+      );
+    });
+
+    describe('on NestJS 9, whose ConsoleLogger has no fatal', () => {
+      const fatalOf = Object.getOwnPropertyDescriptor(ConsoleLogger.prototype, 'fatal');
+
+      /** ConsoleLogger as Nest 9 ships it: no `fatal`, and no `fatal` level to enable. */
+      const asNest9 = (instance: NestLensLogger): void => {
+        delete (ConsoleLogger.prototype as Partial<ConsoleLogger>).fatal;
+        // Nest 9's `isLevelEnabled`: the level is one of those set.
+        const { options } = instance as unknown as { options: { logLevels?: string[] } };
+        vi.spyOn(instance, 'isLevelEnabled').mockImplementation(
+          (level) =>
+            level !== 'fatal' &&
+            (options.logLevels ?? ['log', 'error', 'warn', 'debug', 'verbose']).includes(level),
+        );
+      };
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        if (fatalOf) Object.defineProperty(ConsoleLogger.prototype, 'fatal', fatalOf);
+      });
+
+      it('prints a fatal line as an error and records it', async () => {
+        logger = await createLogger(mockConfig);
+        asNest9(logger);
+        const error = vi.spyOn(ConsoleLogger.prototype, 'error');
+
+        expect(() => logger.fatal('Out of memory', 'Main')).not.toThrow();
+
+        expect(error).toHaveBeenCalledWith('Out of memory', 'Main');
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'log',
+          expect.objectContaining({ level: 'fatal', message: 'Out of memory', context: 'Main' }),
+        );
+      });
+
+      it('records nothing when errors are switched off, as nothing was printed', async () => {
+        logger = await createLogger(mockConfig);
+        asNest9(logger);
+        logger.setLogLevels(['log']);
+
+        logger.fatal('Out of memory');
+
+        expect(mockCollector.collect).not.toHaveBeenCalled();
+      });
+    });
+
+    it('records nothing at a level the application switched off, as nothing was printed', async () => {
+      // `app.useLogger(['warn', 'error'])` sets these on the installed logger.
+      logger = await createLogger(mockConfig);
+      logger.setLogLevels(['warn', 'error']);
+
+      logger.log('Hidden');
+      logger.warn('Shown');
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect).toHaveBeenCalledWith(
+        'log',
+        expect.objectContaining({ level: 'warn', message: 'Shown' }),
+      );
+    });
   });
 
   // ============================================================================
@@ -300,37 +374,33 @@ describe('NestLensLogger', () => {
       logger = await createLogger(mockConfig);
     });
 
-    it('should skip logs with NestLens context', async () => {
-      // Arrange & Act
-      logger.log('NestLens internal message', 'NestLens');
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
 
-      // Assert
+    it("skips NestLens's own lines, told apart by the call they come from", async () => {
+      vi.spyOn(Logger.prototype, 'log').mockImplementation((message: unknown, ...rest) =>
+        logger.log(String(message), ...rest),
+      );
+
+      new InternalLogger('PruningService').log('Pruning started');
+
       expect(mockCollector.collect).not.toHaveBeenCalled();
     });
 
-    it('should skip logs with Collector context', async () => {
-      // Arrange & Act
-      logger.log('Collector message', 'Collector');
+    // An application's own classes are named like these; the context says nothing
+    // about whose line it is.
+    it.each(['MetricsCollector', 'Collector', 'CollectorService', 'NestLensBridge'])(
+      'records an application line with the context %s',
+      async (context) => {
+        logger.log('Flushed 12 series', context);
 
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
-
-    it('should skip logs with NestLensLogger context', async () => {
-      // Arrange & Act
-      logger.log('Logger message', 'NestLensLogger');
-
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
-
-    it('should skip logs with CollectorService context', async () => {
-      // Arrange & Act
-      logger.log('Service message', 'CollectorService');
-
-      // Assert
-      expect(mockCollector.collect).not.toHaveBeenCalled();
-    });
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'log',
+          expect.objectContaining({ message: 'Flushed 12 series', context }),
+        );
+      },
+    );
 
     it('should collect logs with regular contexts', async () => {
       // Arrange & Act

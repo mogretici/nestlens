@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -14,7 +7,9 @@ import { RedisWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens
 import { RedisEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
+import { maskReplacementOf } from '../core/mask-replacement';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
+import { InternalLogger } from '../core/internal-logger';
 
 type RedisCommand = (...args: unknown[]) => unknown;
 
@@ -42,8 +37,10 @@ const SENSITIVE_KEY_PATTERNS = [
  */
 @Injectable()
 export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(RedisWatcher.name);
+  private readonly logger = new InternalLogger(RedisWatcher.name);
   private readonly config: RedisWatcherConfig;
+  /** What a masked argument or result is recorded as, as the collector records one. */
+  private readonly maskReplacement: string;
   /** A watcher for each further host provided under the same token. */
   private siblings: RedisWatcher[] = [];
   /** Gives back the hosts this watcher took; nothing, if it took none. */
@@ -62,6 +59,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
   ) {
     const watcherConfig = nestlensConfig.watchers?.redis;
     this.config = resolveWatcherConfig(watcherConfig);
+    this.maskReplacement = maskReplacementOf(nestlensConfig.security?.dataMasking?.maskReplacement);
   }
 
   onModuleInit() {
@@ -118,6 +116,19 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
   /** What the client last said of a lost connection, until it says it is ready. */
   private lost?: string;
+  /** Whether the client has ever said it is ready. */
+  private everReady = false;
+
+  followsConnection(): boolean {
+    return this.config.enabled === true && this.redisClient !== undefined;
+  }
+
+  connectionState(): 'settling' | 'settled' {
+    if (this.hostStatus().state !== 'recording' || this.lost || this.everReady) return 'settled';
+    const { status } = (this.redisClient ?? {}) as { status?: unknown };
+    if (status === 'ready') this.everReady = true;
+    return status === 'connecting' || status === 'connect' ? 'settling' : 'settled';
+  }
   /** The connection listeners put on the client, to take off again. */
   private readonly connectionListeners: [string, () => void][] = [];
 
@@ -148,6 +159,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     }
     follow('ready', () => {
       this.lost = undefined;
+      this.everReady = true;
     });
   }
 
@@ -351,7 +363,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
         if (index === 0 && typeof arg === 'string') {
           return arg; // Keep key visible
         }
-        return '***MASKED***';
+        return this.maskReplacement;
       });
     }
 
@@ -369,7 +381,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     if (result === undefined || result === null) return undefined;
 
     if (isSensitive) {
-      return '***MASKED***';
+      return this.maskReplacement;
     }
 
     // 1KB default; 0 captures nothing.

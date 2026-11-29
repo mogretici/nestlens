@@ -272,6 +272,26 @@ const CASES: Record<string, Case> = {
     keep: { name: 'migrate-db', status: 'completed' },
     drop: { name: 'seed-db', status: 'completed' },
   },
+  commandKinds: {
+    filters: { commandKinds: ['query'] },
+    type: 'command',
+    keep: { name: 'FindOrderQuery', kind: 'query', status: 'completed' },
+    drop: { name: 'ShipOrderCommand', kind: 'command', status: 'completed' },
+  },
+  commandKindsUnwritten: {
+    // An entry recorded before there were kinds is a command: the bus that
+    // recorded it was the CommandBus.
+    filters: { commandKinds: ['command'] },
+    type: 'command',
+    keep: { name: 'ShipOrderCommand', status: 'completed' },
+    drop: { name: 'OrderShippedEvent', kind: 'event', status: 'completed' },
+  },
+  traceId: {
+    filters: { traceId: '4bf92f3577b34da6a3ce929d0e0e4736' },
+    type: 'log',
+    keep: { level: 'info', message: 'a', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' },
+    drop: { level: 'info', message: 'b', traceId: '0af7651916cd43dd8448eb211c80319c' },
+  },
   gateNames: {
     filters: { gateNames: ['orders'] },
     type: 'gate',
@@ -347,6 +367,65 @@ const CASES: Record<string, Case> = {
     keep: { operationType: 'query', query: 'x', duration: 1 },
     drop: { operationType: 'query', query: 'x', duration: 1, potentialN1: [{ field: 'a' }] },
   },
+  nPlusOne: {
+    filters: { nPlusOne: true },
+    type: 'query',
+    keep: { query: 'SELECT * FROM product WHERE id = ?', source: 'typeorm', duration: 1 },
+    drop: { query: 'SELECT * FROM product WHERE id = ?', source: 'typeorm', duration: 1 },
+    keepTags: ['N+1', 'SELECT'],
+    dropTags: ['SELECT'],
+  },
+  nPlusOneFalse: {
+    filters: { nPlusOne: false },
+    type: 'request',
+    keep: { method: 'GET', path: '/a', url: '/a', statusCode: 200 },
+    drop: {
+      method: 'GET',
+      path: '/a',
+      url: '/a',
+      statusCode: 200,
+      nPlusOne: [{ query: 'select ?', count: 5, duration: 60 }],
+    },
+    dropTags: ['N+1'],
+  },
+  messageStatuses: {
+    filters: { messageStatuses: ['failed'] },
+    type: 'message',
+    keep: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'failed', duration: 1 },
+    drop: { transport: 'tcp', pattern: 'sum', kind: 'request', status: 'completed', duration: 1 },
+  },
+  messageTransports: {
+    filters: { messageTransports: ['kafka'] },
+    type: 'message',
+    keep: { transport: 'kafka', pattern: 'orders', kind: 'event', status: 'completed' },
+    drop: { transport: 'nats', pattern: 'orders', kind: 'event', status: 'completed' },
+  },
+  messagePatterns: {
+    // Matched as text inside the pattern, ignoring case: an object pattern
+    // is recorded as JSON, and nobody types a whole one.
+    filters: { messagePatterns: ['CMD":"SUM'] },
+    type: 'message',
+    keep: { transport: 'tcp', pattern: '{"cmd":"sum"}', kind: 'request', status: 'completed' },
+    drop: { transport: 'tcp', pattern: '{"cmd":"max"}', kind: 'request', status: 'completed' },
+  },
+  websocketStatuses: {
+    filters: { websocketStatuses: ['failed'] },
+    type: 'websocket',
+    keep: { event: 'chat', gateway: 'ChatGateway', status: 'failed', duration: 1 },
+    drop: { event: 'chat', gateway: 'ChatGateway', status: 'completed', duration: 1 },
+  },
+  websocketEvents: {
+    filters: { websocketEvents: ['Chat:'] },
+    type: 'websocket',
+    keep: { event: 'chat:send', gateway: 'ChatGateway', status: 'completed' },
+    drop: { event: 'presence', gateway: 'ChatGateway', status: 'completed' },
+  },
+  gateways: {
+    filters: { gateways: ['ChatGateway'] },
+    type: 'websocket',
+    keep: { event: 'join', gateway: 'ChatGateway', status: 'completed' },
+    drop: { event: 'join', gateway: 'LobbyGateway', status: 'completed' },
+  },
   tags: {
     filters: { tags: ['SLOW'] },
     type: 'request',
@@ -421,9 +500,12 @@ describe('every filter agrees across backends', () => {
           payload: { ...testCase.keep, __case: key },
         } as unknown as Entry);
 
+        // Labelled apart from the kept one: with one label for both, a filter
+        // that kept the wrong entry of the pair answered the same as one that
+        // kept the right one.
         const dropped = await storage.save({
           type: testCase.type,
-          payload: { ...testCase.drop, __case: key },
+          payload: { ...testCase.drop, __case: `${key}:drop` },
         } as unknown as Entry);
 
         if (testCase.keepTags) await storage.addTags(kept.id as number, testCase.keepTags);
@@ -463,7 +545,7 @@ describe('every filter agrees across backends', () => {
 
         const cases = page.data
           .map((entry) => (entry.payload as { __case?: string }).__case)
-          .filter((c) => c === key);
+          .filter((c) => c === key || c === `${key}:drop`);
 
         collected.push({ name, ids: JSON.stringify(cases) });
       }

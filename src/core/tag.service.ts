@@ -1,14 +1,19 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Entry, MonitoredTag, TagWithCount } from '../types';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { MAX_TAGS_PER_ENTRY, boundTag, normalizeTag } from './storage/tag-normalization';
+import { N_PLUS_ONE_TAG } from './n-plus-one-tag';
+import { InternalLogger } from './internal-logger';
+
+/** The tag on a request sent by request replay rather than by a client. */
+export const REPLAY_TAG = 'REPLAY';
 
 /**
  * Service for managing tags and auto-tagging entries
  */
 @Injectable()
 export class TagService {
-  private readonly logger = new Logger(TagService.name);
+  private readonly logger = new InternalLogger(TagService.name);
 
   constructor(
     @Inject(STORAGE)
@@ -79,6 +84,12 @@ export class TagService {
       case 'graphql':
         this.addGraphQLTags(entry, tags);
         break;
+      case 'message':
+        this.addMessageTags(entry, tags);
+        break;
+      case 'websocket':
+        this.addWebSocketTags(entry, tags);
+        break;
     }
 
     // Bounded here rather than at each of the thirty pushes above: every one
@@ -136,6 +147,21 @@ export class TagService {
       tags.push('SLOW');
     }
 
+    // A statement the query watcher found run over and over
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
+    }
+
+    // The handler threw, though the application's filter answered below 500
+    if (payload.failed === true && !tags.includes('ERROR')) {
+      tags.push('ERROR');
+    }
+
+    // Sent again from the dashboard by request replay, not by a client.
+    if (typeof payload.replayOf === 'number') {
+      tags.push(REPLAY_TAG);
+    }
+
     // Custom tags from payload
     if (payload.tags && Array.isArray(payload.tags)) {
       for (const tag of payload.tags) {
@@ -168,7 +194,7 @@ export class TagService {
 
     // Potential N+1 queries detected
     if (payload.potentialN1 && payload.potentialN1.length > 0) {
-      tags.push('N+1');
+      tags.push(N_PLUS_ONE_TAG);
     }
 
     // User tag
@@ -257,7 +283,7 @@ export class TagService {
     tags.push(payload.level.toUpperCase());
 
     // Error/warning tags
-    if (payload.level === 'error') {
+    if (payload.level === 'error' || payload.level === 'fatal') {
       tags.push('ERROR');
     } else if (payload.level === 'warn') {
       tags.push('WARNING');
@@ -585,6 +611,48 @@ export class TagService {
     // ERROR if failedItems > 0
     if (payload.failedItems > 0) {
       tags.push('ERROR');
+    }
+  }
+
+  private addMessageTags(entry: Entry, tags: string[]): void {
+    if (entry.type !== 'message') return;
+    const payload = entry.payload;
+
+    // Tag by transport (TCP, KAFKA, NATS, ...) and by kind (REQUEST, EVENT)
+    tags.push(payload.transport.toUpperCase(), payload.kind.toUpperCase());
+
+    if (payload.status === 'failed') {
+      tags.push('ERROR');
+    }
+
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
+    }
+
+    if (payload.duration > 1000) {
+      tags.push('SLOW');
+    }
+  }
+
+  private addWebSocketTags(entry: Entry, tags: string[]): void {
+    if (entry.type !== 'websocket') return;
+    const payload = entry.payload;
+
+    // Tag by adapter (SOCKET.IO, WS), when the client said which
+    if (payload.adapter) {
+      tags.push(payload.adapter.toUpperCase());
+    }
+
+    if (payload.status === 'failed') {
+      tags.push('ERROR');
+    }
+
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
+    }
+
+    if (payload.duration > 1000) {
+      tags.push('SLOW');
     }
   }
 

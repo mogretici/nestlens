@@ -112,7 +112,7 @@ export const ENTRY_TYPES = {
       sources: {
         urlKey: 'sources',
         displayName: 'Source',
-        values: ['typeorm', 'prisma', 'mongoose', 'sequelize', 'knex', 'mikro-orm', 'drizzle'],
+        values: ['typeorm', 'prisma', 'mongodb', 'sequelize', 'knex', 'mikro-orm', 'drizzle'],
       },
     },
   },
@@ -411,12 +411,20 @@ export const ENTRY_TYPES = {
       statuses: {
         urlKey: 'commandStatuses',
         displayName: 'Status',
-        values: ['executing', 'completed', 'failed', 'cancelled', 'timeout', 'running'],
+        // What a command is recorded with since 0.21, once it settles. An
+        // `executing` entry from before is still shown, and its badge links.
+        values: ['completed', 'failed'],
       },
       names: {
         urlKey: 'commandNames',
         displayName: 'Command',
         values: [], // Dynamic
+      },
+      // The @nestjs/cqrs bus it went through; no kind is a command.
+      kinds: {
+        urlKey: 'commandKinds',
+        displayName: 'Kind',
+        values: ['command', 'query', 'event'],
       },
     },
   },
@@ -529,6 +537,62 @@ export const ENTRY_TYPES = {
       // not through the filter config (similar to slow/resolved in other pages)
     },
   },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // MESSAGE
+  // ─────────────────────────────────────────────────────────────────────────
+  message: {
+    displayName: 'Message',
+    pluralName: 'Messages',
+    route: 'messages',
+    icon: 'Send',
+    measuresDuration: true,
+    filters: {
+      statuses: {
+        urlKey: 'messageStatuses',
+        displayName: 'Status',
+        values: ['completed', 'failed'],
+      },
+      transports: {
+        urlKey: 'messageTransports',
+        displayName: 'Transport',
+        values: ['tcp', 'redis', 'nats', 'mqtt', 'rmq', 'kafka', 'grpc'],
+      },
+      patterns: {
+        urlKey: 'messagePatterns',
+        displayName: 'Pattern',
+        values: [], // Dynamic
+      },
+    },
+  },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // WEBSOCKET
+  // ─────────────────────────────────────────────────────────────────────────
+  websocket: {
+    displayName: 'WebSocket',
+    pluralName: 'WebSockets',
+    route: 'websockets',
+    icon: 'Plug',
+    measuresDuration: true,
+    filters: {
+      statuses: {
+        urlKey: 'websocketStatuses',
+        displayName: 'Status',
+        values: ['completed', 'failed'],
+      },
+      events: {
+        urlKey: 'websocketEvents',
+        displayName: 'Event',
+        values: [], // Dynamic
+      },
+      gateways: {
+        urlKey: 'gateways',
+        displayName: 'Gateway',
+        values: [], // Dynamic
+      },
+    },
+  },
 } as const;
 
 // ============================================================================
@@ -543,7 +607,7 @@ export type ListType =
   | 'requests' | 'queries' | 'exceptions' | 'logs' | 'events'
   | 'jobs' | 'cache' | 'mail' | 'schedule' | 'http-client'
   | 'redis' | 'models' | 'notifications' | 'views' | 'commands'
-  | 'gates' | 'batches' | 'dumps' | 'graphql';
+  | 'gates' | 'batches' | 'dumps' | 'graphql' | 'messages' | 'websockets';
 
 /** Generate all possible URL keys from the config */
 type ExtractUrlKeys<T> = T extends { filters: infer F }
@@ -562,8 +626,9 @@ export type FilterCategory =
   | 'methods' | 'statuses' | 'paths' | 'controllers' | 'hostnames' | 'ips'
   | 'types' | 'sources' | 'names' | 'levels' | 'contexts'
   | 'queues' | 'operations' | 'commands' | 'formats'
-  | 'actions' | 'entities' | 'results'
-  | 'operationTypes' | 'operationNames';
+  | 'actions' | 'entities' | 'results' | 'kinds'
+  | 'operationTypes' | 'operationNames'
+  | 'transports' | 'patterns' | 'events' | 'gateways';
 
 /**
  * Filter type for ClickableBadge navigation.
@@ -608,6 +673,8 @@ const ROUTE_TO_TYPE: Record<string, EntryTypeName> = {
   batches: 'batch',
   dumps: 'dump',
   graphql: 'graphql',
+  messages: 'message',
+  websockets: 'websocket',
 };
 
 // ============================================================================

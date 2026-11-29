@@ -74,7 +74,12 @@ describe('masking term lists', () => {
     });
 
     it('applies the same rule to headers', () => {
-      const masker = new DataMaskerService({ sensitiveHeaders: { replace: ['x-tenant-key'] } });
+      // A header is matched by the body and query terms too, and those hold
+      // `authorization`, so they are narrowed to see the header list alone.
+      const masker = new DataMaskerService({
+        sensitiveHeaders: { replace: ['x-tenant-key'] },
+        sensitiveParams: { replace: ['unrelated'] },
+      });
       const masked = masker.maskHeaders({
         authorization: 'Bearer live',
         'x-tenant-key': 'k',

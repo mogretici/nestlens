@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Navigation
 
-The NestLens dashboard organizes the 19 entry types into logical groups in the sidebar, making it easy to find what you're looking for.
+The NestLens dashboard organizes the 21 entry types into logical groups in the sidebar, making it easy to find what you're looking for.
 
 ## Navigation Groups
 
@@ -20,7 +20,7 @@ The sidebar is grouped exactly as follows.
 - **Queries** - SQL and ORM queries with execution time
 - **GraphQL** - GraphQL operations, fields, and N+1 detection
 - **Exceptions** - Application errors and unhandled exceptions
-- **Logs** - Application log messages (verbose, debug, log, warn, error)
+- **Logs** - Application log messages (verbose, debug, log, warn, error, fatal)
 
 ### Background
 
@@ -38,6 +38,8 @@ The sidebar is grouped exactly as follows.
 ### Communication
 
 - **HTTP Client** - Outbound HTTP requests made by your application
+- **Messages** - Messages microservice handlers received, on any transport
+- **WebSockets** - Messages WebSocket gateways received
 - **Mail** - Email sending operations
 - **Notifications** - Push, SMS, and other notification types
 - **Events** - Application event dispatching

@@ -11,6 +11,7 @@ interface AuthorizationConfig {
   allowedEnvironments?: string[] | null;
   environmentVariable?: string;
   allowedIps?: string[];
+  allowedHosts?: string[];
   canAccess?: (req: Request) => boolean | AuthUser | Promise<boolean | AuthUser>;
   requiredRoles?: string[];
 }
@@ -113,6 +114,27 @@ NestLensModule.forRoot({
   },
 });
 ```
+
+## Host Names Over Loopback
+
+### allowedHosts
+
+Over a connection that arrived on a loopback address, NestLens answers only a
+`Host` of `localhost`, `*.localhost`, `127.x.x.x` or `[::1]`, so a page that
+rebinds its own name to `127.0.0.1` cannot use it. List any other name the
+application is served under over loopback:
+
+```typescript
+NestLensModule.forRoot({
+  authorization: {
+    allowedHosts: ['dev.myapp.test'],
+  },
+});
+```
+
+Exact names, matched case-insensitively and without the port. Connections on
+any other address are not affected. See
+[DNS Rebinding](../security/access-control.md#dns-rebinding).
 
 ## Custom Authorization Function
 

@@ -85,6 +85,20 @@ export interface AuthorizationConfig {
   allowedIps?: string[];
 
   /**
+   * Names, besides the loopback ones, that NestLens answers under when the
+   * connection arrived on a loopback address, e.g. `['dev.myapp.test']`.
+   *
+   * Over loopback, NestLens answers only a `Host` of `localhost`,
+   * `*.localhost`, `127.x.x.x` or `[::1]`, with any port, so a page that
+   * rebinds its own name to `127.0.0.1` cannot read or change anything. A name
+   * mapped to `127.0.0.1` in `/etc/hosts`, or a reverse proxy on the same host
+   * that forwards the public `Host`, has to be listed here. Matched without
+   * the port, case-insensitively. Connections on any other address are not
+   * affected.
+   */
+  allowedHosts?: string[];
+
+  /**
    * Custom authorization function.
    * Return true/false for simple auth, or AuthUser object for user context.
    */
@@ -136,10 +150,54 @@ export interface DashboardServerConfig {
   port: number;
 }
 
+/**
+ * When a statement repeated inside one request is reported as an N+1.
+ *
+ * Sentry's rule: the same statement, with its values taken out, run at least
+ * `minRepeats` times in one request and taking at least `minTotalDuration`
+ * milliseconds between those runs. Its runs are tagged `N+1` and the request
+ * lists it under `nPlusOne`.
+ */
+export interface QueryNPlusOneConfig {
+  enabled?: boolean;
+  /** Runs of one statement in one request. Default: 5; at least 2. */
+  minRepeats?: number;
+  /**
+   * Milliseconds the runs took between them. Default: 50. A local database
+   * answers in a millisecond or less, so set `0` to see every repeat there.
+   */
+  minTotalDuration?: number;
+}
+
 export interface QueryWatcherConfig {
   enabled?: boolean;
   slowThreshold?: number; // ms, default: 100
   ignorePatterns?: RegExp[];
+  /** N+1 detection. Default: on, with five runs taking 50 ms in all. */
+  nPlusOne?: boolean | QueryNPlusOneConfig;
+  /**
+   * Let the dashboard and the API ask the database for a recorded SELECT's
+   * plan (`EXPLAIN`, never `EXPLAIN ANALYZE`), on the connection that ran it.
+   * Default: on in `development`, `local` and `test`; `false` turns it off.
+   * Gated by environment as `replay` is — see {@link QueryExplainConfig}.
+   */
+  explain?: boolean | QueryExplainConfig;
+}
+
+/**
+ * Query plans, gated the way request replay is: on where the environment is
+ * allowed, and production is not allowed until it is listed.
+ */
+export interface QueryExplainConfig {
+  /** Default: true. */
+  enabled?: boolean;
+  /**
+   * The environments a plan may be asked for in, read from the variable
+   * `authorization.environmentVariable` names (`NODE_ENV` by default).
+   * Default: `['development', 'local', 'test']`. `null` allows every
+   * environment.
+   */
+  allowedEnvironments?: string[] | null;
 }
 
 export interface RequestWatcherConfig {
@@ -179,7 +237,7 @@ export interface ExceptionWatcherConfig {
 
 export interface LogWatcherConfig {
   enabled?: boolean;
-  minLevel?: 'verbose' | 'debug' | 'log' | 'warn' | 'error';
+  minLevel?: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
 }
 
 export interface CacheWatcherConfig {
@@ -209,10 +267,43 @@ export interface HttpClientWatcherConfig {
   captureRequestBody?: boolean; // default: true
   captureResponseBody?: boolean; // default: true
   ignoreHosts?: string[]; // hosts to ignore (e.g., ['localhost', 'internal-service'])
+  /**
+   * Paths whose calls are not recorded, on any host: a call is left out when
+   * its URL's path starts with one of them, the query string aside — as the
+   * request watcher's `ignorePaths`. Example: `['/health']` for a health check
+   * polled every few seconds.
+   */
+  ignorePaths?: string[];
   // Sensitive data masking (Telescope-like feature)
-  sensitiveHeaders?: string[]; // headers to mask (e.g., ['authorization', 'x-api-key'])
+  sensitiveHeaders?: string[]; // headers to mask on outgoing calls, added to security.dataMasking.sensitiveHeaders (e.g., ['accesskey'])
   sensitiveRequestParams?: string[]; // request body params to mask (e.g., ['password', 'credit_card'])
   sensitiveResponseParams?: string[]; // response body params to mask (e.g., ['access_token', 'api_key'])
+  diagnosticsChannels?: boolean; // default: true - record fetch and node:http(s) calls through Node's diagnostics channels
+}
+
+/**
+ * Trace correlation with OpenTelemetry.
+ *
+ * Each entry is given the trace and span ids of the span active when it was
+ * recorded — read through `@opentelemetry/api`, an optional peer, resolved
+ * once at startup. Without it installed, or with `enabled: false`, collecting
+ * an entry does no OpenTelemetry work at all.
+ */
+export interface OpenTelemetryConfig {
+  /** @default true — when `@opentelemetry/api` is installed */
+  enabled?: boolean;
+  /**
+   * Where an entry's trace opens in your tracing backend: an `http:` or
+   * `https:` URL with `{traceId}` in it, and `{spanId}` if the backend takes
+   * one. Each is replaced with the entry's id, URL-encoded. Anything else —
+   * another scheme, no `{traceId}` — stops the application starting.
+   *
+   * ```ts
+   * traceUrl: 'https://grafana.example.com/explore?traceId={traceId}'
+   * traceUrl: 'https://jaeger.example.com/trace/{traceId}?uiFind={spanId}'
+   * ```
+   */
+  traceUrl?: string;
 }
 
 export interface CommandWatcherConfig {
@@ -257,6 +348,22 @@ export interface NotificationWatcherConfig {
 export interface ViewWatcherConfig {
   enabled?: boolean;
   captureData?: boolean; // default: false - capture template locals/data
+}
+
+export interface MessageWatcherConfig {
+  enabled?: boolean;
+  captureData?: boolean; // default: true - the message's data
+  captureResponse?: boolean; // default: true - what a @MessagePattern handler answered
+  maxPayloadSize?: number; // bytes of data and of response, each; default: 64KB; 0 captures none
+  ignorePatterns?: string[]; // patterns not to record, as the entry writes them (an object pattern as JSON)
+}
+
+export interface WebSocketWatcherConfig {
+  enabled?: boolean;
+  captureData?: boolean; // default: true - the message's data
+  captureResponse?: boolean; // default: true - what the handler returned
+  maxPayloadSize?: number; // bytes of data and of response, each; default: 64KB; 0 captures none
+  ignoreEvents?: string[]; // @SubscribeMessage event names not to record
 }
 
 /**
@@ -320,13 +427,11 @@ export interface GraphQLWatcherConfig {
   /** Capture request headers (sensitive headers masked). Default: true */
   captureHeaders?: boolean;
   /**
-   * Additional header names to mask (case-insensitive), merged with the
-   * built-in defaults ['authorization', 'cookie', 'set-cookie', 'x-api-key',
-   * 'x-auth-token']. Example: ['x-csrf-token', 'x-session-id']
-   *
-   * `{ replace: [...] }` masks exactly these instead; see {@link MaskingTerms}.
+   * Header names to mask on GraphQL operations, added to
+   * `security.dataMasking.sensitiveHeaders` and its defaults, which the
+   * collector applies to every entry's headers. Example: ['x-session-id']
    */
-  sensitiveHeaders?: MaskingTerms;
+  sensitiveHeaders?: string[];
   /** Skip introspection queries (__schema, __type). Default: true */
   ignoreIntrospection?: boolean;
   /** Operation names to ignore. Example: ['HealthCheck', 'InternalMetrics'] */
@@ -586,6 +691,14 @@ export interface SecurityConfig {
     sensitiveUserFields?: MaskingTerms;
     /** Replacement string for masked values. Default: '***REDACTED***' */
     maskReplacement?: string;
+    /**
+     * Patterns for a credential carried in a URL's path, added to the built-in
+     * Telegram bot, Slack webhook and Discord webhook ones. Matched against
+     * every URL NestLens masks — an outgoing call's `url` and `path`, a
+     * request's and an exception's `url` — without the query string; each
+     * capture group is masked, e.g. `/\/hooks\/([a-f0-9]{32})/`.
+     */
+    sensitiveUrlPaths?: RegExp[];
   };
 
   /**
@@ -595,6 +708,39 @@ export interface SecurityConfig {
    * - 'full': Hide stack traces completely
    */
   stackTraceSanitization?: 'none' | 'partial' | 'full';
+}
+
+/**
+ * Sending a recorded request through the application again, from the
+ * dashboard's request page or the `replay_request` tool.
+ *
+ * Off unless `enabled` is `true`. A replay runs the application's code a second
+ * time, with every side effect that has — a charge, an email, a deleted row —
+ * so it is a decision somebody writes down, not a default. It never reaches
+ * anything but this application: the request is handed to the application's
+ * own HTTP server in process, with no host, port or URL taken from the caller.
+ * See the security model on the docs' request replay page.
+ */
+export interface ReplayConfig {
+  /** Default: false. */
+  enabled?: boolean;
+
+  /**
+   * The environments a replay may run in, read from the variable
+   * `authorization.environmentVariable` names (`NODE_ENV` by default).
+   *
+   * Default: `['development', 'local', 'test']`, so a dashboard that is allowed
+   * in production still cannot replay there until `'production'` is listed.
+   * `null` allows every environment.
+   */
+  allowedEnvironments?: string[] | null;
+
+  /**
+   * How long a replay waits for the application's answer, in milliseconds.
+   * Default: 30000, at most 120000. A replay that gives up only stops waiting:
+   * the application's handler carries on.
+   */
+  timeoutMs?: number;
 }
 
 /**
@@ -673,6 +819,15 @@ export interface NestLensConfig {
    */
   server?: DashboardServerConfig;
 
+  /**
+   * Put the active OpenTelemetry trace on every entry, and link to it.
+   *
+   * On by default whenever `@opentelemetry/api` is installed; with no span
+   * active, nothing is added. `false` turns it off. See
+   * {@link OpenTelemetryConfig}.
+   */
+  openTelemetry?: boolean | OpenTelemetryConfig;
+
   // Authorization
   authorization?: AuthorizationConfig;
 
@@ -703,6 +858,12 @@ export interface NestLensConfig {
    * Slack/Discord/generic webhooks. Disabled by default.
    */
   alerting?: AlertingConfig;
+
+  /**
+   * Replaying a recorded request from the dashboard. Off by default, and off in
+   * production until named there. See {@link ReplayConfig}.
+   */
+  replay?: ReplayConfig;
 
   // Entry Filtering
   /**
@@ -740,6 +901,8 @@ export interface NestLensConfig {
     batch?: boolean | BatchWatcherConfig;
     dump?: boolean | DumpWatcherConfig;
     graphql?: boolean | GraphQLWatcherConfig;
+    message?: boolean | MessageWatcherConfig;
+    websocket?: boolean | WebSocketWatcherConfig;
   };
 }
 
@@ -755,6 +918,8 @@ export const DEFAULT_CONFIG: Required<
     | 'alerting'
     | 'server'
     | 'sampling'
+    | 'replay'
+    | 'openTelemetry'
   >
 > & {
   authorization: AuthorizationConfig;
@@ -765,6 +930,7 @@ export const DEFAULT_CONFIG: Required<
   server?: DashboardServerConfig;
   sampling?: SamplingConfig;
   preset?: NestLensPreset;
+  openTelemetry?: boolean | OpenTelemetryConfig;
 } = {
   enabled: true,
   path: '/nestlens',
@@ -774,6 +940,8 @@ export const DEFAULT_CONFIG: Required<
   server: undefined,
   // Absent likewise: everything is recorded until somebody asks for less.
   sampling: undefined,
+  // Absent: on whenever `@opentelemetry/api` is installed.
+  openTelemetry: undefined,
   authorization: {
     allowedEnvironments: ['development', 'local', 'test'],
     environmentVariable: 'NODE_ENV',
@@ -829,6 +997,8 @@ export const DEFAULT_CONFIG: Required<
     batch: false,
     dump: false,
     graphql: false, // Disabled by default - requires GraphQL server integration
+    message: false, // Disabled by default - requires @nestjs/microservices handlers
+    websocket: false, // Disabled by default - requires @nestjs/websockets gateways
   },
 };
 

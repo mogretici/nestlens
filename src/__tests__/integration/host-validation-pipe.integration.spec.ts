@@ -45,6 +45,7 @@ import {
   LogsQueryDto,
   PageQueryDto,
   QueriesQueryDto,
+  RequestsQueryDto,
   TagEntriesQueryDto,
 } from '../../api/dto';
 import { DEFAULT_CONFIG, NESTLENS_API_PREFIX } from '../../nestlens.config';
@@ -105,7 +106,8 @@ type Method = 'get' | 'delete';
 const ENDPOINTS = new Map<Dto, [Method, string]>([
   [CursorQueryDto, ['get', '/entries/cursor']],
   [EntriesQueryDto, ['get', '/entries']],
-  [PageQueryDto, ['get', '/requests']],
+  [PageQueryDto, ['get', '/exceptions']],
+  [RequestsQueryDto, ['get', '/requests']],
   [GroupedEntriesQueryDto, ['get', '/entries/grouped']],
   [FamilyQueryDto, ['get', '/entries/family/0123456789abcdef']],
   [LogsQueryDto, ['get', '/logs']],
@@ -294,7 +296,7 @@ describe.each([
 
   it('finds the boolean and whole-number properties it drives', () => {
     expect(BOOLEANS.map(([, property]) => property)).toEqual(
-      expect.arrayContaining(['slow', 'resolved', 'hasErrors', 'hasN1']),
+      expect.arrayContaining(['slow', 'resolved', 'hasErrors', 'hasN1', 'nPlusOne']),
     );
     expect(NUMBERS.length).toBeGreaterThanOrEqual(8);
   });

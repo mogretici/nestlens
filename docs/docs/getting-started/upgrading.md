@@ -29,10 +29,596 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.3 → 0.21.0
+
+Most applications need nothing. Check these, in this order:
+
+1. **The dashboard answers `403` under a name that is not a loopback name**, on
+   a loopback connection: an `/etc/hosts` name, or a reverse proxy on the same
+   machine that forwards the public `Host`. List it in
+   `authorization.allowedHosts`.
+2. `watchers.graphql.sensitiveHeaders: { replace: [...] }` is a TypeScript
+   error: narrow headers with `security.dataMasking.sensitiveHeaders` instead.
+3. A masking term no longer hides a name whose tail only describes the value
+   (`tokenCount`, `passwordPolicy`); if you relied on it, write the name out.
+4. A search, alert or script looking for `***`, `********` or `***MASKED***`
+   finds only older entries: a masked value now reads `***REDACTED***`, or your
+   `maskReplacement`.
+5. Two NestLens applications in one process both record every outgoing call:
+   set `diagnosticsChannels: false` in all but one.
+
+### A loopback connection is answered only under a loopback host name
+
+A web page can rebind its own domain to `127.0.0.1` and then talk to a
+developer's NestLens as its own origin: same-origin to the browser, and a
+loopback client to `allowedIps`. Over a connection that arrived on a loopback
+address, NestLens now answers only a `Host` of `localhost`, any `*.localhost`,
+`127.x.x.x` or `[::1]`, or a name listed in the new
+`authorization.allowedHosts`. Any other name gets
+`403 Access denied under this host name`, on every NestLens route — the API,
+the live stream and the dashboard — mounted on your application or on a
+listener of its own, on Express and on Fastify.
+
+A connection on any other address, such as a server reached by its real
+hostname, is not checked, so a deployed dashboard is answered as before. What
+needs a line is a name served over loopback: one `/etc/hosts` maps to
+`127.0.0.1`, or a reverse proxy on the same machine that forwards the public
+`Host`:
+
+```typescript
+NestLensModule.forRoot({
+  authorization: {
+    allowedHosts: ['dev.myapp.test', 'monitoring.example.com'],
+  },
+});
+```
+
+Names are compared without case or port, exactly, with no wildcards. See
+[DNS Rebinding](../security/access-control.md#dns-rebinding).
+
+### N+1 queries
+
+The query watcher finds N+1s — one statement a request ran
+over and over — and says so; see
+[N+1 detection](../watchers/query.md#n1-detection).
+
+What you will see:
+
+- Requests and queries tagged `N+1`. A request lists what it repeated under
+  `payload.nPlusOne`, and its page opens with a callout. `N+1` was already the
+  tag of a GraphQL operation with resolver warnings, so a monitored `N+1` tag
+  now keeps these requests and queries from pruning as well.
+- `nPlusOne` on `GET requests`, `GET queries` and `GET entries/cursor`, and an
+  **N+1 Only** switch on the Requests and Queries pages.
+- MongoDB commands counted the same way, by their recorded shape, on drivers
+  that tie a command to its request (6 and 7).
+- On Prisma 6's Rust query engine, a warning at startup: its queries arrive
+  outside the request that ran them, which is why a request's page never listed
+  them, and N+1 detection cannot count them. Prisma 7, or Prisma 6 with
+  `engineType = "client"` and a driver adapter, keeps them together — see
+  [Prisma: requests and N+1 detection](../integrations/prisma.md#requests-and-n1-detection).
+
+The defaults are Sentry's: five runs taking 50 ms in all. On a local database,
+where a query takes under a millisecond, `minTotalDuration: 0` reports every
+statement repeated five times; `nPlusOne: false` turns it off:
+
+```typescript
+NestLensModule.forRoot({
+  watchers: { query: { nPlusOne: { minTotalDuration: 0 } } },
+})
+```
+
+### Query plans
+
+A recorded SELECT's plan is one click away on its detail page, and one call
+away as `GET queries/:id/explain` and the MCP tool `explain_query`; see
+[Query plans](../watchers/query.md#query-plans-explain). It sends `EXPLAIN`,
+never `EXPLAIN ANALYZE`, to the connection that ran the query.
+
+It takes the cross-site checks the routes that change something take, and
+plans two at a time (a third gets `429`).
+
+On in `development`, `local` and `test`, and gated like request replay
+everywhere else: in `production` or `staging` it answers `403` until the
+environment is listed. `false` switches it off everywhere:
+
+```typescript
+NestLensModule.forRoot({
+  watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+})
+```
+
+### Queries and events on the Commands page
+
+With `watchers.command` on, the watcher finds the `CommandBus`, `QueryBus` and
+`EventBus` of `@nestjs/cqrs` itself and records all three. Queries and events
+are `command` entries, told apart by `payload.kind` (`command`, `query` or
+`event`), and the Commands page has a **Kind** filter; `GET entries/cursor`
+takes `commandKinds`. Entries recorded before have no `kind`: they are
+commands, and the filter counts them as such.
+
+`{ provide: NESTLENS_COMMAND_BUS, useExisting: CommandBus }` is no longer
+needed. Left in, it records nothing twice. To keep the Commands page to
+commands, filter by kind in the dashboard, or drop the others with `filter`:
+
+```typescript
+filter: (entry) => entry.type !== 'command' || (entry.payload.kind ?? 'command') === 'command',
+```
+
+See [the Command Watcher](../watchers/command.md).
+
+### One entry per command and query, recorded when it settles
+
+A command or a query was two entries: one `executing` before it ran, never
+updated, and one `completed` or `failed` after. It is now one, recorded when it
+settles, with its final status and duration — half the entries on a busy
+QueryBus. A command that never returns is not on the page until it does. A
+`filter` or a query that looked for `status: 'executing'` finds none from now
+on; entries stored before keep theirs.
+
+A handler that throws or rejects with something that is not an `Error` —
+`undefined`, `null`, `0`, `''`, `false` — is recorded `failed`. It was
+`completed`. The watchers that record through the same method wrapper —
+cache, gate, batch, dump, notification, Redis, and mail and
+view where the call returns or throws rather than calling back — record such a
+call as a failure too.
+
+### The Commands status filter offers what is recorded
+
+A command is recorded once, when it settles, so its status is `completed` or
+`failed`; the filter offers those two. `executing`, `cancelled`, `timeout` and
+`running` are gone from it: the first was written only before 0.21.0, the
+others never. An `executing` entry from before the upgrade is still listed, and
+its badge still links.
+
+### Entries carry the OpenTelemetry trace
+
+If `@opentelemetry/api` is installed, an entry recorded inside a span now has
+`payload.traceId`, `payload.spanId` and `payload.traceSampled`. Its page shows
+the ids and the other entries of the same trace, and `GET entries/cursor` takes
+`traceId`. Add `openTelemetry.traceUrl` to link each entry to its trace in
+your backend:
+
+```typescript
+NestLensModule.forRoot({
+  openTelemetry: { traceUrl: 'https://grafana.example.com/explore?traceId={traceId}' },
+})
+```
+
+`openTelemetry: false` turns it off. A `filter` or `filterBatch` that compares
+whole payloads now sees the three fields as well. See
+[OpenTelemetry](../integrations/opentelemetry.md).
+
+### Outgoing calls the HTTP client tab did not show before
+
+With `watchers.httpClient` on, the tab records every outgoing `fetch`,
+`http.request` and `https.request` call, with no client handed over. The watcher subscribes to Node's diagnostics channels, so the calls an SDK
+makes — openai-node through `fetch`, firebase-admin through `node:http`,
+google-auth-library through gaxios — are recorded, each on the page of the
+request that made it. It reports `recording` as soon as it is on; the startup
+warning no longer names it for a missing `NESTLENS_HTTP_CLIENT`.
+
+An axios instance you handed over is recorded as before, once, through its
+interceptors. A call made in the same process to your own application — a
+test client, a service calling a route of its own — is an outgoing call too,
+and is now listed; leave a host out with `ignoreHosts`. To record only the
+instance you hand over, as before, set `diagnosticsChannels: false`:
+
+```typescript
+watchers: {
+  httpClient: { enabled: true, diagnosticsChannels: false },
+}
+```
+
+What is captured on each Node version, and why bodies need Node 24 for
+`fetch`, is on [the watcher's page](../watchers/http-client.md#zero-config-capture-through-diagnostics-channels).
+
+### An outgoing call over a kept-alive connection carries its caller's trace
+
+`fetch` reuses a pooled connection, and undici publishes the end of a response
+from the async context of the call that opened it. So a later call on the same
+connection was recorded under that first call's trace, span and request. The
+context is now taken when a call starts: each call carries its own caller's
+trace id, span id and request id. Entries already stored keep what they were
+stored with.
+
+### OpenTelemetry's own exports leave the HTTP client tab
+
+With `@opentelemetry/api` installed and `openTelemetry` left on, a call made
+while tracing is suppressed in the context is not recorded. That is how the
+SDK exports, so the OTLP/HTTP exporter sending its spans and metrics no longer
+fills the tab. To record those calls anyway, set `openTelemetry: false`. An
+agent that sends over `fetch` or `node:http` from outside the SDK is recorded
+like any call: list its host in `ignoreHosts`. See
+[An exporter's own calls](../integrations/opentelemetry.md#an-exporters-own-calls).
+
+### An axios body sent as JSON is masked
+
+axios hands its interceptors the request body already serialised, so an axios
+POST of `{ password }` was stored as the string `'{"password":"…"}'`, past
+`sensitiveRequestParams` and past `security.dataMasking`. A JSON or form body
+that arrives as a string is now read into its fields and masked; other text is
+kept as it came. Entries already stored are not rewritten.
+
+### The application's own logger is recorded, and keeps printing
+
+`watchers.log` is on by default, and until now it recorded only through
+`NestLensLogger`, which would have replaced pino, winston or any logger the
+application installed. NestLens now wraps the logger installed with
+`app.useLogger()` or the `logger` option when the application initialises:
+every line still reaches it unchanged, and is recorded too. An application on
+such a logger that saw `watchers.log` in the startup warning starts recording
+its logs after upgrading; `watchers: { log: false }` keeps the old behaviour.
+`wrap()` covers a logger installed after the application initialised — a
+standalone application context's — and `pinoHooks()` and `winstonTransport()`
+the lines logged on pino or winston directly; see
+[Keep Your Own Logger](../watchers/log.md#keep-your-own-logger).
+
+Nest's own console logger, `@nestjs/testing`'s and `logger: false` are not
+wrapped, so an application on them, and every test suite, records as before.
+
+### pino's fields are recorded as pino wrote them
+
+`pinoHooks()` recorded a line's merging object as it was logged, before pino's
+`redact` and `serializers` ran, so a path your application redacts was stored
+in full. It now also returns a `streamWrite`, and records the fields from the
+line pino wrote: a redacted path reads `[Redacted]`, or is absent with
+`remove: true`, and a serializer's output is what is stored. Pass the whole
+object `pinoHooks()` returns. A `streamWrite` of your own goes in as
+`pinoHooks({ streamWrite })`. A stack is recorded from pino's default
+`errorKey`, `err`. See
+[Lines Logged on pino Directly](../watchers/log.md#lines-logged-on-pino-directly).
+
+### A log line is recorded whatever its context is called
+
+Lines whose context contained `NestLens` or `Collector` were dropped, so an
+application's own `MetricsCollector` or `CollectorService` lines were lost.
+They are recorded now. NestLens's own lines are still left out, by the call
+they come through rather than by name. To leave out a context of yours, return
+`false` for it from the top-level `filter`:
+
+```typescript
+NestLensModule.forRoot({
+  filter: (entry) =>
+    !(entry.type === 'log' && entry.payload.context === 'MetricsCollector'),
+});
+```
+
+### `fatal` is a level of its own
+
+NestJS 10 added `Logger.fatal()`. `NestLensLogger` printed it and recorded
+nothing; it is now recorded as `level: 'fatal'`, as are pino's `fatal` and
+winston's `crit` and above. It counts as a failure for `alerting` and carries
+the `ERROR` tag, as `error` does. A `filter` callback or a query that reads
+`payload.level` may now see `'fatal'`, and `minLevel` accepts it.
+
+### `NestLensLogger.fatal()` works on NestJS 9
+
+NestJS 9's console logger has no `fatal`, so calling `NestLensLogger.fatal()`
+directly threw a `TypeError` there. It now prints the line as an error, shown
+or hidden by the `error` level, and records it as `fatal`.
+
+### `NestLensLogger` records what it prints
+
+A level switched off with `app.useLogger(['warn', 'error'])`, the `logger`
+option or `setLogLevels` was not printed, and was recorded anyway. It is
+recorded only when it is printed now; `minLevel` still narrows that.
+NestLens's own lines — the pruning service starting, a storage write failing —
+were recorded through `NestLensLogger` when their context did not name
+NestLens. They are printed and not recorded.
+
+### Two NestLens applications in one process
+
+Nest's `Logger` is process-wide, and the first NestLens to start wraps it. A
+second used to leave it alone and record nothing once the first closed. It now
+reports its log watcher `waiting` while the first holds the logger, and takes
+it over when the first closes and hands it back.
+
+Node's diagnostics channels are process-wide too, so each of the two records
+every outgoing call made in the process, its own and the other's. Set
+`watchers.httpClient.diagnosticsChannels: false` in all but one of them. See
+[Two applications in one process](../watchers/http-client.md#two-applications-in-one-process).
+
+### Microservice messages and WebSocket gateways
+
+[`watchers.message`](../watchers/message.md) records what a `@MessagePattern`
+or `@EventPattern` handler receives, on every transport and whether the
+microservice is hybrid or standalone; [`watchers.websocket`](../watchers/websocket.md)
+records what a gateway's `@SubscribeMessage` handler receives, on Socket.IO and
+`ws`. Each gets a dashboard page, filters and its `requestId`, so what its
+handler did is listed beside it.
+
+### An exception in a microservice is answered as Nest answers it
+
+An application connected with `inheritAppConfig: true`, or a standalone
+microservice, hands its exceptions to NestLens's global filter. The filter used
+to rethrow them, and a microservice does not read that as an answer: an
+`RpcException` meant for the caller arrived as `Internal server error` on
+NestJS 12, and as the thrown value on NestJS 9. It now records the exception
+and answers with Nest's own reply, so the caller receives what it receives
+without NestLens. `context` on an exception entry is `RPC` or `WebSocket` for
+these, with an `origin` naming the message or event.
+
+### An error's class name, when it never set its own
+
+An exception whose class extends `Error` without setting `name` —
+`RpcException`, `WsException`, `class OutOfStock extends Error {}` — was
+recorded as `Error`. It is recorded under its class name now, so the
+Exceptions page groups each class apart and `ignoreExceptions` matches it by
+that name: `ignoreExceptions: ['OutOfStock']` now ignores it, and `['Error']`
+no longer does.
+
+### MongoDB clients are found, and one that cannot be recorded is named
+
+At bootstrap the query watcher now looks for Mongoose connections and
+`MongoClient`s among the providers as well, and records the commands of each
+client created with `monitorCommands: true` — see
+[MongoDB Integration](../integrations/mongodb.md). An application whose only
+database is MongoDB used to see `watchers.query` in the startup warning as
+*No TypeORM DataSource or Prisma client was found*; it now sees that its client
+was created without `monitorCommands`, with the option to pass. Add it to
+record the commands, or switch the watcher off with `watchers: { query: false }`.
+
+### `/api/stats` names every entry type
+
+`byType` in `GET …/api/stats` and `GET …/api/storage/stats` counted only the types
+a store held, so a type with no entries — every request pruned, a
+`failures-only` preset that kept none, a fresh store — had no key at all, and
+`byType.request` read `undefined`. Every backend, memory, SQLite and Redis,
+now answers with all of them, and `0` where there are none. A script that
+treated a missing key as "not counted" sees `0` instead.
+
+### A request whose handler threw keeps the status it answered with
+
+A request entry recorded on a thrown exception took the thrown value's status
+(`error.status`, or 500), because the request watcher sees the exception before
+any filter does. An application's own catch-all filter that answered 422 had
+the request stored as 500. The entry now has the status the response went out
+with, and `failed: true` when the handler threw anything but an `HttpException`
+below 500 — an error that only carries a 4xx `status`, such as an `AxiosError`
+for an upstream's 404, is not the handler's answer and counts. `failures-only` keeps such a request whatever status your filter
+chose, and the entry is tagged `ERROR`. A `filter` that read `statusCode` on a
+failed request now reads what was answered.
+
+### A subscription refused mid-stream is a 4xx, not a 500
+
+A GraphQL subscription that failed after it started was always recorded with
+`statusCode: 500`. It now takes the status its error carries —
+`extensions.http.status`, an `HttpException`'s status, or Apollo's
+`extensions.code` (`FORBIDDEN` is 403) — and 500 only when the error says
+nothing, so `failures-only` and the failures webhook no longer count a refusal
+as a server failure.
+
+### A masking term leaves a name readable when its tail only describes the value
+
+A term in `security.dataMasking`, in the HTTP client watcher's
+`sensitiveRequestParams` and `sensitiveResponseParams`, and in the GraphQL
+watcher's `sensitiveVariables` now answers by one rule: it masks a name that
+contains it, unless what follows the term is one of a short list of tails that
+describe the value — a count, a length, a limit, a threshold, an expiry, a
+type, a policy, separators. A term under four letters counts only where it
+ends a word. See
+[How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched).
+
+The collector and the HTTP client watcher matched by substring, so the default
+`token` masked Typesense's `token_separators` in every search an application
+sent and every response that echoed it back.
+
+**Stop being masked**, in the collector and the HTTP client tab — and nothing
+else:
+
+| Term | Now readable |
+| --- | --- |
+| `token` (default) | `token_separators`, `tokenizer`, `tokenCount`, `token_count`, `tokens_count`, `drop_tokens_threshold`, `tokenExpiresAt`, `token_ttl` |
+| `password` (default) | `passwordless`, `passwordPolicy`, `password_min_length`, `passwordStrength` |
+| `ssn` (default), and any term under four letters | a name it is inside without starting or ending a word: `className` |
+
+Every other name the substring rule masked is still masked: `accessToken`,
+`tokenString`, `privateKeyPem`, `passwordSalt`, `secretB64`, `secretary`,
+`newpassword`, `apiKeyHeader`, `ssnLast4`, and `ssnlast4`, `ssnnumber`,
+`cvvcode` and `cvvnumber`, where a short term starts the word. A term you wrote yourself follows
+the same rule; to mask a name it now leaves, write the name out.
+
+**Start being masked**, in the GraphQL tab only, are names the GraphQL watcher's
+whole-word rule left readable: a term followed by a word that is not a
+descriptive tail (`tokenString`, `tokenBudget`, `privateKeyPem`,
+`apiKeyHeader`), written inside one word (`newpassword`, `mysecretkey`,
+`secretary`), or a word a short term starts (`isPinned` under the default
+`pin`, which 0.10.0 had made readable). `shipping`, `spinner` and `topping`
+stay readable.
+
+Entries already stored keep what they were stored with.
+
+### `sensitiveHeaders` masks every entry's headers
+
+`security.dataMasking.sensitiveHeaders` was read and documented, and reached
+only a replay's response and a microservice message. Each watcher masked a list
+of its own: the request watcher five headers (`authorization`, `cookie`,
+`set-cookie`, `x-api-key`, `x-auth-token`), the HTTP client and GraphQL watchers
+the same five, and a response's headers none at all. So
+`sensitiveHeaders: ['x-tenant-key']` stored every request's tenant key, and a
+response's `Set-Cookie`, the session it hands out, was stored in the clear.
+
+The collector now applies the header terms, with their defaults, to every set
+of headers an entry records — a request's and its response's, an outgoing
+call's, a GraphQL operation's and a message's — and matches each header by the
+body and query terms as well. Recorded after the upgrade:
+
+- a response's `Set-Cookie`, and any header your terms name, are masked;
+- `x-access-token`, `x-refresh-token`, `x-csrf-token` and `proxy-authorization`,
+  which were defaults on paper, are masked in requests, outgoing calls and
+  GraphQL operations;
+- a masked header reads `***REDACTED***` (or your `maskReplacement`), where a
+  request's read `***` and an outgoing call's `********`.
+
+`watchers.httpClient.sensitiveHeaders` and `watchers.graphql.sensitiveHeaders`
+now add to these for that watcher alone. The GraphQL option takes a list of
+names: `{ replace: [...] }` there is a TypeScript error, because a watcher can
+no longer unmask what the collector masks. To mask fewer headers, narrow them
+for every entry with `security.dataMasking.sensitiveHeaders: { replace: [...] }`.
+That now replaces the list everywhere; it used to leave the request watcher's
+five masked regardless.
+
+### A credential in a URL's path is masked
+
+Masking reads field names, and a path segment has none, so a Telegram bot
+token (`/bot<id>:<token>/…`), a Slack webhook secret
+(`/services/T…/B…/<secret>`) and a Discord webhook token
+(`/api/webhooks/<id>/<token>`) were stored in every outgoing call's `url` and
+`path`. They are masked now wherever a URL is masked. Add an API of your own
+with `security.dataMasking.sensitiveUrlPaths`: each capture group of a pattern
+is masked. Entries already stored are not rewritten.
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
+  },
+}
+```
+
+### A thrown object is described with its credentials masked
+
+An application can throw a plain object, or give an exception one as its
+`cause`, and NestLens describes it by its contents, as JSON in `message`.
+`message` is NestLens's own field, which a term masks only by its exact name,
+so the object's keys were never matched: `throw { userId: 1, password: '…' }`
+stored the password in the exception's `message`, in the failed request's
+`responseBody.error` and in a microservice message's or a gateway event's
+`error`. An object is now masked by the body and query terms — yours, and the
+defaults — before it is described:
+`{"userId":1,"password":"***REDACTED***"}`. An `Error`, and its `message`, are
+recorded as before.
+
+### A masked value reads the same in every tab
+
+The collector recorded a masked value as `***REDACTED***`, or your
+`security.dataMasking.maskReplacement`. The watchers that mask before it each
+wrote their own string, and none of them read `maskReplacement`:
+
+| Where | Before | Now |
+| --- | --- | --- |
+| GraphQL variables, responses and headers | `***` | `***REDACTED***` |
+| HTTP client bodies and headers | `********` | `***REDACTED***` |
+| Redis arguments and results under a sensitive key | `***MASKED***` | `***REDACTED***` |
+| a request's masked headers | `***` | `***REDACTED***` |
+
+Each reads your `maskReplacement` when you set one. A search, an alert or a
+script that looks for one of the old strings finds only entries recorded before
+the upgrade. A notification's recipient is still shortened to its first
+character (`a***@example.com`), which shows whom it went to rather than hiding
+a value.
+
+### Leave out an outgoing call by its path
+
+`watchers.httpClient.ignorePaths` leaves out a call whose URL's path starts
+with one of its entries, on any host, the query string aside — the request
+watcher's `ignorePaths`, for outgoing calls. A health check a search engine or
+a sidecar is polled with every few seconds no longer buries the calls to the
+same host that matter:
+
+```typescript
+watchers: {
+  httpClient: { enabled: true, ignorePaths: ['/health'] },
+}
+```
+
+`ignoreHosts` leaves out every call to a host. On an axios instance made with a
+`baseURL` — called as `instance.get('health')` — both now read the URL axios
+sends to: `ignoreHosts` used to see no host there, and the entry recorded the
+path alone. Such a call is now recorded with its full URL and host.
+
+### Your exception filter answers, and the exception is recorded
+
+Nest gives an exception to one global filter, the last registered whose
+`@Catch()` matches. Two arrangements went wrong:
+
+- A catch-all of yours provided as `APP_FILTER` in your root module is
+  registered before NestLens's, so Nest tried NestLens's first, and it
+  answered with Nest's default. Measured on a deployment: a 500 where the
+  application's filter answers 422. NestLens's filter now records the
+  exception and hands it to the filter Nest would have chosen without it,
+  answering as Nest does only when there is none — for an HTTP request, a
+  GraphQL resolver (where NestLens's filter rethrew, so your filter's
+  `GraphQLError` never reached the client) and a microservice message alike.
+  **What your application answers is what it answered before NestLens was
+  installed.**
+- A catch-all passed to `app.useGlobalFilters()`, or provided in a module
+  imported after `NestLensModule`, is tried first and took every exception,
+  so none was recorded. The request watcher now notes what a handler, an
+  interceptor or a pipe throws before any filter runs, so these are recorded
+  too.
+
+A request gets one exception entry, as in 0.20.3: the exception its answer was
+made from. When an interceptor of yours maps the handler's error to another —
+`catchError(() => throwError(() => new BadGatewayException()))` — the entry is
+the mapped one, with the original in its new `cause` field, shown under
+**Caused By**.
+
+What is thrown before a handler runs — by a guard or a middleware, or for a
+route that does not exist — reaches no interceptor, and is recorded only when
+NestLens's filter is the one Nest hands it to. The exception watcher's status
+says which filter is ahead of it and what that leaves unrecorded; see
+[Exception Filters Integration](../watchers/exception.md#exception-filters-integration).
+
+### A GraphQL operation and what its resolvers did share a request
+
+The Apollo and Mercurius adapters gave each operation a request id of its own,
+while the queries, log lines and outgoing calls its resolvers made carried the
+HTTP request's. None of them could be found from the operation. An operation
+now takes the HTTP request's id, so they sit together on its detail page and
+under its request filter. Several operations batched into one HTTP request
+share it, as they share the request. A subscription, which has no HTTP request,
+keeps an id of its own.
+
+### Request replay, off unless you switch it on
+
+A recorded request's page can send it through the application again, edited:
+[Request Replay](../dashboard/request-replay.md). Nothing changes until you
+write `replay: { enabled: true }`, and even then it refuses to run in
+production until `replay.allowedEnvironments` names it.
+
+What you will see once it is on:
+
+- `request replay on` in the startup line, and a **Replay** button on request
+  pages.
+- Replayed requests in the Requests tab, tagged `REPLAY`, with
+  `payload.replayOf` set to the entry each was sent from.
+- `GET …/api/replay/status` and `POST …/api/replay`, and the
+  `get_replay_status` and `replay_request` tools; `nestlens-mcp` lists
+  `replay_request` disabled unless started with `--allow-write`.
+
+A replay is handed to the application's HTTP server in process, so it never
+leaves the process and needs a plain HTTP server; an application serving
+HTTPS or HTTP/2 itself answers `503 ERR_REPLAY_UNAVAILABLE`.
+
+### NestLens's own paths are recognised in any letter case
+
+Express matches routes without case by default, so `/NESTLENS/__nestlens__/…`
+reached NestLens's API while the replay's check compared case and let it
+through. NestLens's mount and API paths are now compared without case, decoded:
+a replay to one of them is refused, and a request to one is treated as
+NestLens's own traffic rather than recorded.
+
+### Changing something takes a same-origin request
+
+The routes that change something — `POST recording/pause`, `recording/resume`,
+`pruning/run`, `DELETE entries`, `PATCH entries/:id/resolve` and `unresolve`,
+the tag and monitored-tag `POST`s and `DELETE`s — relied on `NestLensGuard`
+alone, so a page on another site could make a browser the guard lets in send
+them. They now refuse what a cross-site page sends; see
+[Cross-Site Requests](../security/access-control.md#cross-site-requests).
+
+Nothing changes for the dashboard, `curl`, scripts or `nestlens-mcp`. A tool
+that calls these routes from a browser page on another origin is refused with
+`403`; call them from the server side, or from the dashboard's own origin. A
+body sent as anything but `application/json` is refused with `415`.
+
 ## 0.20.x → 0.20.3
 
-Nothing to edit. A masking term reaches a field NestLens defines for an entry
-only when the term is that field's name, and `sensitiveUserFields` is applied.
+Nothing to edit, unless your code called `DataMaskerService.maskUserInfo`: it
+is gone. A masking term reaches a field NestLens defines for an entry only when
+the term is that field's name, and `sensitiveUserFields` is applied.
 
 ### A term reaches NestLens's own fields only by their exact name
 
@@ -77,6 +663,31 @@ It now masks the recorded user — a request's and a GraphQL operation's `user`,
 and a gate check's `userEmail`, `userName` and `userRoles` — so entries recorded
 after the upgrade hide fields they used to show if you configured it. See
 [Default Masked User Fields](../security/data-masking.md#default-masked-user-fields).
+
+### `DataMaskerService.maskUserInfo` is removed
+
+`maskUserInfo(user)` was a public method of `DataMaskerService`, and 0.20.3
+removed it, in a patch release, when it made NestLens mask the recorded user
+itself. It should have been listed here then. NestLens never called it, which
+is why `sensitiveUserFields` was never applied. The class was never exported
+from `nestlens` and its files are outside the package's `exports`, so no
+supported import reached it. Code that found its way to the method anyway no
+longer compiles on 0.20.3, and in JavaScript the call throws a `TypeError`.
+
+There is no method that replaces it, and nothing to call: list the fields in
+`security.dataMasking.sensitiveUserFields` and NestLens masks them in every
+user it records.
+
+```typescript
+NestLensModule.forRoot({
+  security: {
+    dataMasking: { sensitiveUserFields: ['email', 'phone'] },
+  },
+});
+```
+
+If you masked a user object of your own with it, for a log line or a response,
+that is application code, and NestLens no longer offers a helper for it.
 
 ## 0.19.x → 0.20.0
 

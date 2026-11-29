@@ -14,7 +14,7 @@ import {
 } from '../../../watchers/graphql/utils/variable-sanitizer';
 
 const PATTERNS = GRAPHQL_DEFAULTS.sensitiveVariables;
-const MASKED = '***';
+const MASKED = '***REDACTED***';
 
 /** Runs one key through the matcher and reports whether it was masked. */
 const isMasked = (key: string, patterns: string[] = PATTERNS): boolean =>
@@ -61,8 +61,11 @@ describe('GraphQL variable sanitizer', () => {
     /**
      * Every one of these was masked before word-boundary matching, because
      * `shipping`, `shopping`, `spinner`, `topping` and `isPinned` all contain
-     * the letters of `pin`, `secretary` contains `secret`, and `tokenCount`
-     * contains `token`.
+     * the letters of `pin` and `tokenCount` contains `token`. (`secretary`
+     * contains `secret` with a tail that says nothing about the value, and is
+     * masked again since 0.21.0: when unsure, a name is masked. So is
+     * `isPinned`, whose second word starts with `pin`: a short term counts
+     * where it starts a word, as `ssnlast4` and `cvvcode` need.)
      *
      * On a fashion payload that made the dashboard claim the API returned
      * `shippingAddress: '***'` when it had returned an address — which is worse
@@ -73,11 +76,9 @@ describe('GraphQL variable sanitizer', () => {
       'shipping',
       'shippingMethod',
       'spinner',
-      'isPinned',
       'tokenCount',
       'shoppingCart',
       'topping',
-      'secretary',
       'passport',
       'keyboard',
       'monospaced',
@@ -391,7 +392,7 @@ describe('GraphQL variable sanitizer', () => {
       expect(masked.responseData).toBe(responseData);
     });
 
-    it('masks an unsanitized payload exactly as it always did', () => {
+    it('masks an unsanitized payload by the rule every masker shares', () => {
       const masker = new DataMaskerService();
 
       const masked = masker.maskBody({
@@ -399,9 +400,9 @@ describe('GraphQL variable sanitizer', () => {
       }) as { nested: Record<string, unknown> };
 
       expect(masked.nested.apiKey).toBe('***REDACTED***');
-      // Deliberately broad in the collector-wide masker — see the comment on
-      // `matchesSensitiveTerm`. Only the GraphQL watcher narrowed.
-      expect(masked.nested.tokenCount).toBe('***REDACTED***');
+      // A count of tokens is not a token, here as in the GraphQL watcher: one
+      // rule for both (`core/term-matcher.ts`).
+      expect(masked.nested.tokenCount).toBe(3);
       expect(masked.nested.harmless).toBe('kept');
     });
   });

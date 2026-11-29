@@ -4,14 +4,16 @@
  * Tracks GraphQL subscription lifecycle events and messages.
  */
 
+import { describeThrown } from '../../thrown-value';
 import { v4 as uuidv4 } from 'uuid';
-import { Logger } from '@nestjs/common';
+
 import { CollectorService } from '../../../core/collector.service';
 import { GraphQLPayload } from '../../../types';
 import { ResolvedGraphQLConfig, ResolvedSubscriptionConfig } from '../types';
 import { hashQuery, truncateQuery } from '../utils/query-parser';
 import { sanitizeVariables, sanitizeResponse } from '../utils/variable-sanitizer';
 import { ConnectionStore, createConnectionStore } from './connection.store';
+import { InternalLogger } from '../../../core/internal-logger';
 
 /**
  * Subscription metrics for verification
@@ -58,13 +60,60 @@ export interface SubscriptionLifecycleEvent {
   transportMode?: 'gateway' | 'adapter';
 }
 
+/** The GraphQL error code an error carries in `extensions.code`, if any. */
+const errorCode = (error: unknown): string | undefined => {
+  const code = (error as { extensions?: { code?: unknown } } | undefined)?.extensions?.code;
+  return typeof code === 'string' && code !== '' ? code : undefined;
+};
+
+/** The statuses Apollo answers its own error codes with. */
+const CODE_STATUS: Record<string, number> = {
+  GRAPHQL_PARSE_FAILED: 400,
+  GRAPHQL_VALIDATION_FAILED: 400,
+  BAD_USER_INPUT: 400,
+  BAD_REQUEST: 400,
+  PERSISTED_QUERY_NOT_FOUND: 400,
+  PERSISTED_QUERY_NOT_SUPPORTED: 400,
+  OPERATION_RESOLUTION_FAILURE: 400,
+  UNAUTHENTICATED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  INTERNAL_SERVER_ERROR: 500,
+};
+
+const isStatus = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599;
+
+/**
+ * The status a subscription that failed after it started is recorded with.
+ *
+ * A query or a mutation takes its status from the response. A stream that is
+ * already running has no response to read, and every failure of one was
+ * recorded as 500 — a client's refusal (`FORBIDDEN`, an expired token) read
+ * as a server failure, and was kept by `failures-only` and posted to the
+ * failures webhook as one. The error says which it was: `extensions.http.status`
+ * where it names one, an HttpException's status, then its `extensions.code`,
+ * and 500 when it carries nothing.
+ */
+export const subscriptionErrorStatus = (error: unknown): number => {
+  const extensions = (error as { extensions?: { http?: { status?: unknown } } } | undefined)
+    ?.extensions;
+  if (isStatus(extensions?.http?.status)) return extensions.http.status;
+
+  const thrown = describeThrown(error);
+  if (isStatus(thrown.status)) return thrown.status;
+
+  const code = errorCode(error);
+  return (code && CODE_STATUS[code]) || 500;
+};
+
 /**
  * Subscription Tracker
  *
  * Manages subscription lifecycle tracking and message collection.
  */
 export class SubscriptionTracker {
-  private readonly logger = new Logger('GraphQLSubscriptions');
+  private readonly logger = new InternalLogger('GraphQLSubscriptions');
   private connectionStore: ConnectionStore;
   private config: ResolvedSubscriptionConfig;
   private graphqlConfig: ResolvedGraphQLConfig;
@@ -244,7 +293,11 @@ export class SubscriptionTracker {
       query: truncateQuery(event.query || '', this.graphqlConfig.maxQuerySize),
       queryHash: hashQuery(event.query || ''),
       variables: this.graphqlConfig.captureVariables
-        ? sanitizeVariables(event.variables, this.graphqlConfig.sensitiveVariables)
+        ? sanitizeVariables(
+            event.variables,
+            this.graphqlConfig.sensitiveVariables,
+            this.graphqlConfig.maskReplacement,
+          )
         : undefined,
       duration: 0,
       statusCode: 200,
@@ -312,6 +365,7 @@ export class SubscriptionTracker {
             event.data,
             this.graphqlConfig.sensitiveVariables,
             this.graphqlConfig.maxResponseSize,
+            this.graphqlConfig.maskReplacement,
           )
         : undefined,
       ip: connection?.ip,
@@ -364,12 +418,13 @@ export class SubscriptionTracker {
       query: truncateQuery(subscription.query, this.graphqlConfig.maxQuerySize),
       queryHash: hashQuery(subscription.query),
       duration,
-      statusCode: 500,
+      statusCode: subscriptionErrorStatus(event.error),
       hasErrors: true,
       errors: event.error
         ? [
             {
               message: event.error.message,
+              ...(errorCode(event.error) ? { extensions: { code: errorCode(event.error) } } : {}),
             },
           ]
         : undefined,

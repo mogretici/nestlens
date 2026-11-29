@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { CollectorService } from '../core/collector.service';
 import { JobWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { JobEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The Bull / BullMQ surface this watcher touches.
@@ -73,7 +74,7 @@ function isQueueEvents(value: unknown): value is BullQueueEventsLike {
 
 @Injectable()
 export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(JobWatcher.name);
+  private readonly logger = new InternalLogger(JobWatcher.name);
   private readonly config: JobWatcherConfig;
   /**
    * Jobs seen going active, so a completion can be given a duration — and a
@@ -95,6 +96,8 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   private readonly callerConnections = new Map<BullQueueEventsLike, unknown>();
   /** Set when the module closes: a QueueEvents still to be opened is not. */
   private closed = false;
+  /** Redis targets that have let a start-id read go unanswered for the whole bound. */
+  private readonly unanswering = new Set<string>();
   /** Counts `closeQueueEvents()` calls, so a QueueEvents still to be opened is not. */
   private closeGeneration = 0;
   /** Every listener installed, so `onModuleDestroy` can remove it. */
@@ -130,6 +133,17 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * the reason either way — with the error's code, never its address — so one
    * queue that records does not hide another that does not.
    */
+  /** Only a queue handed to `setupBullMQQueue()` has a connection whose state can change. */
+  followsConnection(): boolean {
+    return this.config.enabled === true && this.bullmqQueues.length > 0;
+  }
+
+  connectionState(): 'settling' | 'settled' {
+    return this.bullmqQueues.some((q) => q.state === 'connecting' && q.code === undefined)
+      ? 'settling'
+      : 'settled';
+  }
+
   watcherStatus(): WatcherStatus {
     if (!this.config.enabled) return switchedOff(watcherDocs('watchers/job'));
 
@@ -215,9 +229,15 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
    * passed. Either way a queue anywhere else recorded nothing while the watcher
    * said it was recording.
    *
-   * It resolves once the `QueueEvents` is connected, and only from then is the
-   * queue counted as recorded. A connection that fails is logged, closed and
-   * reported by `watcherStatus()`.
+   * It never waits on Redis for long: it resolves once the `QueueEvents` is
+   * opened and listened to, after at most one second spent learning where the
+   * queue's event stream ends — or, if Redis has not answered by then, at
+   * once, with the `QueueEvents` opened when it does. Queues on the same Redis
+   * share that second: once one has gone unanswered, the next does not wait
+   * again until Redis answers. Set several up together with
+   * `await Promise.all(queues.map((q) => jobWatcher.setupBullMQQueue(q)))`.
+   * The queue counts as recorded once its `QueueEvents` has connected; until
+   * then, or when a connection fails, `watcherStatus()` says so.
    *
    * @param queue - The BullMQ Queue instance
    * @param queueName - Optional queue name (defaults to queue.name)
@@ -248,7 +268,18 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       // this returns is sent on that client after this read, so reading on from
       // its answer misses nothing, however late the answer comes.
       const startRead = this.lastEventIdOf(queue);
-      const start = await within(startRead, START_ID_WAIT_MS);
+      // One wait per Redis: once a Redis has let one queue's read go
+      // unanswered for the whole bound, the next queue on it does not wait
+      // again until it answers — three queues set up one after another on a
+      // Redis that is down cost a second, not three.
+      const target = redisTargetOf(queue.opts?.connection);
+      const start = await within(startRead, this.unanswering.has(target) ? 0 : START_ID_WAIT_MS);
+      if (start === TIMED_OUT) {
+        this.unanswering.add(target);
+        // Settled either way, the Redis has answered: the next queue waits again.
+        const answered = (): void => void this.unanswering.delete(target);
+        void startRead.then(answered, answered);
+      }
 
       const open = (lastEventId: string | undefined): void => {
         if (this.closed || this.closeGeneration !== generation) {
@@ -779,3 +810,20 @@ const within = <T>(promise: Promise<T>, ms: number): Promise<T | undefined | typ
       },
     );
   });
+
+/**
+ * Which Redis a queue's connection reaches, as a key: the URL, or the host,
+ * port and database — of the options, or of an ioredis client's options.
+ */
+const redisTargetOf = (connection: unknown): string => {
+  const holder = (connection ?? {}) as Record<string, unknown> & { options?: unknown };
+  const options = (
+    typeof holder.options === 'object' && holder.options !== null ? holder.options : holder
+  ) as Record<string, unknown>;
+  if (typeof options.url === 'string') return options.url;
+  const host = typeof options.host === 'string' ? options.host : 'localhost';
+  const port =
+    typeof options.port === 'number' || typeof options.port === 'string' ? options.port : 6379;
+  const db = typeof options.db === 'number' ? options.db : 0;
+  return `${host}:${port}/${db}`;
+};

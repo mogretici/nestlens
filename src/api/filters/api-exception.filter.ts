@@ -1,15 +1,9 @@
-import {
-  ExceptionFilter,
-  Catch,
-  ArgumentsHost,
-  HttpException,
-  HttpStatus,
-  Logger,
-} from '@nestjs/common';
+import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { ErrorCode, ERROR_MESSAGES } from '@/api/constants';
 import { ApiResponse, ApiError } from '@/api/dto';
 import { NestLensApiException } from '@/api/exceptions';
+import { InternalLogger } from '../../core/internal-logger';
 
 /**
  * Global exception filter for NestLens API.
@@ -17,7 +11,7 @@ import { NestLensApiException } from '@/api/exceptions';
  */
 @Catch()
 export class NestLensApiExceptionFilter implements ExceptionFilter {
-  private readonly logger = new Logger('NestLensApi');
+  private readonly logger = new InternalLogger('NestLensApi');
   private readonly isDevelopment = process.env.NODE_ENV !== 'production';
 
   /**

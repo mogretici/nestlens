@@ -31,6 +31,7 @@ import {
 } from '../../index';
 import { WatcherStatusReport, WatcherStatusService } from '../../watchers/watcher-status.service';
 import { CollectorService } from '../../core/collector.service';
+import { ENTRY_TYPES } from '../../types';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -107,9 +108,20 @@ describe('a watcher with nothing handed over', () => {
     expect(booted.status('redis').state).toBe('waiting');
   });
 
-  it('reports the HTTP client as waiting, then recording through the token', async () => {
-    const without = await boot({ watchers: { httpClient: true } });
-    const withClient = await boot({ watchers: { httpClient: true } }, [
+  it('reports the HTTP client as recording through the diagnostics channels, with nothing handed over', async () => {
+    const booted = await boot({ watchers: { httpClient: true } });
+
+    expect(booted.status('http-client')).toMatchObject({
+      state: 'recording',
+      option: 'watchers.httpClient',
+      reason: expect.stringContaining('diagnostics channels'),
+    });
+  });
+
+  it('reports the HTTP client as waiting without the channels, then recording through the token', async () => {
+    const httpClient = { enabled: true, diagnosticsChannels: false };
+    const without = await boot({ watchers: { httpClient } });
+    const withClient = await boot({ watchers: { httpClient } }, [
       { provide: NESTLENS_HTTP_CLIENT, useValue: axios.create() },
     ]);
 
@@ -122,7 +134,9 @@ describe('a watcher with nothing handed over', () => {
 
   it('turns the HTTP client to recording the moment setupInterceptors is called', async () => {
     // Arrange
-    const booted = await boot({ watchers: { httpClient: true } });
+    const booted = await boot({
+      watchers: { httpClient: { enabled: true, diagnosticsChannels: false } },
+    });
     expect(booted.status('http-client').state).toBe('waiting');
 
     // Act
@@ -236,6 +250,27 @@ describe('a watcher with nothing handed over', () => {
   });
 });
 
+describe('following connections after startup', () => {
+  /** The service's own timer: the settling poll, then the follow interval. */
+  const followTimer = (app: INestApplication): unknown =>
+    (app.get(WatcherStatusService) as unknown as { timer?: unknown }).timer;
+
+  it('keeps no timer in an application with the redis and job watchers off', async () => {
+    const { app } = await boot({});
+
+    expect(followTimer(app)).toBeUndefined();
+  });
+
+  it('follows a Redis client that was handed over', async () => {
+    const client = { get: vi.fn(), set: vi.fn(), status: 'ready' };
+    const { app } = await boot({ watchers: { redis: true } }, [
+      { provide: NESTLENS_REDIS_CLIENT, useValue: client },
+    ]);
+
+    expect(followTimer(app)).toBeDefined();
+  });
+});
+
 describe('the debug line of a watcher with nothing handed over', () => {
   it('names what the event watcher actually reads, as its status does', async () => {
     // It said "install and configure @nestjs/event-emitter", which does not
@@ -296,7 +331,9 @@ describe('the log watcher', () => {
 
 describe('the startup warning', () => {
   it('names each waiting watcher, its reason and its fix, once', async () => {
-    const booted = await boot({ watchers: { redis: true, httpClient: true } });
+    const booted = await boot({
+      watchers: { redis: true, httpClient: { enabled: true, diagnosticsChannels: false } },
+    });
 
     const lines = waitingWarnings(booted.warnings);
 
@@ -406,7 +443,7 @@ describe('GET __nestlens__/api/watchers', () => {
 
     // Assert
     expect(response.status).toBe(200);
-    expect(body.data).toHaveLength(19);
+    expect(body.data.map((report) => report.type)).toEqual([...ENTRY_TYPES]);
     expect(body.data.find((report) => report.type === 'redis')).toMatchObject({
       option: 'watchers.redis',
       state: 'waiting',

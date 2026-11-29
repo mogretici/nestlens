@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -14,6 +7,7 @@ import { DumpEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * Token for injecting dump/export/import service
@@ -27,7 +21,7 @@ export const NESTLENS_DUMP_SERVICE = Symbol('NESTLENS_DUMP_SERVICE');
  */
 @Injectable()
 export class DumpWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(DumpWatcher.name);
+  private readonly logger = new InternalLogger(DumpWatcher.name);
   private readonly config: DumpWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: DumpWatcher[] = [];

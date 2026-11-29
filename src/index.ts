@@ -15,9 +15,15 @@ export {
   DashboardServerConfig,
   // Recording a fraction of traffic
   SamplingConfig,
+  // Replaying a recorded request
+  ReplayConfig,
+  // Linking entries to an OpenTelemetry trace
+  OpenTelemetryConfig,
   // Watcher configs
   RequestWatcherConfig,
   QueryWatcherConfig,
+  QueryNPlusOneConfig,
+  QueryExplainConfig,
   ExceptionWatcherConfig,
   LogWatcherConfig,
   CacheWatcherConfig,
@@ -37,6 +43,8 @@ export {
   GraphQLWatcherConfig,
   GraphQLSubscriptionConfig,
   GraphQLOperationContext,
+  MessageWatcherConfig,
+  WebSocketWatcherConfig,
   // Security and masking
   SecurityConfig,
   // Alerting
@@ -100,6 +108,8 @@ export { RequestWatcher } from './watchers/request.watcher';
 export { ScheduleWatcher } from './watchers/schedule.watcher';
 export { ViewWatcher } from './watchers/view.watcher';
 export { GraphQLWatcher, GRAPHQL_WATCHER } from './watchers/graphql';
+export { MessageWatcher } from './watchers/message.watcher';
+export { WebSocketWatcher } from './watchers/websocket.watcher';
 
 // Watcher tokens (for dependency injection)
 export { NESTLENS_EVENT_EMITTER } from './watchers/event.watcher';
@@ -113,3 +123,4 @@ export { NESTLENS_GATE_SERVICE } from './watchers/gate.watcher';
 export { NESTLENS_COMMAND_BUS } from './watchers/command.watcher';
 export { NESTLENS_BATCH_PROCESSOR } from './watchers/batch.watcher';
 export { NESTLENS_DUMP_SERVICE } from './watchers/dump.watcher';
+export { NESTLENS_MONGO_CLIENT } from './watchers/query/mongodb';

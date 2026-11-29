@@ -111,6 +111,7 @@ async function measure(label, config, port) {
   for (const [name, url, init] of [
     ['ping', `${base}/ping`, undefined],
     ['order', `${base}/order`, POST],
+    ['work', `${base}/work`, undefined],
   ]) {
     await server.mark();
     const started = performance.now();
@@ -162,6 +163,10 @@ const CASES = [
     },
   ],
   ['request watcher only', { watchers: { query: false, log: false } }],
+  // Every watcher a handler's own work reaches: the queries (with N+1
+  // detection), the outgoing call through Node's diagnostics channels, the log
+  // line. GET /work is where this cost class shows.
+  ['defaults + http client', { watchers: { httpClient: true } }],
   // The production stance the documentation recommends: nothing ordinary is
   // kept, so this is what leaving NestLens on actually costs an application
   // that is not failing. `entries` should be 0 here, and a case that records
@@ -181,8 +186,12 @@ const pad = (value, width) => String(value).padStart(width);
 console.log(`\nNestLens under load — Node ${process.version}, ${process.platform}/${process.arch}`);
 console.log(`${CONCURRENCY} concurrent connections, ${DURATION_MS / 1000}s per case, server in its own process\n`);
 
-console.log('                            GET /ping                       POST /order (2.5 KB body)');
-console.log('                            req/s     CPU ms/1k  entries    req/s      CPU ms/1k  entries');
+console.log(
+  '                            GET /ping                       POST /order (2.5 KB body)        GET /work (5 queries, fetch, log)',
+);
+console.log(
+  '                            req/s     CPU ms/1k  entries    req/s      CPU ms/1k  entries    req/s      CPU ms/1k  entries',
+);
 for (const row of rows) {
   console.log(
     `  ${row.label.padEnd(24)} ${pad(row.ping.perSecond.toLocaleString('en-US'), 7)}  ` +
@@ -190,7 +199,10 @@ for (const row of rows) {
       `${pad(row.ping.entries.toLocaleString('en-US'), 7)}  ` +
       `${pad(row.order.perSecond.toLocaleString('en-US'), 9)}  ` +
       `${pad(row.order.cpuPerThousand.toFixed(0), 9)}  ` +
-      `${pad(row.order.entries.toLocaleString('en-US'), 7)}`,
+      `${pad(row.order.entries.toLocaleString('en-US'), 7)}  ` +
+      `${pad(row.work.perSecond.toLocaleString('en-US'), 9)}  ` +
+      `${pad(row.work.cpuPerThousand.toFixed(0), 9)}  ` +
+      `${pad(row.work.entries.toLocaleString('en-US'), 7)}`,
   );
 }
 
@@ -212,7 +224,8 @@ for (const row of rows) {
 const cost = (a, b) => `${(((a - b) / a) * 100).toFixed(0)}%`;
 console.log(
   `\n  Throughput the defaults cost: ${cost(rows[0].ping.perSecond, rows[1].ping.perSecond)} ` +
-    `on GET /ping, ${cost(rows[0].order.perSecond, rows[1].order.perSecond)} on POST /order.`,
+    `on GET /ping, ${cost(rows[0].order.perSecond, rows[1].order.perSecond)} on POST /order, ` +
+    `${cost(rows[0].work.perSecond, rows[1].work.perSecond)} on GET /work.`,
 );
 console.log(
   '  Idle CPU is what an open dashboard costs when nothing is arriving: the\n' +

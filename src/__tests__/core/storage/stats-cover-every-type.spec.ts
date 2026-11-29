@@ -73,7 +73,7 @@ describe('stats count every type there is', () => {
         return new RedisStorage({
           host: url.hostname,
           port: Number(url.port || 6379),
-          db: 10,
+          db: 12,
           keyPrefix: 'nestlens-stats-test:',
         });
       },

@@ -6,6 +6,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import { currentRequestId } from '../../../core/request-context';
 import { MAX_RECORDED_ERRORS, GraphQLPayload } from '../../../types';
 import {
   hashQuery,
@@ -233,9 +234,10 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
           return;
         }
 
-        // Initialize tracking data
+        // Initialize tracking data, under the HTTP request's id: the one its
+        // resolvers' queries, log lines and outgoing calls carry.
         const tracking: RequestTrackingData = {
-          requestId: uuidv4(),
+          requestId: currentRequestId() ?? uuidv4(),
           startTime: process.hrtime.bigint(),
           query,
           queryHash: hashQuery(query),
@@ -338,7 +340,11 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
         // Sanitized, then bounded; see the Apollo adapter for why.
         const sanitizedVariables = adapter.config.captureVariables
           ? (capturePayload(
-              sanitizeVariables(tracking.variables, adapter.config.sensitiveVariables),
+              sanitizeVariables(
+                tracking.variables,
+                adapter.config.sensitiveVariables,
+                adapter.config.maskReplacement,
+              ),
               adapter.config.maxVariablesSize,
             ) as Record<string, unknown> | undefined)
           : undefined;

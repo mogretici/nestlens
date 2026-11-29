@@ -4,6 +4,8 @@ import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
 import { PayloadShape } from './entry-payload-shapes';
 import { structureOf } from './payload-structure';
+import { createTermMatcher } from './term-matcher';
+import { maskReplacementOf } from './mask-replacement';
 
 /**
  * Configuration for data masking behavior.
@@ -17,6 +19,11 @@ export interface DataMaskerConfig {
   sensitiveUserFields?: MaskingTerms;
   /** Replacement string for masked values */
   maskReplacement?: string;
+  /**
+   * Patterns for a credential carried in a URL's path, added to the built-in
+   * Telegram, Slack and Discord ones. Each capture group is masked.
+   */
+  sensitiveUrlPaths?: readonly RegExp[];
   /** Whether to sanitize stack traces in production */
   sanitizeStackTraces?: boolean;
   /**
@@ -103,8 +110,6 @@ const DEFAULT_SENSITIVE_USER_FIELDS = [
 ];
 
 export type StackTraceSanitization = 'none' | 'partial' | 'full';
-
-const DEFAULT_MASK = '***REDACTED***';
 
 /**
  * Payload fields that hold a URL, and therefore may hold a query string.
@@ -208,6 +213,34 @@ const newWalk = (): Walk => ({ path: new Set<object>(), remaining: MAX_MASK_NODE
 const URL_CREDENTIALS = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]*)@/;
 
 /**
+ * APIs that take their credential as a path segment, each with the secret in
+ * a capture group.
+ *
+ * Masking is by field name and a path segment has none, so a webhook URL
+ * reached storage whole: the HTTP client watcher records every call the
+ * application makes to these, in `url` and again in `path`. Matched without
+ * the host, as `path` has none; each shape is specific enough to stand alone.
+ * `security.dataMasking.sensitiveUrlPaths` adds to the list.
+ */
+const SENSITIVE_URL_PATHS: readonly RegExp[] = [
+  // Telegram Bot API: /bot<id>:<token>/<method>, and /file/bot<id>:<token>/<path>.
+  /\/bot\d+:([A-Za-z0-9_-]+)/,
+  // Slack incoming webhook: /services/T…/B…/<secret>.
+  /\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/([A-Za-z0-9]+)/,
+  // Discord webhook: /api[/v10]/webhooks/<id>/<token>.
+  /\/api(?:\/v\d+)?\/webhooks\/\d+\/([A-Za-z0-9_-]+)/,
+];
+
+/** What the `d` flag adds to a match; the ES2022 lib is not in this compile. */
+type MatchWithIndices = RegExpExecArray & {
+  indices?: ([number, number] | undefined)[];
+};
+
+/** A pattern made global and given group indices, which masking each group needs. */
+const compilePathPattern = (pattern: RegExp): RegExp =>
+  new RegExp(pattern.source, `${pattern.flags.replace(/[gyd]/g, '')}gd`);
+
+/**
  * Service for masking sensitive data in entries.
  * Prevents sensitive information from being stored or displayed.
  */
@@ -220,81 +253,6 @@ const URL_CREDENTIALS = /^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]*)@/;
  * enumerate them.
  */
 const normalizeFieldName = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-/**
- * Whether a field name contains any of the terms.
- *
- * Containment rather than equality: the list held `password`, and payloads hold
- * `confirmPassword`, `currentPassword`, `passwordConfirmation`. Every one of
- * those went to storage and to the dashboard in the clear, as did
- * `accessToken`, `refreshToken`, `clientSecret` and `stripeSecretKey` — the
- * names real payloads actually use.
- *
- * It masks more than it strictly must — `tokenCount` goes too — which is the
- * right direction for something recording production traffic. A field that
- * should be readable can be kept by narrowing the configured list.
- */
-/**
- * How many distinct field names one matcher will remember.
- *
- * A payload's key names come from a schema, a header set and a query string —
- * a few dozen names repeated across every entry — so the memo answers nearly
- * every lookup after the first entry. A body assembled by whoever is calling
- * has no such bound, which is why there is a cap; past it the answers stay
- * correct and are recomputed.
- */
-const MEMO_LIMIT = 1024;
-
-/**
- * One term list, with its answers remembered.
- *
- * Deciding a single field name normalises it — a `toLowerCase` and a regex
- * replace, both allocating — and then scans every configured term for a
- * substring. That is twenty-odd comparisons per key, on every key of every
- * entry, for an answer that never changes for a given name. The GraphQL
- * sanitiser memoised this in 0.10.0 and measured the difference; the collector
- * masker, which runs on *every* entry rather than on GraphQL ones, kept
- * recomputing it and was the largest single cost in the masker under load.
- *
- * The term list belongs to the masker and never changes after construction, so
- * the memo lives as long as the masker and needs nothing to invalidate it.
- *
- * Exported because the HTTP client watcher masks its own bodies before the
- * collector sees them, and had its own rule: a plain `toLowerCase().includes()`,
- * which compares a term to a field name without normalising either. So a term
- * only matched the spelling it was written in —
- *
- *     term "internal_ref"  field "internalRef"   ->  not masked
- *     term "internalRef"   field "internal_ref"  ->  not masked
- *
- * — while the same two terms here match both. A reader configuring
- * `sensitiveRequestParams` had no reason to expect a different answer from a
- * different place in the same product.
- */
-export const createTermMatcher = (terms: readonly string[]): ((fieldName: string) => boolean) => {
-  // Both sides, here. The field name was normalised and the terms were not, so
-  // a caller had to remember to do it — and the one caller added later did
-  // not, which is how `sensitiveRequestParams: ['internal_ref']` stopped
-  // matching anything at all. A comparison owns both of its sides.
-  const meaningful = terms.map(normalizeFieldName).filter((term) => term.length > 0);
-  const memo = new Map<string, boolean>();
-
-  return (fieldName: string): boolean => {
-    const remembered = memo.get(fieldName);
-    if (remembered !== undefined) {
-      return remembered;
-    }
-
-    const normalized = normalizeFieldName(fieldName);
-    const result = meaningful.some((term) => normalized.includes(term));
-
-    if (memo.size < MEMO_LIMIT) {
-      memo.set(fieldName, result);
-    }
-
-    return result;
-  };
-};
 
 /**
  * Whether a field name is one of the terms, normalised the same way.
@@ -383,15 +341,13 @@ function replaceBarePaths(line: string): string {
 
 @Injectable()
 export class DataMaskerService {
-  private readonly sensitiveHeaders: readonly string[];
-  private readonly sensitiveParams: readonly string[];
-  private readonly sensitiveUserFields: readonly string[];
   private readonly matchesHeader: (fieldName: string) => boolean;
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
   private readonly namesParam: (fieldName: string) => boolean;
   private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
+  private readonly urlPathPatterns: readonly RegExp[];
   private readonly sanitizeStackTraces: boolean;
   private readonly stackTraceSanitization: StackTraceSanitization;
   private readonly isProduction: boolean;
@@ -404,18 +360,15 @@ export class DataMaskerService {
       config?.sensitiveUserFields,
     );
 
-    // Kept normalised for `isSensitiveKey`'s own use; the matcher normalises
-    // whatever it is given either way.
-    this.sensitiveHeaders = headers.map(normalizeFieldName);
-    this.sensitiveParams = params.map(normalizeFieldName);
-    this.sensitiveUserFields = userFields.map(normalizeFieldName);
-
-    this.matchesHeader = createTermMatcher(this.sensitiveHeaders);
-    this.matchesParam = createTermMatcher(this.sensitiveParams);
-    this.matchesUserField = createTermMatcher(this.sensitiveUserFields);
-    this.namesParam = createExactTermMatcher(this.sensitiveParams);
-    this.namesUserField = createExactTermMatcher(this.sensitiveUserFields);
-    this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
+    this.matchesHeader = createTermMatcher(headers);
+    this.matchesParam = createTermMatcher(params);
+    this.matchesUserField = createTermMatcher(userFields);
+    this.namesParam = createExactTermMatcher(params);
+    this.namesUserField = createExactTermMatcher(userFields);
+    this.maskReplacement = maskReplacementOf(config?.maskReplacement);
+    this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
+      compilePathPattern,
+    );
     this.sanitizeStackTraces = config?.sanitizeStackTraces ?? true;
     this.stackTraceSanitization =
       config?.stackTraceSanitization ?? (this.sanitizeStackTraces ? 'partial' : 'none');
@@ -423,7 +376,9 @@ export class DataMaskerService {
   }
 
   /**
-   * Mask sensitive headers.
+   * Masks a set of headers as the collector masks one in an entry: by the
+   * header terms and the body and query terms. For headers that go somewhere
+   * other than storage — the response a replay hands back.
    */
   maskHeaders(headers: Record<string, unknown>): Record<string, string> {
     if (!headers || typeof headers !== 'object') {
@@ -433,7 +388,7 @@ export class DataMaskerService {
     const masked: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      if (this.matchesHeader(key)) {
+      if (this.matchesHeader(key) || this.matchesParam(key)) {
         assignKey(masked, key, this.maskReplacement);
       } else {
         assignKey(masked, key, String(value ?? ''));
@@ -484,10 +439,13 @@ export class DataMaskerService {
    * `userData` is set below a key the shape marks `user`, where the
    * user-field terms apply as well as the body and query ones.
    *
-   * `hidden` is set below a nested shape whose name a term contains without
-   * being it — `error` in `errors`, `req` in `request`. Before shapes that term
-   * masked the whole structure, and what the application put inside it went
-   * with it; it still does. Only NestLens's own fields beneath come back.
+   * `hidden` is set below a nested shape whose name a term covers without
+   * being it — `error` covers `errors`. Before shapes that term masked the
+   * whole structure, and what the application put inside it went with it; it
+   * still does. Only NestLens's own fields beneath come back.
+   *
+   * `headerNames` is set on the value of a key the shape marks `headers`: its
+   * keys are header names, matched by the header terms as well.
    */
   private maskValue(
     value: unknown,
@@ -497,6 +455,7 @@ export class DataMaskerService {
     shape?: PayloadShape,
     userData = false,
     hidden = false,
+    headerNames = false,
   ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
@@ -551,9 +510,17 @@ export class DataMaskerService {
       // A shape given for an array describes each of its items.
       return Array.isArray(value)
         ? value.map((item) =>
-            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden),
+            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden, headerNames),
           )
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData, hidden);
+        : this.maskObjectAt(
+            value as Record<string, unknown>,
+            depth,
+            walk,
+            own,
+            userData,
+            hidden,
+            headerNames,
+          );
     } finally {
       walk.path.delete(value);
     }
@@ -645,9 +612,11 @@ export class DataMaskerService {
    * `postgres://app:hunter2@db/orders` — puts a credential where no field name
    * marks it, so masking the query alone would leave it in place.
    *
-   * Otherwise only the query is touched. The path is what the entry is *about*,
-   * and a path segment is not a named field, so there is nothing here to decide
-   * about it.
+   * In the path, only a segment of an API known to carry its credential there
+   * goes — a Telegram bot token, a Slack or Discord webhook secret, and the
+   * patterns `sensitiveUrlPaths` adds. The rest of the path is what the entry
+   * is *about*, and a path segment is not a named field, so there is nothing
+   * else to decide about it.
    *
    * Parsed by hand rather than through `URL`, because these are usually
    * relative (`/reset?token=…`) and `URL` needs a base for those — a base this
@@ -662,6 +631,39 @@ export class DataMaskerService {
         : `${scheme}${userinfo.slice(0, separator)}:${this.maskReplacement}@`;
     });
 
+    const pathEnd = url.search(/[?#]/);
+    const withPath =
+      pathEnd === -1
+        ? this.maskUrlPath(url)
+        : `${this.maskUrlPath(url.slice(0, pathEnd))}${url.slice(pathEnd)}`;
+
+    return this.maskUrlQuery(withPath);
+  }
+
+  /** Masks every capture group of every credential path pattern. */
+  private maskUrlPath(path: string): string {
+    const replacement = encodeURIComponent(this.maskReplacement);
+    let masked = path;
+
+    for (const pattern of this.urlPathPatterns) {
+      pattern.lastIndex = 0;
+      const ranges: [number, number][] = [];
+      for (let match = pattern.exec(masked); match; match = pattern.exec(masked)) {
+        if (match[0].length === 0) pattern.lastIndex++;
+        for (const range of (match as MatchWithIndices).indices?.slice(1) ?? []) {
+          const last = ranges[ranges.length - 1];
+          if (range && range[1] > range[0] && (!last || range[0] >= last[1])) ranges.push(range);
+        }
+      }
+      for (const [from, to] of ranges.reverse()) {
+        masked = `${masked.slice(0, from)}${replacement}${masked.slice(to)}`;
+      }
+    }
+
+    return masked;
+  }
+
+  private maskUrlQuery(url: string): string {
     const start = url.indexOf('?');
     if (start === -1) {
       return url;
@@ -765,6 +767,7 @@ export class DataMaskerService {
     shape?: PayloadShape,
     userData = false,
     hidden = false,
+    headerNames = false,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
@@ -778,7 +781,10 @@ export class DataMaskerService {
       const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
       const nestlens = rule === 'owned' || nested !== undefined;
       const ofUser = userData || rule === 'user';
-      const contains = this.matchesParam(key) || (ofUser && this.matchesUserField(key));
+      const contains =
+        this.matchesParam(key) ||
+        (ofUser && this.matchesUserField(key)) ||
+        (headerNames && this.matchesHeader(key));
       const masks = nestlens
         ? this.namesParam(key) || (ofUser && this.namesUserField(key))
         : contains;
@@ -802,7 +808,7 @@ export class DataMaskerService {
         assignKey(
           masked,
           key,
-          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides),
+          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides, rule === 'headers'),
         );
       }
     }

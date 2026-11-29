@@ -17,7 +17,9 @@ export type EntryType =
   | 'gate'
   | 'batch'
   | 'dump'
-  | 'graphql';
+  | 'graphql'
+  | 'message'
+  | 'websocket';
 
 /**
  * Whether a watcher can record anything, as `GET …/api/watchers` reports it.
@@ -64,6 +66,43 @@ export interface RequestUser {
   email?: string;
 }
 
+/** A statement a request ran over and over, as the query watcher found it. */
+export interface NPlusOneFinding {
+  /** The statement with its values taken out. */
+  query: string;
+  /** How many times the request ran it. */
+  count: number;
+  /** Milliseconds those runs took between them. */
+  duration: number;
+}
+
+/**
+ * The OpenTelemetry trace an entry was recorded in, which the collector puts
+ * on any payload recorded inside a span.
+ */
+export interface TraceCorrelation {
+  traceId: string;
+  spanId?: string;
+  /** `false` when the SDK dropped the trace, so the tracing backend has no record of it. */
+  traceSampled?: boolean;
+}
+
+/**
+ * The trace on an entry's payload, read field by field: a payload is whatever
+ * storage handed back, so nothing here is taken on trust.
+ */
+export function traceOf(entry: Entry): TraceCorrelation | undefined {
+  const payload = entry.payload as unknown as Record<string, unknown> | null | undefined;
+  const traceId = payload?.traceId;
+  if (typeof traceId !== 'string' || traceId.length === 0) return undefined;
+
+  return {
+    traceId,
+    spanId: typeof payload?.spanId === 'string' ? payload.spanId : undefined,
+    traceSampled: typeof payload?.traceSampled === 'boolean' ? payload.traceSampled : undefined,
+  };
+}
+
 export interface RequestPayload {
   method: string;
   url: string;
@@ -85,6 +124,61 @@ export interface RequestPayload {
   user?: RequestUser;
   session?: JsonObject;
   tags?: string[];
+  /** The statements this request ran as an N+1, when the query watcher found any. */
+  nPlusOne?: NPlusOneFinding[];
+  /** The entry this request replays, when request replay sent it. */
+  replayOf?: number;
+}
+
+/** `GET replay/status`: whether a replay may be sent, and what a draft is checked for. */
+export interface ReplayStatus {
+  enabled: boolean;
+  reason: string;
+  /** What masking stores in place of a value; a draft holding one is refused. */
+  placeholders: string[];
+  limits: {
+    pathLength: number;
+    headers: number;
+    headerValueLength: number;
+    bodyLength: number;
+    responseBytes: number;
+    concurrent: number;
+    timeoutMs: number;
+  };
+  docs: string;
+}
+
+export type ReplayMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+
+/** What the editor sends to `POST replay`. */
+export interface ReplayDraft {
+  entryId: number;
+  method: ReplayMethod;
+  path: string;
+  /** `Name: value`, one per line. */
+  headers: string[];
+  body?: string;
+}
+
+/** `POST replay`: what was sent and what the application answered. */
+export interface ReplayResult {
+  replayOf: number;
+  request: {
+    method: ReplayMethod;
+    path: string;
+    headers: Record<string, string>;
+    stripped: Array<{ name: string; reason: string }>;
+  };
+  response: {
+    status: number;
+    headers: Record<string, string>;
+    body?: string;
+    size: number;
+    truncated: boolean;
+    binary: boolean;
+  };
+  duration: number;
+  requestId?: string;
 }
 
 export interface QueryPayload {
@@ -105,15 +199,28 @@ export interface ExceptionPayload {
   stack?: string;
   code?: string | number;
   context?: string;
+  /** What this exception replaced: the handler's error, mapped to this one before the filter. */
+  cause?: {
+    name: string;
+    message: string;
+    stack?: string;
+  };
   request?: {
     method: string;
     url: string;
     body?: JsonValue;
   };
+  /** The microservice message or WebSocket event being handled, outside HTTP. */
+  origin?: {
+    type: 'message' | 'websocket';
+    pattern: string;
+    transport?: string;
+    data?: JsonValue;
+  };
 }
 
 export interface LogPayload {
-  level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+  level: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
   message: string;
   context?: string;
   stack?: string;
@@ -229,9 +336,15 @@ export interface ViewPayload {
   error?: string;
 }
 
+/** Which CQRS bus a command entry was recorded on. */
+export type CommandKind = 'command' | 'query' | 'event';
+
 export interface CommandPayload {
   name: string;
+  /** Absent on entries recorded before there were kinds: those are commands. */
+  kind?: CommandKind;
   handler?: string;
+  /** `executing` only on entries recorded before 0.21, which wrote one when a command started. */
   status: 'executing' | 'completed' | 'failed';
   duration?: number;
   payload?: JsonValue;
@@ -276,6 +389,57 @@ export interface DumpPayload {
   compressed?: boolean;
   encrypted?: boolean;
   error?: string;
+}
+
+/** What a transport said about a message, beyond its data. */
+export interface MessageTransportContext {
+  topic?: string;
+  partition?: number;
+  offset?: string;
+  key?: string;
+  subject?: string;
+  channel?: string;
+  exchange?: string;
+  routingKey?: string;
+  redelivered?: boolean;
+  qos?: number;
+  retain?: boolean;
+  service?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  remoteAddress?: string;
+}
+
+export interface MessagePayload {
+  transport: string;
+  pattern: string;
+  kind: 'request' | 'event';
+  handler?: string;
+  data?: JsonValue;
+  response?: JsonValue;
+  status: 'completed' | 'failed';
+  error?: string;
+  duration: number;
+  context?: MessageTransportContext;
+  /** The statements this handler ran as an N+1, when the query watcher found any. */
+  nPlusOne?: NPlusOneFinding[];
+}
+
+export interface WebSocketPayload {
+  event: string;
+  gateway: string;
+  handler?: string;
+  adapter?: string;
+  namespace?: string;
+  clientId?: string;
+  ip?: string;
+  data?: JsonValue;
+  response?: JsonValue;
+  status: 'completed' | 'failed';
+  error?: string;
+  duration: number;
+  /** The statements this handler ran as an N+1, when the query watcher found any. */
+  nPlusOne?: NPlusOneFinding[];
 }
 
 /**
@@ -452,6 +616,16 @@ export interface GraphQLEntry extends BaseEntry {
   payload: GraphQLPayload;
 }
 
+export interface MessageEntry extends BaseEntry {
+  type: 'message';
+  payload: MessagePayload;
+}
+
+export interface WebSocketEntry extends BaseEntry {
+  type: 'websocket';
+  payload: WebSocketPayload;
+}
+
 export type Entry =
   | RequestEntry
   | QueryEntry
@@ -471,7 +645,9 @@ export type Entry =
   | GateEntry
   | BatchEntry
   | DumpEntry
-  | GraphQLEntry;
+  | GraphQLEntry
+  | MessageEntry
+  | WebSocketEntry;
 
 // Type guards
 export function isRequestEntry(entry: Entry): entry is RequestEntry {
@@ -550,6 +726,14 @@ export function isGraphQLEntry(entry: Entry): entry is GraphQLEntry {
   return entry.type === 'graphql';
 }
 
+export function isMessageEntry(entry: Entry): entry is MessageEntry {
+  return entry.type === 'message';
+}
+
+export function isWebSocketEntry(entry: Entry): entry is WebSocketEntry {
+  return entry.type === 'websocket';
+}
+
 export interface Stats {
   total: number;
   byType: Partial<Record<EntryType, number>>;
@@ -567,6 +751,8 @@ export interface ApiResponse<T> {
     offset: number;
   };
   related?: Entry[];
+  /** Where the entry's trace opens in the tracing backend, when `openTelemetry.traceUrl` is set. */
+  traceUrl?: string;
   error?: string;
 }
 

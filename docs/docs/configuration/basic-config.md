@@ -14,12 +14,14 @@ interface NestLensConfig {
   trustProxy?: boolean; // honour X-Forwarded-Prefix, off by default
   sampling?: SamplingConfig; // record a fraction; absent records everything
   server?: DashboardServerConfig; // a listener of its own; absent by default
+  openTelemetry?: boolean | OpenTelemetryConfig; // trace ids on entries; on with @opentelemetry/api
   authorization?: AuthorizationConfig;
   storage?: StorageConfig;
   pruning?: PruningConfig;
   rateLimit?: RateLimitConfig | false; // disabled by default
   security?: SecurityConfig; // data masking + input validation
   alerting?: AlertingConfig; // webhooks; absent sends none
+  replay?: ReplayConfig; // request replay; off unless enabled
   filter?: (entry: Entry) => boolean | Promise<boolean>;
   filterBatch?: (entries: Entry[]) => Entry[] | Promise<Entry[]>;
   watchers?: { … }; // one key per watcher, see below
@@ -28,8 +30,9 @@ interface NestLensConfig {
 
 The full reference, with every nested type, is generated from the source:
 [`NestLensConfig`](../api-reference/interfaces/NestLensConfig.md). `preset` and
-`sampling` are explained in [Performance](../advanced/performance.md), and
-`alerting` in [Alerting](./alerting.md).
+`sampling` are explained in [Performance](../advanced/performance.md),
+`alerting` in [Alerting](./alerting.md), and `replay` in
+[Request Replay](../dashboard/request-replay.md).
 
 ## Core Options
 
@@ -197,6 +200,28 @@ rest are enforced on this listener too.
 
 See [Network Isolation](../security/network-isolation.md) for the full picture.
 
+### openTelemetry
+
+Puts the active OpenTelemetry trace on every entry, and links each entry's page
+to it in your tracing backend.
+
+- **Type**: `boolean | { enabled?: boolean; traceUrl?: string }`
+- **Default**: on whenever `@opentelemetry/api` is installed; nothing is added
+  outside a span
+
+```typescript
+NestLensModule.forRoot({
+  openTelemetry: {
+    traceUrl: 'https://grafana.example.com/explore?traceId={traceId}',
+  },
+});
+```
+
+`traceUrl` is an `http:` or `https:` URL with `{traceId}` in it, and `{spanId}`
+if your backend takes one. Any other scheme, or a template without `{traceId}`,
+stops the application starting. `openTelemetry: false` records no trace ids.
+See [OpenTelemetry](../integrations/opentelemetry.md).
+
 ## Watchers Configuration
 
 Watchers are the core monitoring components that collect data about different aspects of your application. Each watcher can be enabled/disabled individually and configured with specific options.
@@ -227,6 +252,8 @@ NestLensModule.forRoot({
     batch: false,       // Monitor batch operations (disabled by default)
     dump: false,        // Monitor dump/debug operations (disabled by default)
     graphql: false,     // Monitor GraphQL operations (disabled by default)
+    message: false,     // Monitor microservice messages (disabled by default)
+    websocket: false,   // Monitor WebSocket gateway messages (disabled by default)
   },
 });
 ```
@@ -366,7 +393,7 @@ import { NestLensModule } from 'nestlens';
         httpClient: {
           enabled: true,
           ignoreHosts: ['localhost'],
-          sensitiveHeaders: ['authorization', 'x-api-key'],
+          sensitiveHeaders: ['accesskey'], // on top of security.dataMasking.sensitiveHeaders
           sensitiveRequestParams: ['password', 'creditCard'],
           sensitiveResponseParams: ['accessToken', 'apiKey'],
         },

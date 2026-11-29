@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import {
   Entry,
   StoredEntry,
@@ -15,6 +15,8 @@ import { matchesEntryFilters } from './entry-filter';
 import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { MemoryStorageConfig } from '../../nestlens.config';
+import { InternalLogger } from '../internal-logger';
+import { countsOfEveryType } from './type-counts';
 
 /**
  * In-memory storage implementation for NestLens.
@@ -23,7 +25,7 @@ import { MemoryStorageConfig } from '../../nestlens.config';
  */
 @Injectable()
 export class MemoryStorage implements StorageInterface, OnModuleDestroy {
-  private readonly logger = new Logger(MemoryStorage.name);
+  private readonly logger = new InternalLogger(MemoryStorage.name);
 
   // Main storage
   private entries: Map<number, StoredEntry> = new Map();
@@ -276,7 +278,7 @@ export class MemoryStorage implements StorageInterface, OnModuleDestroy {
 
   async getStats(): Promise<EntryStats> {
     const entries = Array.from(this.entries.values());
-    const byType: Record<EntryType, number> = {} as Record<EntryType, number>;
+    const byType = countsOfEveryType();
 
     for (const entry of entries) {
       byType[entry.type] = (byType[entry.type] || 0) + 1;
@@ -313,7 +315,7 @@ export class MemoryStorage implements StorageInterface, OnModuleDestroy {
 
   async getStorageStats(): Promise<StorageStats> {
     const entries = Array.from(this.entries.values());
-    const byType: Record<EntryType, number> = {} as Record<EntryType, number>;
+    const byType = countsOfEveryType();
 
     for (const entry of entries) {
       byType[entry.type] = (byType[entry.type] || 0) + 1;

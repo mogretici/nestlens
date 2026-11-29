@@ -8,6 +8,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Mocked } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { HttpClientWatcher, NESTLENS_HTTP_CLIENT } from '../../watchers/http-client.watcher';
 
@@ -438,6 +440,56 @@ describe('HttpClientWatcher', () => {
       expect(mockCollector.collect).not.toHaveBeenCalled();
     });
 
+    it('skips the paths in ignorePaths, on any host, by prefix as the request watcher does', async () => {
+      mockConfig.watchers = { httpClient: { enabled: true, ignorePaths: ['/health'] } };
+      const axios = createAxiosInstance();
+      watcher = await createWatcher(mockConfig, axios);
+      watcher.onModuleInit();
+
+      const call = (url: string) => ({
+        config: { method: 'GET', url, metadata: { nestlensStartTime: Date.now() } },
+        status: 200,
+        headers: {},
+        data: {},
+      });
+
+      responseInterceptor.onFulfilled(call('http://typesense:8108/health'));
+      responseInterceptor.onFulfilled(call('https://api.example.com/healthz?deep=1'));
+      responseInterceptor.onFulfilled(call('/health'));
+      responseInterceptor.onFulfilled(
+        call('http://typesense:8108/collections/p/documents/search?q=health'),
+      );
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect.mock.calls[0][1]).toMatchObject({
+        path: '/collections/p/documents/search?q=health',
+      });
+    });
+
+    it('joins baseURL and url, as axios does, where the instance has no getUri', async () => {
+      mockConfig.watchers = { httpClient: { enabled: true, ignoreHosts: ['internal.service'] } };
+      const axios = createAxiosInstance();
+      watcher = await createWatcher(mockConfig, axios);
+      watcher.onModuleInit();
+
+      const call = (baseURL: string, url: string) => ({
+        config: { method: 'GET', baseURL, url, metadata: { nestlensStartTime: Date.now() } },
+        status: 200,
+        headers: {},
+        data: {},
+      });
+
+      responseInterceptor.onFulfilled(call('http://internal.service/api/', 'health'));
+      responseInterceptor.onFulfilled(call('https://api.example.com/v1/', '/users'));
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect.mock.calls[0][1]).toMatchObject({
+        url: 'https://api.example.com/v1/users',
+        hostname: 'api.example.com',
+        path: '/v1/users',
+      });
+    });
+
     it('should collect non-ignored hosts', async () => {
       // Arrange
       mockConfig.watchers = {
@@ -496,17 +548,20 @@ describe('HttpClientWatcher', () => {
       // Act
       responseInterceptor.onFulfilled(response);
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'http-client',
-        expect.objectContaining({
-          requestHeaders: expect.objectContaining({
-            Authorization: '********',
-            Cookie: '********',
-            'Content-Type': 'application/json',
-          }),
-        }),
-      );
+      // Assert: the built-in header terms are the collector's, for every
+      // entry's headers, so storage receives them masked.
+      const payload = mockCollector.collect.mock.calls[0][1];
+      expect(
+        (
+          new DataMaskerService().maskPayload(payload, ENTRY_PAYLOAD_SHAPES['http-client']) as {
+            requestHeaders: Record<string, string>;
+          }
+        ).requestHeaders,
+      ).toEqual({
+        Authorization: '***REDACTED***',
+        Cookie: '***REDACTED***',
+        'Content-Type': 'application/json',
+      });
     });
 
     it('should mask custom sensitive headers', async () => {
@@ -541,7 +596,7 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           requestHeaders: expect.objectContaining({
-            'X-Custom-Secret': '********',
+            'X-Custom-Secret': '***REDACTED***',
             'X-Request-Id': '123',
           }),
         }),
@@ -584,7 +639,7 @@ describe('HttpClientWatcher', () => {
         expect.objectContaining({
           requestBody: expect.objectContaining({
             username: 'testuser',
-            password: '********',
+            password: '***REDACTED***',
           }),
         }),
       );
@@ -619,8 +674,8 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           responseBody: expect.objectContaining({
-            access_token: '********',
-            refresh_token: '********',
+            access_token: '***REDACTED***',
+            refresh_token: '***REDACTED***',
             expires_in: 3600,
           }),
         }),
@@ -663,7 +718,7 @@ describe('HttpClientWatcher', () => {
             user: expect.objectContaining({
               name: 'Test',
               credentials: expect.objectContaining({
-                password: '********',
+                password: '***REDACTED***',
               }),
             }),
           }),
@@ -1035,7 +1090,9 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           requestBody: expect.objectContaining({
-            users: expect.arrayContaining([expect.objectContaining({ password: '********' })]),
+            users: expect.arrayContaining([
+              expect.objectContaining({ password: '***REDACTED***' }),
+            ]),
           }),
         }),
       );

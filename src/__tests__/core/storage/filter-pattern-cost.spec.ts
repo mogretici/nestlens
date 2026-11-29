@@ -12,12 +12,40 @@
  *
  * all of it on the event loop of the application being watched, from one query
  * string. The same query is 253ms with each pattern compiled once.
+ *
+ * What is measured is the compilations, counted, not the milliseconds: a
+ * wall-clock bound on a loaded runner failed for reasons that had nothing to
+ * do with the filter, and the count is what scales with the store.
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { MemoryStorage } from '../../../core/storage/memory.storage';
 import { Entry } from '../../../types';
 
 const ENTRIES = 10_000;
+
+/** Counts every `new RegExp` while `work` runs, by standing in for the global constructor. */
+const compilationsDuring = async (work: () => Promise<unknown>): Promise<number> => {
+  const Original = globalThis.RegExp;
+  let compiled = 0;
+  const Counting = new Proxy(Original, {
+    construct(target, args: [string | RegExp, string?]) {
+      compiled += 1;
+      return new target(...args);
+    },
+  });
+  globalThis.RegExp = Counting;
+  try {
+    await work();
+  } finally {
+    globalThis.RegExp = Original;
+  }
+  return compiled;
+};
+
+/** Patterns no earlier query compiled, so the memo cannot answer for them. */
+let run = 0;
+const fresh = (pattern: string, count: number): string[] =>
+  Array.from({ length: count }, (_, i) => `${pattern}${(run += 1)}-${i}`);
 
 describe('the cost of a path filter', () => {
   vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -50,22 +78,26 @@ describe('the cost of a path filter', () => {
     await storage.close();
   });
 
-  const timeFilter = async (paths: string[]): Promise<number> => {
-    const started = Date.now();
-    await storage.findWithCursor('request', { limit: 50, filters: { paths } });
-
-    return Date.now() - started;
-  };
-
-  it('answers a hostile set of patterns in a fraction of what it cost', async () => {
-    const hostile = Array.from({ length: 100 }, () => '*a*b*c*d*e*f*g*h*i*j*k*'.repeat(3));
-
-    // Generous for a loaded runner, far under the 2,749ms it was.
-    expect(await timeFilter(hostile)).toBeLessThan(1_500);
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('answers an ordinary pattern quickly', async () => {
-    expect(await timeFilter(['/some/*'])).toBeLessThan(500);
+  const filter = (paths: string[]) =>
+    storage.findWithCursor('request', { limit: 50, filters: { paths } });
+
+  it('compiles a hostile set of patterns once each, not once per entry', async () => {
+    const hostile = fresh('*a*b*c*d*e*f*g*h*i*j*k*'.repeat(3), 100);
+
+    // A hundred patterns over ten thousand entries: a hundred compilations,
+    // where it was a million.
+    expect(await compilationsDuring(() => filter(hostile))).toBe(100);
+  });
+
+  it('compiles an ordinary pattern once, and not again for the next query', async () => {
+    const [ordinary] = fresh('/some/*', 1);
+
+    expect(await compilationsDuring(() => filter([ordinary]))).toBe(1);
+    expect(await compilationsDuring(() => filter([ordinary]))).toBe(0);
   });
 
   it('still matches what the pattern means', async () => {

@@ -5,6 +5,7 @@
  * Follows AAA (Arrange-Act-Assert) pattern.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { ENTRY_TYPES } from '../../../types';
 import { SqliteStorage } from '../../../core/storage/sqlite.storage';
 import { Entry } from '../../../types';
 
@@ -470,7 +471,7 @@ describe('SqliteStorage', () => {
 
       // Assert
       expect(result.total).toBe(0);
-      expect(result.byType).toEqual({});
+      expect(result.byType).toEqual(Object.fromEntries(ENTRY_TYPES.map((type) => [type, 0])));
       expect(result.slowQueries).toBe(0);
       expect(result.exceptions).toBe(0);
     });
@@ -1186,7 +1187,7 @@ describe('SqliteStorage', () => {
 
       // Assert
       expect(result.total).toBe(0);
-      expect(result.byType).toEqual({});
+      expect(result.byType).toEqual(Object.fromEntries(ENTRY_TYPES.map((type) => [type, 0])));
       expect(result.oldestEntry).toBeNull();
       expect(result.newestEntry).toBeNull();
     });

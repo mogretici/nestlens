@@ -63,7 +63,7 @@ describe('filtering text that is not English', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 3,
+        db: 12,
         keyPrefix: 'nestlens-unicode-test:',
       });
 

@@ -270,6 +270,80 @@ describe('masking a payload that carries a URL', () => {
     expect(masked.path).toBe(12);
   });
 
+  describe('a credential in the path', () => {
+    it.each([
+      [
+        'a Telegram bot token',
+        'https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage?chat_id=1',
+        'AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw',
+        `https://api.telegram.org/bot123456789:${REDACTED}/sendMessage?chat_id=1`,
+      ],
+      [
+        'a Telegram file URL',
+        'https://api.telegram.org/file/bot123456789:AAHdqTcvCH1vGWJx-_fSeof/photos/1.jpg',
+        'AAHdqTcvCH1vGWJx-_fSeof',
+        `https://api.telegram.org/file/bot123456789:${REDACTED}/photos/1.jpg`,
+      ],
+      [
+        'a Slack incoming webhook',
+        `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
+        'XXXXXXXXXXXXXXXXXXXXXXXX',
+        `https://hooks.slack.com/services/T00000000/B00000000/${REDACTED}`,
+      ],
+      [
+        'a Discord webhook',
+        'https://discord.com/api/webhooks/1234567890/abcDEF-123_xyz?wait=true',
+        'abcDEF-123_xyz',
+        `https://discord.com/api/webhooks/1234567890/${REDACTED}?wait=true`,
+      ],
+      [
+        'a versioned Discord webhook',
+        'https://discordapp.com/api/v10/webhooks/1234567890/abcDEF-123_xyz/messages/1',
+        'abcDEF-123_xyz',
+        `https://discordapp.com/api/v10/webhooks/1234567890/${REDACTED}/messages/1`,
+      ],
+    ])('masks %s', (_name, url, secret, expected) => {
+      expect(masker.maskUrl(url)).toBe(expected);
+      expect(masker.maskUrl(new URL(url).pathname)).not.toContain(secret);
+    });
+
+    it('masks it in an outgoing call’s url and path, a request’s url and an exception’s', () => {
+      const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+      const masked = masker.maskBody({
+        url: `https://api.telegram.org/bot${token}/getMe`,
+        path: `/bot${token}/getMe`,
+        request: { url: `/bot${token}/webhook` },
+      });
+
+      expect(JSON.stringify(masked)).not.toContain('AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw');
+    });
+
+    it('leaves paths that only resemble one alone', () => {
+      expect(masker.maskUrl('/robots/bot/index')).toBe('/robots/bot/index');
+      expect(masker.maskUrl('/api/webhooks/orders')).toBe('/api/webhooks/orders');
+      expect(masker.maskUrl('/services/billing/B2/x')).toBe('/services/billing/B2/x');
+    });
+
+    it('masks the groups of a pattern the application adds', () => {
+      const custom = new DataMaskerService({
+        sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})(?:\/|$)/i, /\/keys\/(\w+)\/(\w+)/],
+      });
+
+      expect(custom.maskUrl('https://ci.example.com/hooks/0123456789abcdef0123456789abcdef')).toBe(
+        `https://ci.example.com/hooks/${REDACTED}`,
+      );
+      expect(custom.maskUrl('/keys/a1/b2/c3')).toBe(`/keys/${REDACTED}/${REDACTED}/c3`);
+      // The built-in patterns still apply beside them.
+      expect(custom.maskUrl('/bot1:abcdefghij/getMe')).toBe(`/bot1:${REDACTED}/getMe`);
+    });
+
+    it('encodes a replacement a path cannot hold', () => {
+      const custom = new DataMaskerService({ maskReplacement: '[hidden value]' });
+
+      expect(custom.maskUrl('/bot1:abcdefghij/getMe')).toBe('/bot1:%5Bhidden%20value%5D/getMe');
+    });
+  });
+
   it('masks authorization wherever it appears', () => {
     // Masked as a header since the beginning, and as a field only now.
     const masked = masker.maskBody({

@@ -25,7 +25,7 @@ into:
 - Background jobs and scheduled tasks
 - Cache operations
 - Event dispatching
-- And 19 entry types in all
+- And 21 entry types in all
 
 ### Entry Type Groups
 
@@ -52,7 +52,7 @@ Each entry type has a tailored display showing relevant information:
 - **Queries** - SQL/query text, parameters, execution time, and slow query indicator
 - **Exceptions** - Error type, message, stack trace, and context
 - **Jobs** - Queue name, status, attempts, and processing duration
-- **And more** - Each of the 19 entry types has optimized visualization
+- **And more** - Each of the 21 entry types has optimized visualization
 
 ## Dashboard Layout
 
@@ -106,8 +106,12 @@ Click any entry to view comprehensive details including:
 
 ### Type-Specific Fields
 Each entry type displays relevant payload data:
-- Request headers and body
-- Query parameters and results
+- Request headers and body; a request that ran one statement over and over
+  opens with an **N+1 Queries** callout naming each statement, how many times
+  it ran and for how long, with **View the runs** — the queries list narrowed
+  to that request's runs ([N+1 detection](../watchers/query.md#n1-detection))
+- Query parameters and results; an **Explain** button on a query asks the
+  database for its plan ([query plans](../watchers/query.md#query-plans-explain))
 - Exception stack traces
 - Job data and results
 - And much more

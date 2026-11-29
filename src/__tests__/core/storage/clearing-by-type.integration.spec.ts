@@ -46,7 +46,7 @@ describe('clearing entries', () => {
         return new RedisStorage({
           host: url.hostname,
           port: Number(url.port || 6379),
-          db: 9,
+          db: 12,
           keyPrefix: 'nestlens-clear-test:',
         });
       },

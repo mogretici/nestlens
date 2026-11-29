@@ -128,9 +128,18 @@ export const toGlobalPrefix = (globalPrefix: string | undefined): string => {
  * caller below relies on this: mounted at the server root, NestLens has no path
  * of its own to recognise, and reading `''` as a prefix made every request in
  * the application count as NestLens's own — nothing was recorded at all.
+ *
+ * Compared without case: Express matches routes case-insensitively unless the
+ * application sets `caseSensitive`, so `/NESTLENS/__nestlens__/api/entries`
+ * is NestLens's API there, and a replay check that compared case let it be
+ * replayed into.
  */
-const isUnder = (requestPath: string, base: string): boolean =>
-  base.length > 0 && (requestPath === base || requestPath.startsWith(`${base}/`));
+const isUnder = (requestPath: string, base: string): boolean => {
+  if (base.length === 0) return false;
+  const path = requestPath.toLowerCase();
+  const under = base.toLowerCase();
+  return path === under || path.startsWith(`${under}/`);
+};
 
 /**
  * Whether a request belongs to NestLens itself — its dashboard, its API or its

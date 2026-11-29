@@ -74,7 +74,20 @@ describe('Documentation consistency with code', () => {
     it('counts the watchers that are off by default the way the code does', () => {
       const defaults = (DEFAULT_CONFIG.watchers ?? {}) as Record<string, unknown>;
       const off = watcherKeys.filter((key) => defaults[key] === false);
-      const words = ['eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
+      const words = [
+        'eleven',
+        'twelve',
+        'thirteen',
+        'fourteen',
+        'fifteen',
+        'sixteen',
+        'seventeen',
+        'eighteen',
+        'nineteen',
+      ];
+      // A count past the list would read `The other undefined`, and fail as a
+      // missing word rather than as a list that ran out.
+      expect(words[off.length - 11]).toBeDefined();
 
       expect(page()).toContain(`The other ${words[off.length - 11]}`);
     });
@@ -202,8 +215,8 @@ describe('Documentation consistency with code', () => {
   describe('the narrowed GraphQL variable masking is documented', () => {
     const graphql = () => readDoc('watchers/graphql.md');
 
-    it('says a term matches whole words', () => {
-      expect(graphql()).toMatch(/matches whole words/i);
+    it('says a term masks unless its tail only describes the value', () => {
+      expect(graphql()).toMatch(/unless what follows the term only\s+describes the value/);
     });
 
     it('keeps the example of a name that no longer masks', () => {
@@ -303,7 +316,7 @@ describe('Documentation consistency with code', () => {
     it("states the rule for NestLens's own fields, and the code keeps to it", () => {
       const text = masking();
       expect(text).toContain(
-        "a term masks your application's fields by\nsubstring, and a field NestLens defines only when the term is its name.",
+        "a term masks your application's fields by what\nthey contain, and a field NestLens defines only when the term is its name.",
       );
 
       // The examples the page and the upgrade note give.
@@ -347,10 +360,12 @@ describe('Documentation consistency with code', () => {
         },
       ]);
       expect(
-        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req']).request,
+        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req*']).request,
       ).toEqual({ method: 'POST', url: '/a', body: REDACTED });
       expect(mask('graphql', { errors: [] }, ['errors']).errors).toBe(REDACTED);
-      expect(text).toContain('A term its name only\ncontains still hides what is inside it');
+      expect(text).toContain(
+        'A term that covers its\nname without being it still hides what is inside it',
+      );
     });
 
     it('lists every default user field, and says where they apply', () => {
@@ -392,7 +407,7 @@ describe('Documentation consistency with code', () => {
       // still reaches by its own name.
       const contentKeys = (shape: PayloadShape): string[] =>
         Object.entries(shape).flatMap(([key, rule]) =>
-          rule === 'content' || rule === 'user'
+          rule === 'content' || rule === 'user' || rule === 'headers'
             ? [key]
             : typeof rule === 'object'
               ? contentKeys(rule)

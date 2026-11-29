@@ -28,7 +28,7 @@ Options:
   --header "N: v"      Sent with every request; repeat for more. Put secrets in
                        NESTLENS_HEADERS instead, as JSON: '{"Authorization":"Bearer ..."}'
   --allow-write        Enable the tools that change data (clear, prune, pause, resolve,
-                       tags). Off by default.  (env: NESTLENS_MCP_ALLOW_WRITE=1)
+                       tags, replay). Off by default.  (env: NESTLENS_MCP_ALLOW_WRITE=1)
   --timeout <ms>       Per-request timeout. Default 15000.
 
 Serve it at a URL, so an agent can be given a link instead of a command:

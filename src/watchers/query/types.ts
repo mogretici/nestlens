@@ -77,7 +77,17 @@ export interface PrismaClient {
   $use?: PrismaUseFn;
 }
 
-export type PrismaOnFn = (event: 'query', callback: (event: PrismaQueryEvent) => void) => void;
+export type PrismaOnFn = {
+  (event: 'query', callback: (event: PrismaQueryEvent) => void): void;
+  (event: 'error', callback: (event: PrismaLogEvent) => void): void;
+};
+
+/** What a client's `error` log event carries: the failed operation, and its message. */
+export interface PrismaLogEvent {
+  message: string;
+  target: string;
+  timestamp?: Date;
+}
 
 export type PrismaUseFn = (middleware: PrismaMiddleware) => void;
 
@@ -101,8 +111,53 @@ export interface PrismaMiddlewareParams {
   runInTransaction: boolean;
 }
 
+const hasClientApi = (candidate: Record<string, unknown>): boolean =>
+  typeof candidate.$on === 'function' || typeof candidate.$use === 'function';
+
+/**
+ * The client that records a Prisma client's queries: the client itself, or,
+ * for one built with `$extends`, the client it was built from.
+ *
+ * An extended client hides `$on` and `$use` (they read `undefined`), so it
+ * was not recognised at all, and an application that registers
+ * `base.$extends(a).$extends(b)` — from a service whose constructor returns
+ * it, say — recorded nothing. Every extended client of Prisma 6.19.3 and
+ * 7.10.1 reaches its original client as `_originalClient` — the same object
+ * at every level of the chain, and from the base too — which shares the
+ * engine, so its `query` and `error` events carry the extended client's
+ * queries (measured). The base client resolves to it as well, so a base and
+ * its extensions held by different providers are one client, recorded once.
+ * Followed a bounded number of steps; anything else is not a client.
+ */
+export function prismaBaseOf(obj: unknown): PrismaClient | undefined {
+  let candidate: unknown = obj;
+  for (let step = 0; step < 8; step += 1) {
+    if (!candidate || typeof candidate !== 'object') return undefined;
+    const record = candidate as Record<string, unknown>;
+    let original: unknown;
+    try {
+      original = record._originalClient;
+      // The original client, where there is one: a base client and every
+      // extension of it then resolve to the same object, and are one client.
+      if (
+        original !== candidate &&
+        original &&
+        typeof original === 'object' &&
+        hasClientApi(original as Record<string, unknown>)
+      ) {
+        return original as PrismaClient;
+      }
+      if (hasClientApi(record)) return candidate as PrismaClient;
+      if (typeof record.$extends !== 'function') return undefined;
+    } catch {
+      return undefined;
+    }
+    if (original === candidate) return undefined;
+    candidate = original;
+  }
+  return undefined;
+}
+
 export function isPrismaClient(obj: unknown): obj is PrismaClient {
-  if (!obj || typeof obj !== 'object') return false;
-  const candidate = obj as Record<string, unknown>;
-  return typeof candidate.$on === 'function' || typeof candidate.$use === 'function';
+  return prismaBaseOf(obj) !== undefined;
 }

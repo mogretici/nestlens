@@ -118,9 +118,11 @@ describe('GraphQL entries from watcher to storage', () => {
     expect(feed.shippingAddress).toEqual({ city: 'Istanbul', postalCode: '34710' });
     expect(feed.shoppingCart).toEqual({ itemCount: 2, subtotal: 1299.9 });
     expect(feed.spinner).toBe(false);
-    expect(feed.isPinned).toBe(true);
+    // `pin` starts its second word: masked, as `ssnlast4` is under `ssn`.
+    expect(feed.isPinned).toBe('***REDACTED***');
     expect(feed.topping).toBeNull();
-    expect(feed.secretary).toBeNull();
+    // `secret` with a tail that says nothing about the value: masked.
+    expect(feed.secretary).toBe('***REDACTED***');
   });
 
   it('still masks the credentials in the same response', async () => {
@@ -128,15 +130,15 @@ describe('GraphQL entries from watcher to storage', () => {
     const feed = (payload.responseData as Record<string, Record<string, unknown>>).feed;
     const author = feed.author as Record<string, unknown>;
 
-    expect(author.password).toBe('***');
-    expect(author.accessToken).toBe('***');
+    expect(author.password).toBe('***REDACTED***');
+    expect(author.accessToken).toBe('***REDACTED***');
     expect(author.id).toBe('u1');
   });
 
   it('masks the variables the watcher sanitized', async () => {
     const payload = await collectAndRead();
 
-    expect(payload.variables?.apiToken).toBe('***');
+    expect(payload.variables?.apiToken).toBe('***REDACTED***');
     expect(payload.variables?.first).toBe(20);
     expect(payload.variables?.shoppingCart).toEqual({ itemCount: 2 });
   });
@@ -178,8 +180,8 @@ describe('GraphQL entries from watcher to storage', () => {
 
     const payload = saved[0].payload as GraphQLPayload;
 
-    expect(payload.variables?.cvv).toBe('***');
-    expect(payload.variables?.iban).toBe('***');
+    expect(payload.variables?.cvv).toBe('***REDACTED***');
+    expect(payload.variables?.iban).toBe('***REDACTED***');
     expect(payload.variables?.amount).toBe(10);
   });
 
@@ -194,7 +196,7 @@ describe('GraphQL entries from watcher to storage', () => {
     expect(stored.variables).toBe(original.variables);
   });
 
-  it('masks an unsanitized payload from any other watcher as before', async () => {
+  it('masks an unsanitized payload from any other watcher by the same rule', async () => {
     await collector.collectImmediate(
       'request',
       {
@@ -215,8 +217,9 @@ describe('GraphQL entries from watcher to storage', () => {
     const body = (saved[0].payload as { body: Record<string, unknown> }).body;
 
     expect(body.password).toBe(REDACTED);
-    // Still broad here, deliberately — see the comment on `matchesSensitiveTerm`.
-    expect(body.tokenCount).toBe(REDACTED);
+    // A count of tokens is not a token: the collector and the GraphQL watcher
+    // share one rule (`core/term-matcher.ts`).
+    expect(body.tokenCount).toBe(3);
     expect(body.username).toBe('wearer');
   });
 });

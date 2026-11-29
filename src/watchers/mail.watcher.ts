@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -14,6 +7,7 @@ import { MailEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The mailer surface this watcher touches.
@@ -76,7 +70,7 @@ export const NESTLENS_MAILER_SERVICE = Symbol('NESTLENS_MAILER_SERVICE');
 
 @Injectable()
 export class MailWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(MailWatcher.name);
+  private readonly logger = new InternalLogger(MailWatcher.name);
   private readonly config: MailWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: MailWatcher[] = [];

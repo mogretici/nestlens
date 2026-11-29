@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NestLens is a Laravel Telescope-inspired debugging and monitoring tool for NestJS. It provides real-time tracking of requests, queries, exceptions, jobs and more — 19 watchers in all, one per entry type in `ENTRY_TYPES` — through a web dashboard.
+NestLens is a Laravel Telescope-inspired debugging and monitoring tool for NestJS. It provides real-time tracking of requests, queries, exceptions, jobs and more — 21 watchers in all, one per entry type in `ENTRY_TYPES` — through a web dashboard.
 
 ## Commands
 
@@ -85,7 +85,12 @@ npm run benchmark:sanitizer # GraphQL sanitizer and the response size probe
 ```
 
 `benchmark:load` prints an `entries` column on purpose: a configuration that
-recorded nothing once looked like the fastest one on the table.
+recorded nothing once looked like the fastest one on the table. It drives three
+routes: `GET /ping`, `POST /order` with a 2.5 KB body, and `GET /work`, which
+does what a handler usually does besides answering — five lookups in SQLite
+(an N+1, so the query watcher fingerprints, counts and tags), an outgoing
+`fetch` and a log line. The `defaults + http client` case records all three;
+`GET /work` is where the per-query, per-call and per-line costs show.
 
 To profile, run the benchmark server on its own and point Node at it:
 ```bash
@@ -212,12 +217,14 @@ workflow, `sync-versions` and `.releaserc.json`.
 
 ### Watchers (`src/watchers/`)
 Each watcher monitors a specific aspect of the application:
-- **Request/Exception/Log/Query** - Core watchers (enabled by default)
+- **Request/Exception/Log/Query** - Core watchers (enabled by default); the
+  query watcher records TypeORM, Prisma and MongoDB (Mongoose, the native driver)
 - **GraphQL** (`graphql/`) - Multi-file module with N+1 detection, subscription tracking
 - **Job/Schedule/Event/Batch** - Background task watchers
 - **Cache/Redis/Model** - Data layer watchers
 - **HttpClient/Mail/Notification** - External communication watchers
 - **Command/Gate/View/Dump** - Utility watchers
+- **Message/WebSocket** - Microservice message and WebSocket gateway handlers
 
 Watchers create `Entry` objects via CollectorService. Entry types are defined in `src/types/`.
 
@@ -319,8 +326,11 @@ it is no longer required for Apollo or Mercurius.
   `tsconfig.json` sets `"types": ["node"]` so an installed `@types/*` package
   that declares test globals is not pulled in automatically and cannot make a
   missing import compile
-- Test setup in `src/__tests__/setup.ts`: reflect-metadata and the loopback
-  listen guard
+- Test setup in `src/__tests__/setup.ts`: reflect-metadata, the loopback
+  listen guard and the Redis database guard. `src/__tests__/global-setup.ts`
+  loads better-sqlite3 once before any test and stops the run with one line
+  when its addon was built for another Node — a shell whose default Node is
+  not the one `npm ci` ran under used to fail 242 tests one by one
 - Vitest clears every mock's calls before each test, ahead of its `beforeEach`
   hooks (`clearMocks`, on by default since Vitest 5). A call made in `beforeAll`
   or at module scope is gone by the time a test reads it: assert on it inside
@@ -378,11 +388,37 @@ it is no longer required for Apollo or Mercurius.
   not one existing test noticed.
 - The Redis-backed suites are skipped unless `REDIS_URL` is set (CI sets one
   up as a service). They run locally against any Redis:
-  `REDIS_URL=redis://127.0.0.1:6379 npm test`. They use database 12 and 13 with
-  a `nestlens-*-test:` key prefix and delete their own keys afterwards, so they
-  are safe against a Redis holding something else — but they are the only thing
-  that exercises `redis.storage.ts`, and running without them leaves a
-  supported backend measured only by its unit tests.
+  `REDIS_URL=redis://127.0.0.1:6379 npm test`. They use databases 12 and 13
+  only, each with a `nestlens-*-test:` key prefix of its own, and delete their
+  own keys afterwards, so they are safe against a Redis holding something
+  else — but they are the only thing that exercises `redis.storage.ts`, and
+  running without them leaves a supported backend measured only by its unit
+  tests. Two guards keep it that way: `support/redis-database-guard.ts`,
+  installed by `setup.ts`, makes an ioredis client throw when it connects to or
+  `SELECT`s any other database on the server under test (`REDIS_URL`'s host and
+  port, and loopback 6379), which catches a client given no database; and
+  `redis-test-databases.spec.ts` fails on a spec reading `REDIS_URL` that
+  names another database number. A suite measured writing into 0, 3, 4, 6, 9,
+  10, 11, 14 and 15 before them.
+- The MongoDB suite (`mongodb-real.integration.spec.ts`) is skipped unless
+  `MONGODB_URL` is set (CI runs a `mongo:7` service). Locally:
+  `MONGODB_URL=mongodb://127.0.0.1:27017 npm test`. Each run works in a
+  database of its own, `nestlens_mongodb_test_<pid>_<time>`, and drops it
+  afterwards; it is the only thing that runs Mongoose and the native driver's
+  command monitoring against a server.
+- The real-driver suites (`prisma-real-*`, `explain/sql-explain-real`,
+  `explain/sql-explain-protocol-real`) skip unless their variables name
+  something: `NESTLENS_PRISMA_DIRS` (generated Prisma installs),
+  `NESTLENS_SQL_DRIVERS` (a directory with `pg` and `mysql2`),
+  `NESTLENS_POSTGRES_URLS` and `NESTLENS_MYSQL_URLS` (`mysql=<url>` or
+  `mariadb=<url>`, `,`-separated). `scripts/setup-real-drivers.sh <dir>
+  <postgres url for Prisma> <postgres urls> <mysql urls>` builds the installs
+  (Prisma 6.19 on both engines and 7, SQLite and Postgres) outside the
+  repository and prints the variables; CI's **Real drivers** job runs it
+  against Postgres 14 and 17 and MySQL 8.4 service containers and then
+  `npx vitest run src/__tests__/watchers/query`. They are what measured the
+  query-plan smuggling on Postgres 17 and which Prisma engines keep a query's
+  request; nothing else checks those against a server.
 - `npm run test:smoke` installs the **published** package into a throwaway
   project, boots a real NestJS application against it and checks the dashboard,
   an asset and the API. `--tarball <path>` runs it against a local

@@ -1,4 +1,6 @@
-import { NestLensConfig, NESTLENS_API_PREFIX } from './nestlens.config';
+import { NestLensConfig, NESTLENS_API_PREFIX, QueryExplainConfig } from './nestlens.config';
+import { environmentGate } from './core/environment-gate';
+import { resolveWatcherConfig } from './watchers/watcher-config';
 import { toBaseHref } from './api/route-path';
 import type { WatcherStatusReport } from './watchers/watcher-status.service';
 
@@ -21,6 +23,8 @@ export const startupSummary = (config: NestLensConfig): string => {
     storage(config),
     pruning(config),
     alerting(config),
+    replay(config),
+    queryPlans(config),
     where(config),
   ];
 
@@ -92,6 +96,27 @@ const alerting = (config: NestLensConfig): string => {
   const webhooks = config.alerting.webhooks?.length ?? 0;
 
   return `${webhooks} alerting webhook${webhooks === 1 ? '' : 's'}`;
+};
+
+/**
+ * Said because a replay runs the application's code from the dashboard — and
+ * only where it may run, which is what `allowedEnvironments` decides.
+ */
+const replay = (config: NestLensConfig): string =>
+  config.replay?.enabled === true &&
+  environmentGate(config, config.replay.allowedEnvironments).allowed
+    ? 'request replay on'
+    : '';
+
+/** Said because a plan is asked of the application's own database. */
+const queryPlans = (config: NestLensConfig): string => {
+  const query = resolveWatcherConfig(config.watchers?.query);
+  const explain = resolveWatcherConfig<QueryExplainConfig>(query.explain);
+  return query.enabled &&
+    explain.enabled &&
+    environmentGate(config, explain.allowedEnvironments).allowed
+    ? 'query plans on'
+    : '';
 };
 
 const where = (config: NestLensConfig): string => {

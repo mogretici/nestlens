@@ -34,7 +34,8 @@ Start the application and open `http://localhost:3000/nestlens`. The
 ## Watcher by watcher
 
 Telescope's documentation lists eighteen watchers. NestLens has a watcher of the
-same name for each of them, and one more, for GraphQL. A shared name does not
+same name for each of them, and three more: for GraphQL, for microservice
+messages and for WebSocket gateways. A shared name does not
 always mean the same thing is recorded: where the two differ, the table says so.
 
 | Telescope watcher | Telescope records | NestLens watcher | NestLens records |
@@ -52,14 +53,16 @@ always mean the same thing is recorded: where the two differ, the table says so.
 | Mail | Sent mail, with an in-browser preview | [`mail`](./watchers/mail.md) | Sent mail: recipients, subject and content |
 | Model | Eloquent model events | [`model`](./watchers/model.md) | TypeORM and Prisma model operations |
 | Notification | Sent notifications | [`notification`](./watchers/notification.md) | Notifications on email, SMS, push, socket and webhook channels |
-| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries, their parameters and duration |
+| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries and MongoDB commands (Mongoose and the native driver), their parameters and duration, and the statements a request ran over and over (N+1) |
 | Redis | Redis commands | [`redis`](./watchers/redis.md) | Redis commands, their arguments and duration |
 | Request | Requests, headers, session and response | [`request`](./watchers/request.md) | HTTP requests and responses, headers, bodies and timing |
 | Schedule | Scheduled tasks and their output | [`schedule`](./watchers/schedule.md) | `@Cron`, `@Interval` and `@Timeout` tasks |
 | View | Rendered views, their data and composers | [`view`](./watchers/view.md) | Template rendering |
 | — | — | [`graphql`](./watchers/graphql.md) | GraphQL queries, mutations and subscriptions, with N+1 detection |
+| — | — | [`message`](./watchers/message.md) | Messages a microservice handler receives, on any transport, with its answer |
+| — | — | [`websocket`](./watchers/websocket.md) | Messages a WebSocket gateway receives, on Socket.IO or `ws` |
 
-`request`, `query`, `exception` and `log` are on by default. The other fifteen
+`request`, `query`, `exception` and `log` are on by default. The other seventeen
 are switched on in `watchers`, and most of them also need the library's client
 handed to NestLens, because in NestJS the queue, the mailer and the cache are
 separate packages rather than part of the framework. Each watcher's page shows
@@ -75,6 +78,8 @@ how.
 | Who can open it | The `local` environment, and a `viewTelescope` gate elsewhere | `development`, `local` and `test` by default, plus [IP rules, roles and a `canAccess` function](./configuration/authorization.md) |
 | HTTP | Laravel's own | Express and Fastify |
 | GraphQL | No watcher in its list | Registers itself with Apollo or Mercurius when `graphql` is on |
+| N+1 queries | Each query is recorded; telling a repeated one apart is left to the reader | [Counted per request](./watchers/query.md#n1-detection): the request names the statement it repeated, and the request and every run are tagged `N+1` |
+| Queues and sockets | Jobs are the queue; broadcasting is not recorded | A microservice's messages and a gateway's events have watchers of their own, `message` and `websocket` |
 | AI agents | Not part of Telescope; Laravel has separate [MCP](https://laravel.com/docs/13.x/mcp) and [Boost](https://laravel.com/docs/13.x/boost) packages | [`nestlens-mcp`](./integrations/mcp.md) lets an agent read what was recorded, read-only by default |
 
 Both tag entries and can filter what is recorded. In NestLens that is the

@@ -353,6 +353,17 @@ describe('FamilyHashService', () => {
         expect(hash).toBeDefined();
       });
 
+      it('groups fatal logs, as it does errors', () => {
+        const entry = {
+          id: 1,
+          type: 'log',
+          timestamp: new Date().toISOString(),
+          payload: { level: 'fatal', message: 'Out of memory', context: 'Main' },
+        } as Entry;
+
+        expect(service.generateFamilyHash(entry)).toHaveLength(16);
+      });
+
       it('should return undefined for info/debug/log levels', () => {
         // Arrange
         const entry: Entry = {

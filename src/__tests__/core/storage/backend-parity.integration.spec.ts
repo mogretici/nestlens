@@ -100,7 +100,7 @@ describe('storage backends agree', () => {
         host: url.hostname,
         port: Number(url.port || 6379),
         // A database of its own, so a developer's data is never touched.
-        db: 14,
+        db: 12,
         keyPrefix: 'nestlens-parity-test:',
       });
 
@@ -285,7 +285,7 @@ describe('storage backends agree', () => {
         const redis = new RedisStorage({
           host: url.hostname,
           port: Number(url.port || 6379),
-          db: 14,
+          db: 12,
           keyPrefix: `nestlens-${PREFIX}-test:`,
         });
         await redis.initialize();

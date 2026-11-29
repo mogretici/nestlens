@@ -30,6 +30,9 @@ const pages = (directory: string): string[] =>
     return name.endsWith('.md') || name.endsWith('.mdx') ? [path] : [];
   });
 
+/** The keys of `TraceCorrelation`, which every payload is intersected with. */
+const TRACE_KEYS = ['traceId', 'spanId', 'traceSampled'];
+
 /** The payload each entry type declares: its keys, and which are required. */
 const declaredPayloads = (): Map<string, { keys: Set<string>; required: Set<string> }> => {
   const declarations = new Map<string, { keys: Set<string>; required: Set<string> }>();
@@ -37,10 +40,13 @@ const declaredPayloads = (): Map<string, { keys: Set<string>; required: Set<stri
   for (const file of ['entry.types.ts', 'graphql.types.ts']) {
     const source = readFileSync(join(ROOT, 'src', 'types', file), 'utf8');
 
-    for (const match of source.matchAll(/type: '([a-z-]+)';\s*\n\s*payload: \{\n/g)) {
+    for (const match of source.matchAll(
+      /type: '([a-z-]+)';\s*\n\s*payload: (TraceCorrelation & )?\{\n/g,
+    )) {
       const body = source.slice(match.index! + match[0].length);
       const end = body.indexOf('\n  };');
-      const keys = new Set<string>();
+      // The trace the collector adds to every payload: optional, never required.
+      const keys = new Set<string>(match[2] ? TRACE_KEYS : []);
       const required = new Set<string>();
 
       // Top-level keys only: nested objects are indented further.
@@ -106,7 +112,7 @@ const documentedCalls = (): DocumentedCall[] => {
   return calls;
 };
 
-const LEVELS = ['debug', 'log', 'warn', 'error', 'verbose'];
+const LEVELS = ['verbose', 'debug', 'log', 'warn', 'error', 'fatal'];
 
 describe('the payloads the documentation shows', () => {
   const payloads = declaredPayloads();

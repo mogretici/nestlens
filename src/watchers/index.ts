@@ -17,3 +17,5 @@ export * from './gate.watcher';
 export * from './batch.watcher';
 export * from './dump.watcher';
 export * from './graphql';
+export * from './message.watcher';
+export * from './websocket.watcher';

@@ -65,7 +65,13 @@ headers: {
 
 ### Masked Header Patterns
 
-By default, these 9 headers are masked (case-insensitive):
+These terms, and any you add with `security.dataMasking.sensitiveHeaders`,
+are applied to every set of headers an entry records — a request's and its
+response's, an outgoing call's, a GraphQL operation's and a microservice
+message's — by the collector, so a header is masked the same way in every tab.
+A header is matched by the [usual rule](#how-a-field-name-is-matched) and by the
+[body and query terms](#default-masked-bodyquery-parameters) as well. By
+default, these 9 are masked (case-insensitive):
 
 - `authorization`
 - `cookie`
@@ -81,22 +87,27 @@ The default replacement string is `***REDACTED***`.
 
 ### HTTP Client Requests
 
-Outbound HTTP requests also mask sensitive headers:
+Outbound calls have their headers masked by the terms above. A header that only
+outgoing calls carry can be added for them alone; the GraphQL watcher's
+`sensitiveHeaders` does the same for operations:
 
 ```typescript
 // HTTP Client Watcher config
 NestLensModule.forRoot({
   watchers: {
     httpClient: {
-      sensitiveHeaders: [
-        'authorization',
-        'x-api-key',
-        'api-key',
-      ],
+      // On top of security.dataMasking.sensitiveHeaders and its defaults
+      sensitiveHeaders: ['accesskey', 'x-firebase-appcheck'],
     },
   },
 })
 ```
+
+A body it records — from an axios instance handed over, or from a `fetch`
+call on Node 24 and later — is read into its fields when it is JSON or a form,
+even when it arrives as a string, so a term reaches the fields inside it.
+Calls recorded through Node's diagnostics channels have their headers and URL
+masked the same way; see the [HTTP Client watcher](../watchers/http-client.md#zero-config-capture-through-diagnostics-channels).
 
 ## Redis Data Masking
 
@@ -105,8 +116,8 @@ Redis keys containing sensitive patterns are automatically masked.
 ### Auto-Masked Key Patterns
 
 A key containing one of these, ignoring case, keeps the key and has every other
-argument and the result replaced with `***MASKED***` — a fixed string of the
-Redis watcher's own, not `maskReplacement`:
+argument and the result replaced with `maskReplacement` — `***REDACTED***`
+unless configured:
 
 - `password`
 - `token`
@@ -124,8 +135,8 @@ Redis watcher's own, not `maskReplacement`:
 // Stored as:
 {
   command: 'set',
-  args: ['user:token:abc', '***MASKED***'],
-  result: '***MASKED***'
+  args: ['user:token:abc', '***REDACTED***'],
+  result: '***REDACTED***'
 }
 
 // Command: redis.get('user:name')
@@ -141,9 +152,10 @@ Redis watcher's own, not `maskReplacement`:
 ## Model Data Masking
 
 Entity data, when `captureData` is on, goes through the same masker as every
-other payload: a field is masked when its name contains one of the
-[body and query parameter terms](#default-masked-bodyquery-parameters), and its
-value is replaced with `maskReplacement` — `***REDACTED***` unless configured.
+other payload: a field is masked when one of the
+[body and query parameter terms](#default-masked-bodyquery-parameters) covers its name
+([how a name is matched](#how-a-field-name-is-matched)), and its value is
+replaced with `maskReplacement` — `***REDACTED***` unless configured.
 Adding a term to `sensitiveParams` therefore masks it in entities too.
 
 ### Example
@@ -194,7 +206,7 @@ nothing here can decide about it, and these watchers record what they are shown:
 | Mail | `text`, `html` | Free text. A token pasted into an email body reads like any other sentence. |
 | Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. |
 
-Two things do get masked wherever they appear, because their shape is
+Three things do get masked wherever they appear, because their shape is
 unambiguous:
 
 - **Query strings inside URLs.** `GET /reset?token=abc` is masked in `url` as
@@ -202,6 +214,30 @@ unambiguous:
 - **Credentials inside URLs.** `postgres://app:hunter2@db/orders` keeps the
   user and host and loses the password — in `url`, `connectionString`,
   `connectionUri` and `dsn`.
+- **Credentials in a URL's path**, for the APIs that take one there. The
+  segment holding the secret is masked and the rest of the path kept, in an
+  outgoing call's `url` and `path` and a request's or exception's `url`:
+
+  | API | Recorded as |
+  | --- | --- |
+  | Telegram Bot API | `/bot123456:***REDACTED***/sendMessage`, and `/file/bot123456:***REDACTED***/…` |
+  | Slack incoming webhook | `/services/T…/B…/***REDACTED***` |
+  | Discord webhook | `/api/webhooks/1234/***REDACTED***`, with or without `/v10` |
+
+  Add your own with `sensitiveUrlPaths`: each pattern is matched against the
+  path, without the query string, and every capture group is masked. The
+  replacement is percent-encoded where a path cannot hold it.
+
+  ```typescript
+  NestLensModule.forRoot({
+    security: {
+      dataMasking: {
+        // https://ci.example.com/hooks/<32 hex characters>
+        sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
+      },
+    },
+  });
+  ```
 
 Where a watcher in the table above would record something you cannot store,
 turn it off, narrow it with `filter`, or add the field's exact name to
@@ -228,6 +264,8 @@ NestLensModule.forRoot({
       sensitiveUserFields: ['mfaSecret'],
       // Replacement string. Default: '***REDACTED***'
       maskReplacement: '***REDACTED***',
+      // Credentials in a URL path, added to Telegram, Slack and Discord's
+      sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
     },
 
     // Stack trace handling: 'none' | 'partial' | 'full'
@@ -278,27 +316,52 @@ is not a number returns the default page of 50.
 
 ### How a Field Name Is Matched
 
-A field is masked when its name **contains** one of the terms below. Case,
-underscores and dashes are ignored, so `access_token`, `access-token` and
-`accessToken` are the same name — and `confirmPassword`, `currentPassword`,
-`stripeSecretKey` and `refreshToken` all match too, which is what payloads
-actually look like.
+A field is masked when its name **contains** one of the terms below, unless
+what follows the term only describes the value. Case, underscores and dashes
+are ignored, so `access_token`, `access-token` and `accessToken` are the same
+name:
 
-This masks a little more than strictly necessary — a field called `tokenCount`
-goes as well. That is the safer direction for something recording production
-traffic; narrow the configured list if a particular field needs to stay
-readable.
+| Term | Masks | Leaves readable |
+| --- | --- | --- |
+| `token` | `token`, `accessToken`, `x-auth-token`, `apiTokens`, `token_2`, `accesstoken`, `tokenString`, `tokenJwt` | `tokenCount`, `token_separators`, `tokenizer`, `tokenExpiresAt` |
+| `password` | `confirmPassword`, `passwordHash`, `passwordSalt`, `newpassword` | `passwordless`, `passwordPolicy`, `password_min_length` |
+| `secret` | `clientSecret`, `stripeSecretKey`, `secretB64`, `secretary` | |
+| `private_key` | `privateKey`, `privateKeyPem` | |
+
+What may follow a term in a name left readable is one of these, and nothing
+else: `separator(s)`, `izer(s)`, `count(s)`, `length`, `minlength`,
+`maxlength`, `limit(s)`, `threshold`, `type(s)`, `expires`, `expiresat`,
+`expiresin`, `expiry`, `ttl`, `policy`, `less`, `required`, `enabled`,
+`strength`. Each says something about the value — how many, how long, when it
+expires, what rule it follows — and no application stores the secret itself
+under it. Anything else after the term masks, a word NestLens does not know
+included: when unsure, a name is masked. A term also covers its plural, so
+`token` masks `tokens` and `tokens_count` is left readable.
+
+A term of four letters or more is found anywhere in a name. A shorter one —
+`pin`, `ssn`, `cvv`, `cvc` — only where it starts or ends a word (`pinCode`,
+`userpin`, `ssnlast4`, `cvvcode`): three letters turn up inside unrelated words,
+`shipping`, `spinner` and `className`, far more often than they mark a field.
+The price is a word that merely starts with one: `isPinned` is masked.
+
+A term ending in `*` matches every name that starts with it — `internal*`
+masks `internalNotes` and `internal_ref` — for when breadth is what you want.
+
+The same rule decides every term in NestLens: `security.dataMasking`, the HTTP
+client watcher's `sensitiveRequestParams` and `sensitiveResponseParams`, and
+the GraphQL watcher's `sensitiveVariables`.
 
 ### What a Term Is Compared With
 
-The rule, in one line: **a term masks your application's fields by
-substring, and a field NestLens defines only when the term is its name.**
+The rule, in one line: **a term masks your application's fields by what
+they contain, and a field NestLens defines only when the term is its name.**
 
 Your application's fields — those of a body, a query string, headers, route
 parameters, a session, the signed-in user, a job's data and result, an event's
 payload, a cached value, a model's data and `where`, a command's payload, a log
 line's metadata, a gate's context, a view's locals, a notification's metadata,
-GraphQL variables, responses and error `extensions` — are matched as described
+GraphQL variables, responses and error `extensions`, a microservice message's
+or a WebSocket message's data and response — are matched as described
 above, at any depth: `password` masks `confirmPassword`.
 
 The fields NestLens defines to describe an entry — `statusCode`, `duration`,
@@ -327,11 +390,11 @@ security: {
 ```
 
 A structure NestLens builds — an exception's `request`, a GraphQL operation's
-`errors` — is masked whole by a term that is its name. A term its name only
-contains still hides what is inside it, apart from NestLens's own fields: under
-`error`, each GraphQL error keeps its `path` and `locations` and loses its
-`message` and `extensions`; under `req`, an exception's `request` keeps its
-`method` and `url` and loses its `body`.
+`errors` — is masked whole by a term that is its name. A term that covers its
+name without being it still hides what is inside it, apart from NestLens's own
+fields: under `error`, each GraphQL error keeps its `path` and `locations` and
+loses its `message` and `extensions`; under `req*`, an exception's `request`
+keeps its `method` and `url` and loses its `body`.
 
 What an entry carries on your application's behalf is matched by name as any
 other field, its own name included:
@@ -342,7 +405,7 @@ other field, its own name included:
 | HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody`, `error` |
 | GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `message` and `extensions` |
 | Query | `parameters`, `connection`, `error` |
-| Exception | the `body` of its `request` |
+| Exception | the `body` of its `request`, the `data` of its `origin` |
 | Log | `metadata` |
 | Cache | `value` |
 | Event | `payload` |
@@ -357,6 +420,8 @@ other field, its own name included:
 | Gate | `userId`, `reason`, `context` |
 | Batch | `errors` |
 | Dump | `source`, `destination`, `error` |
+| Message | `data`, `response`, `error`, and in its `context` the `key`, the `headers` and the `remoteAddress` |
+| WebSocket | `ip`, `data`, `response`, `error` |
 
 So a term such as `data` still masks a job's data whole, and
 `headers.authorization` and `body.password` are masked as before.
@@ -371,12 +436,13 @@ request's `responseBody.name` (the exception's type) and the
 `{ _truncated, _size }` (or `_reason`) that stands in for a value too large or
 too deep to record are masked only by a term that names them; the failed
 request's `responseBody.error`, the exception's message, is matched as data.
-The same names in what your application sent are yours, and matched by
-substring as any other.
+The same names in what your application sent are yours, and matched as any
+other.
 
 ### Default Masked Body/Query Parameters
 
-A field is masked when its name contains any of these:
+A field is masked when any of these covers its name
+([how a name is matched](#how-a-field-name-is-matched)):
 
 - `password`
 - `passwd`
@@ -404,8 +470,8 @@ A field is masked when its name contains any of these:
 `sensitiveUserFields` applies to the signed-in user as NestLens records it — a
 request's and a GraphQL operation's `user`, a gate check's `userId`, and the
 `userEmail`, `userName` and `userRoles` it puts in its `context` — at any depth, on top of the
-body and query terms. A field there is masked when its name contains any of
-these, or any term you add:
+body and query terms. A field there is masked when any of these, or any term
+you add, covers its name:
 
 - `password`
 - `passwordHash`
@@ -798,7 +864,7 @@ curl -H "Authorization: Bearer secret-token" \
      http://localhost:3000/api/users
 
 // Check dashboard
-// Authorization header should show: ********
+// Authorization header should show: ***REDACTED***
 ```
 
 ## Best Practices

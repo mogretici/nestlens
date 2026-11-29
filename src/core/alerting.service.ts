@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Subscription } from 'rxjs';
 import {
   AlertingConfig,
@@ -16,6 +9,8 @@ import {
 } from '../nestlens.config';
 import { Entry, EntryType } from '../types';
 import { CollectorService } from './collector.service';
+import { withoutRecording } from './unrecorded-calls';
+import { InternalLogger } from './internal-logger';
 
 const DEFAULT_EVENTS: EntryType[] = ['exception'];
 const DEFAULT_THROTTLE_MS = 60_000;
@@ -73,7 +68,7 @@ const isFailure = (entry: Entry): boolean => {
     case 'notification':
       return entry.payload.status === 'failed';
     case 'log':
-      return entry.payload.level === 'error';
+      return entry.payload.level === 'error' || entry.payload.level === 'fatal';
     default:
       return false;
   }
@@ -112,7 +107,7 @@ const describeWebhook = (webhook: AlertingWebhook, index: number): string => {
  */
 @Injectable()
 export class AlertingService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(AlertingService.name);
+  private readonly logger = new InternalLogger(AlertingService.name);
   private readonly config?: AlertingConfig;
   private subscription?: Subscription;
   /** dedup key -> last sent timestamp (ms). */
@@ -250,12 +245,15 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      // NestLens's own delivery, not a call of the application's.
+      const response = await withoutRecording(() =>
+        fetch(webhook.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        }),
+      );
       if (!response.ok) {
         this.logger.warn(`${describeWebhook(webhook, index)} responded ${response.status}`);
       }
@@ -273,10 +271,14 @@ export class AlertingService implements OnModuleInit, OnModuleDestroy {
         name?: string;
         message?: string;
         request?: { method?: string; url?: string };
+        origin?: { type?: string; pattern?: string; transport?: string };
       };
+      // Where it was thrown: the route, or the message or gateway event.
       const route = payload.request?.url
         ? ` (${payload.request.method ?? 'GET'} ${payload.request.url})`
-        : '';
+        : payload.origin?.pattern
+          ? ` (${payload.origin.transport ?? payload.origin.type ?? 'message'} ${payload.origin.pattern})`
+          : '';
       return {
         type: entry.type,
         title: payload.name ?? 'Exception',

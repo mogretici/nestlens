@@ -36,6 +36,13 @@ const storage = new AsyncLocalStorage<RequestContext>();
 export const runInRequestContext = <T>(requestId: string, work: () => T): T =>
   storage.run({ requestId }, work);
 
+/**
+ * Runs `work` outside any request, for an entry whose request is known not to
+ * be the ambient one: the collector would otherwise attribute it to whichever
+ * request happens to be in scope.
+ */
+export const runOutsideRequestContext = <T>(work: () => T): T => storage.exit(work);
+
 /** The current request's id, or `undefined` outside a request. */
 export const currentRequestId = (): string | undefined => storage.getStore()?.requestId;
 

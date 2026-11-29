@@ -1,6 +1,15 @@
-import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
+import {
+  CallHandler,
+  ExecutionContext,
+  HttpException,
+  Inject,
+  Injectable,
+  NestInterceptor,
+  Optional,
+} from '@nestjs/common';
 import { ApplicationConfig, HttpAdapterHost } from '@nestjs/core';
 import { isNestLensRequest } from '../api/route-path';
+import { ExceptionWatcher } from './exception.watcher';
 import type { Request, Response } from 'express';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -12,10 +21,13 @@ import { currentRequestId } from '../core/request-context';
 import { NestLensRequest, RequestEntry, RequestUser } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
-import { describeThrown } from './thrown-value';
+import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
+import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
+import { REQUEST_ID_HEADER } from './request-id-header';
+import { ReplayService } from '../core/replay/replay.service';
 
 /**
  * What a failed request records as its response. `name` is the exception's
@@ -24,7 +36,78 @@ import { markStructure } from '../core/payload-structure';
  */
 const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
-export const REQUEST_ID_HEADER = 'x-nestlens-request-id';
+export { REQUEST_ID_HEADER };
+
+/**
+ * Whether a handler's throw is a failure: anything but an `HttpException` below
+ * 500. Recognised by its methods as well as its class, as a host may load a
+ * second copy of `@nestjs/common` whose class is not this one.
+ */
+const isFailure = (thrown: unknown): boolean => {
+  const exception = thrown as Partial<Pick<HttpException, 'getStatus' | 'getResponse'>> | null;
+  const isHttpException =
+    thrown instanceof HttpException ||
+    (typeof exception?.getStatus === 'function' && typeof exception.getResponse === 'function');
+  if (!isHttpException) return true;
+
+  const status = (exception as Pick<HttpException, 'getStatus'>).getStatus();
+  return typeof status !== 'number' || status >= 500;
+};
+
+/** How long a failed request's answer is waited for before the thrown status is recorded. */
+const ANSWER_WAIT_MS = 5000;
+
+interface Answerable {
+  statusCode?: number;
+  headersSent?: boolean;
+  writableEnded?: boolean;
+  raw?: Answerable;
+  once?(event: 'finish' | 'close', listener: () => void): unknown;
+}
+
+/** A failed request's status, once its answer is out, and a way to stop waiting for it. */
+interface Answer {
+  readonly status: Promise<number>;
+  /** Settles `status` at once: the answered status if one went out, `fallback` if not. */
+  readonly now: () => void;
+}
+
+/**
+ * The status a response went out with, once it has; `fallback` when no answer
+ * went out — none within {@link ANSWER_WAIT_MS}, a connection closed first, or
+ * {@link Answer.now} called before one did. Express hands the response itself,
+ * Fastify a reply over it (`raw`).
+ *
+ * The status is read only once the headers are sent: before that it is the
+ * 200 Node starts every response with, not an answer.
+ */
+const answeredStatus = (response: unknown, fallback: number): Answer => {
+  const reply = response as Answerable | undefined;
+  const raw = reply?.raw ?? reply;
+  const read = (): number => {
+    const status = raw?.statusCode ?? reply?.statusCode;
+    return raw?.headersSent && typeof status === 'number' && status > 0 ? status : fallback;
+  };
+  if (!raw?.once) return { status: Promise.resolve(fallback), now: () => undefined };
+  if (raw.writableEnded) return { status: Promise.resolve(read()), now: () => undefined };
+
+  let settle!: () => void;
+  const status = new Promise<number>((resolve) => {
+    let settled = false;
+    settle = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(read());
+    };
+    const timer = setTimeout(settle, ANSWER_WAIT_MS);
+    timer.unref?.();
+    raw.once?.('finish', settle);
+    raw.once?.('close', settle);
+  });
+
+  return { status, now: settle };
+};
 
 @Injectable()
 export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
@@ -36,6 +119,9 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     private readonly nestlensConfig: NestLensConfig,
     private readonly httpAdapterHost: HttpAdapterHost,
     private readonly applicationConfig: ApplicationConfig,
+    @Optional() private readonly nPlusOne?: NPlusOneDetector,
+    @Optional() private readonly replays?: ReplayService,
+    @Optional() private readonly exceptions?: ExceptionWatcher,
   ) {
     const watcherConfig = nestlensConfig.watchers?.request;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -142,9 +228,14 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     // Detect if this is a GraphQL request (robust detection)
     const isGraphQL = this.isGraphQLRequest(request);
 
+    const replayOf = this.replayOf(request);
+
     return next.handle().pipe(
       tap({
         next: async (responseBody) => {
+          // Read before anything is awaited: once the response is done, the
+          // context middleware lets the request's N+1 count go.
+          const nPlusOne = this.nPlusOneOf(requestId);
           const duration = Date.now() - startTime;
           const memory =
             startMemory === undefined ? undefined : process.memoryUsage().heapUsed - startMemory;
@@ -179,69 +270,129 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             tags,
             // GraphQL detection flag
             isGraphQL,
+            ...nPlusOne,
+            ...replayOf,
           };
 
           this.collector.collect('request', payload, requestId);
         },
         error: async (thrown) => {
+          // Before any filter runs: the application's own may be tried ahead
+          // of NestLens's and take the exception, which then reaches no other.
+          this.exceptions?.noteHttp(thrown, request);
+
+          const nPlusOne = this.nPlusOneOf(requestId);
           // Anything can be thrown, including `null`. Reading `.status` off it
           // here used to take the process down from inside an RxJS error
           // handler, where nothing was left to catch it. See `describeThrown`.
-          const error = describeThrown(thrown);
+          const error = describeThrown(thrown, thrownMaskingFor(this.nestlensConfig));
 
           const duration = Date.now() - startTime;
           const memory =
             startMemory === undefined ? undefined : process.memoryUsage().heapUsed - startMemory;
 
-          // Capture response headers (Telescope-like)
-          const responseHeaders = this.captureResponseHeaders(response);
+          // The status the application answered with, once its exception
+          // filter has: the error path runs before any filter, and the
+          // thrown value's status is not always the answer — a catch-all
+          // filter of the application's can turn any exception into a 422.
+          const answer = answeredStatus(response, error.status ?? 500);
+          let completed!: () => void;
+          this.collector.holdForShutdown(
+            new Promise<void>((resolve) => (completed = resolve)),
+            answer.now,
+          );
+          try {
+            const statusCode = await answer.status;
+            // The answer is out, so a filter of NestLens's has run if it was
+            // going to: what it did not record, the noted exception is.
+            this.exceptions?.settleHttp(request);
 
-          // Await tags
-          const tags = await tagsPromise;
+            // Capture response headers (Telescope-like)
+            const responseHeaders = this.captureResponseHeaders(response);
 
-          const payload: RequestEntry['payload'] = {
-            method: request.method,
-            url: request.originalUrl || request.url,
-            path: requestPath,
-            query: request.query as Record<string, unknown>,
-            params: request.params as Record<string, unknown>,
-            headers,
-            body,
-            ip: this.getClientIp(request),
-            userAgent: request.headers['user-agent'],
-            statusCode: error.status ?? 500,
-            responseBody: markStructure(
-              { error: error.message, name: error.name },
-              FAILED_RESPONSE,
-            ),
-            responseHeaders,
-            duration,
-            memory,
-            // Telescope-like fields
-            controllerAction: controllerInfo.controllerAction,
-            handler: controllerInfo.handler,
-            user,
-            session,
-            tags,
-            // GraphQL detection flag
-            isGraphQL,
-          };
+            // Await tags
+            const tags = await tagsPromise;
 
-          this.collector.collect('request', payload, requestId);
+            const payload: RequestEntry['payload'] = {
+              method: request.method,
+              url: request.originalUrl || request.url,
+              path: requestPath,
+              query: request.query as Record<string, unknown>,
+              params: request.params as Record<string, unknown>,
+              headers,
+              body,
+              ip: this.getClientIp(request),
+              userAgent: request.headers['user-agent'],
+              statusCode,
+              // The handler threw something it did not mean as an answer: not
+              // an HttpException below 500. A failure however the response
+              // reads, which is what `failures-only` keeps. An error merely
+              // carrying a 4xx `status` — an AxiosError for the upstream's
+              // 404 — is not the handler's answer, and counts.
+              ...(isFailure(thrown) ? { failed: true } : {}),
+              responseBody: markStructure(
+                { error: error.message, name: error.name },
+                FAILED_RESPONSE,
+              ),
+              responseHeaders,
+              duration,
+              memory,
+              // Telescope-like fields
+              controllerAction: controllerInfo.controllerAction,
+              handler: controllerInfo.handler,
+              user,
+              session,
+              tags,
+              // GraphQL detection flag
+              isGraphQL,
+              ...nPlusOne,
+              ...replayOf,
+            };
+
+            // Awaited inside the hold: `collect` buffers the entry only after
+            // an async `filter` has answered, and the final flush must not
+            // run before it has.
+            await this.collector.collect('request', payload, requestId);
+          } finally {
+            completed();
+          }
         },
       }),
     );
   }
 
-  private captureHeaders(headers: Request['headers']): Record<string, string> {
-    const sensitiveHeaders = ['authorization', 'cookie', 'set-cookie', 'x-api-key', 'x-auth-token'];
+  /**
+   * The entry this request replays, when NestLens's replay opened its connection.
+   *
+   * Read from the connection, never from a header: only a connection the replay
+   * service opened in process is in its map, so no client can mark a request
+   * of its own as a replay. Fastify's request carries the socket as Express's
+   * does.
+   */
+  private replayOf(request: NestLensRequest): Pick<RequestEntry['payload'], 'replayOf'> {
+    const socket = (request as { socket?: unknown }).socket;
+    const origin = this.replays?.originOf(socket);
+    return origin === undefined ? {} : { replayOf: origin };
+  }
 
+  /** The statements the query watcher found this request repeating, when there are any. */
+  private nPlusOneOf(requestId: string): Pick<RequestEntry['payload'], 'nPlusOne'> {
+    return nPlusOneOf(this.nPlusOne, requestId);
+  }
+
+  /**
+   * The request's headers, flattened to strings.
+   *
+   * Masked by the collector, as every entry's headers are, by
+   * `security.dataMasking.sensitiveHeaders` and its defaults. This used to
+   * mask a fixed list of its own, so a header term a reader configured never
+   * reached a request.
+   */
+  private captureHeaders(headers: Request['headers']): Record<string, string> {
     const result: Record<string, string> = {};
 
     for (const [key, value] of Object.entries(headers)) {
-      if (sensitiveHeaders.includes(key.toLowerCase())) {
-        result[key] = '***';
-      } else if (typeof value === 'string') {
+      if (typeof value === 'string') {
         result[key] = value;
       } else if (Array.isArray(value)) {
         result[key] = value.join(', ');

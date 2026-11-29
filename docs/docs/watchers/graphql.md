@@ -349,6 +349,13 @@ Four events can be recorded, three of them by default, all sharing one
 | `error` | the stream fails | yes |
 | `complete` | the subscription ends | yes |
 
+An `error` entry takes its `statusCode` from the error: `extensions.http.status`
+where it names one, a Nest `HttpException`'s status, then its `extensions.code`
+as Apollo answers it (`BAD_USER_INPUT` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`
+403, `NOT_FOUND` 404), and 500 for an error that says nothing. The code is kept
+in the recorded error's `extensions`. A refusal mid-stream is then a 4xx, not a
+server failure, for `failures-only` and the failures webhook as for the reader.
+
 Messages are off by default because a busy subscription produces a great many
 of them. `captureMessageData` additionally stores the message body, which goes
 through the same masking as every other payload.
@@ -411,24 +418,18 @@ The GraphQL Watcher automatically masks these sensitive variables by default:
 
 ### How a Variable Name Is Matched
 
-A term matches whole words in the name. `apiToken`, `api_token` and `API-TOKEN`
-are one field written three ways, so the list does not have to enumerate them,
-and a multi-word term matches a run of words — `credit_card` catches
-`creditCardNumber`.
+By the rule every masking term in NestLens follows, described under
+[How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched):
+a name is masked when it contains a term, unless what follows the term only
+describes the value — `tokenCount` and `passwordPolicy` stay readable,
+`tokenString` and `secretB64` do not. A term shorter than four letters counts
+only where it starts or ends a word, so the default `pin` masks `pinCode` and
+`userpin` and leaves `shipping`, `spinner` and `topping` readable; `isPinned`,
+whose second word starts with it, is masked. `apiToken`,
+`api_token` and `API-TOKEN` are one field written three ways, and the plural
+is the same field: `tokens` and `apiKeys` are masked by the singular terms.
 
-A term found in the middle of a name still masks when what follows only names
-something *made from* the field: `passwordHash`, `stripeSecretKey`,
-`creditCardNumber` and `token_2` are all masked. A word that describes the field
-rather than deriving from it is not: `tokenCount` is a number of tokens and
-stays readable.
-
-The plural is the same field: `tokens`, `apiKeys` and `creditCards` are masked
-by the singular terms in the list, because a schema names a collection for what
-it holds. So is a name carrying an index or a revision — `token2`, `password1`,
-`apiKeyV2` — whether or not a separator marks it off.
-
-A term ending in `*` keeps the loose prefix match it has always had —
-`secret*` matches any name starting with those letters.
+A term ending in `*` matches any name starting with those letters.
 
 ### Which Terms Apply
 

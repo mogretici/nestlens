@@ -637,6 +637,14 @@ describe('getBadgeColor', () => {
       expect(color).toContain('bg-indigo-100');
     });
 
+    it('returns green for MONGODB, the source the query watcher records', () => {
+      // Arrange & Act
+      const color = getBadgeColor('MONGODB');
+
+      // Assert
+      expect(color).toContain('bg-green-100');
+    });
+
     it('returns green for MONGOOSE', () => {
       // Arrange & Act
       const color = getBadgeColor('MONGOOSE');

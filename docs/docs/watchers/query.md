@@ -4,17 +4,18 @@ sidebar_position: 3
 
 # Query Watcher
 
-The Query Watcher monitors database queries executed by your application, supporting TypeORM and Prisma. It tracks query performance, identifies slow queries, and provides insights into database operations.
+The Query Watcher monitors database queries executed by your application, supporting TypeORM, Prisma and MongoDB — Mongoose and the native driver. It tracks query performance, identifies slow queries, and provides insights into database operations.
 
 ## What Gets Captured
 
-- SQL query or operation name
-- Query parameters
+- SQL query, operation name, or MongoDB command with its values left out
+- Query parameters, or the MongoDB command document
 - Execution duration (milliseconds)
 - Slow query flag (configurable threshold)
-- ORM source (TypeORM or Prisma)
-- Database connection name
+- Source (TypeORM, Prisma or MongoDB)
+- TypeORM connection name, or the MongoDB database
 - Request correlation ID
+- N+1s: a statement one request ran over and over, [tagged and named](#n1-detection)
 
 ## Configuration
 
@@ -41,6 +42,11 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable query tracking |
 | `slowThreshold` | number | `100` | Threshold in ms to mark queries as slow |
 | `ignorePatterns` | RegExp[] | `[]` | Patterns to exclude from tracking |
+| `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
+| `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
+| `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
+| `explain` | boolean \| object | on in `development`, `local`, `test` | [Query plans](#query-plans-explain) on request; `false` turns it off |
+| `explain.allowedEnvironments` | string[] \| null | `['development', 'local', 'test']` | Where plans may be asked for, as `replay.allowedEnvironments`; `null` everywhere |
 
 ## Payload Structure
 
@@ -52,8 +58,8 @@ interface QueryEntry {
     parameters?: unknown[];     // Query parameters
     duration: number;           // Execution time (ms)
     slow: boolean;              // True if duration > slowThreshold
-    source?: string;            // 'typeorm' or 'prisma'
-    connection?: string;        // TypeORM DataSource name; Prisma has none
+    source?: string;            // 'typeorm', 'prisma' or 'mongodb'
+    connection?: string;        // TypeORM DataSource name; MongoDB database; Prisma has none
     stack?: string;             // Never set by the watcher; for a custom integration
     error?: string;             // When it failed: the message's first line (≤ 500 chars)
   };
@@ -71,7 +77,7 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 - A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
 - A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
 - Each execution is recorded once, whichever of its reports arrive: the broadcast, `logQuerySlow` past `maxQueryExecutionTime`, `logQueryError` on a failure. Drivers report in different orders — better-sqlite3, CockroachDB and sql.js log a slow query before the broadcast; MySQL and SQLite log it as slow before they look at its error, so a slow failure (on MySQL, every timeout) reports slow, error, failed broadcast; PostgreSQL, Oracle, SAP, SQL Server, Spanner and the mobile drivers broadcast first — and the watcher reads each DataSource's reports in its driver's order. Two executions, even of the same SQL with the same parameters run concurrently, are two records, and one never takes the other's failure. TypeORM broadcasts a failure without an execution time, so a failed query's duration is the slow report's when there is one, else 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`. TypeORM 0.3's SQL Server driver broadcasts a failed query as a success and logs its error after an `await`, so there it is recorded as both — every `afterQuery` subscriber sees the same two events; TypeORM 1.x broadcasts success only once the query has succeeded, so upgrading removes it; so is a SAP 0.3 INSERT whose `CURRENT_IDENTITY_VALUE()` follow-up fails. On Expo, which awaits between the broadcast and `logQuerySlow`, a slow query can be recorded twice when another query reports in between.
-- A failed query's entry has `error`: the first line of the error's message, cut at 500 characters (code points), with the error's code first for Prisma. Not the rest: Prisma's validation errors print the rejected call's argument values — a password among them — after the first line. The first line can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
+- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).
@@ -113,8 +119,10 @@ export class UserService {
 
 ### Prisma Integration
 
-At bootstrap the watcher attaches to every provider that is a Prisma client,
-and to `globalThis.prisma` if there is one. On Prisma 6.14 and later, 7 included, the
+At bootstrap the watcher attaches to every provider that is a Prisma client —
+a client built with `$extends` included, through the client it was built from
+([details](../integrations/prisma.md#clients-built-with-extends)) — and to
+`globalThis.prisma` if there is one. On Prisma 6.14 and later, 7 included, the
 client has to be built with query logging, and is then recorded as SQL; on
 Prisma 6.13 and earlier there is nothing to set up, and operations are recorded
 by name.
@@ -149,6 +157,24 @@ A Prisma 6.14+ or 7 client built without query logging records nothing, and
 NestLens says so once at startup with the option to add. See
 [Prisma Integration](../integrations/prisma.md).
 
+### MongoDB Integration
+
+Mongoose and the native driver are recorded from the driver's command
+monitoring, which the client has to be created with:
+
+```typescript
+MongooseModule.forRoot('mongodb://localhost:27017/app', { monitorCommands: true })
+// or
+new MongoClient(uri, { monitorCommands: true })
+```
+
+Every Mongoose connection and `MongoClient` among the providers is then found
+at bootstrap, and each command recorded as its collection, command and shape —
+`users.find({ email: ? })` — with the command document in `parameters` and the
+database in `connection`. A client created without the option is reported, at
+startup and in the watcher's status. Authentication and the driver's own
+heartbeats are never recorded. See [MongoDB Integration](../integrations/mongodb.md).
+
 ### Identifying Slow Queries
 
 ```typescript
@@ -162,6 +188,228 @@ NestLensModule.forRoot({
 
 // Slow queries will be marked with slow: true in the dashboard
 ```
+
+## N+1 Detection
+
+An N+1 is one statement run once per row of something the request already
+read: a list of orders, then a `SELECT` for each order's customer. Each run is
+fast, so none of them is slow; together they are most of the request. The
+watcher finds them as they run, with the rule
+[Sentry](https://docs.sentry.io/product/issues/issue-types/performance-issues/n-one-queries/)
+uses:
+
+- the same statement, compared by its **fingerprint**, run at least
+  `minRepeats` times (default 5) in one request,
+- the runs taking at least `minTotalDuration` milliseconds between them
+  (default 50).
+
+The fingerprint is the statement with its values taken out, so `WHERE id = 1`
+and `WHERE id = 27` are one statement: literals, booleans and every
+placeholder style (`$1`, `?`, `:name`, `@p0`) become `?`; an `IN` list or a
+`VALUES` row of any length becomes one `(?)`, and repeated rows one row;
+comments go, sqlcommenter's included; whitespace is collapsed and the text
+lowercased. Quoted identifiers and `NULL` stay. Transaction statements
+(`BEGIN`, `COMMIT`, `SAVEPOINT`, …) and failed operations are not counted.
+A MongoDB command is counted by the shape it is recorded as, which has no
+values in it already — `products.find({ sku: ? })` — leaving out a cursor's
+`getMore` and a transaction's commit and abort; see
+[MongoDB: N+1 detection](../integrations/mongodb.md#n1-detection).
+Runs side by side count as well as runs one after another: `Promise.all` over
+the rows sends the database the same number of statements, and so does a
+GraphQL resolver per list item.
+
+A request here is any request context: an HTTP request, and a message a
+microservice handler or a WebSocket gateway handled, each of which opens one.
+A context is let go when its entry is recorded or its response is done, so an
+`ignorePaths` route, NestLens's own API or a request a guard turned away is
+counted and then forgotten rather than held until the bound pushes it out.
+
+When a statement crosses the threshold:
+
+- every run of it in that request is tagged `N+1` — the runs recorded before
+  the decision too, as soon as it is made;
+- the request's entry lists it under `payload.nPlusOne` — `{ query, count,
+  duration }`, the fingerprint, how many times it ran and how long the runs
+  took in all — and is tagged `N+1`; so does a `message` or `websocket` entry,
+  whose page has the same callout.
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: {
+      // A local database answers in a millisecond or less: count every repeat.
+      nPlusOne: { minRepeats: 5, minTotalDuration: 0 },
+    },
+  },
+})
+```
+
+The 50 ms default keeps production quiet; on a development machine, where a
+query takes under a millisecond, it is rarely reached. `minTotalDuration: 0`
+reports every statement repeated five times.
+
+On the dashboard, a request with an N+1 opens with a callout naming each
+statement, how many times it ran and for how long, with a link to its runs;
+the Requests and Queries pages have an **N+1 Only** switch, and the `N+1` tag
+filters either. Through the API, `GET requests?nPlusOne=true` and
+`GET queries?nPlusOne=true&requestId=…` — which the MCP tools `get_requests`
+and `get_queries` take as well.
+
+What it costs and what it holds: a fingerprint per query inside a request and
+a map lookup or two. It follows at most 1,000 requests at once, 100 distinct
+statements in each and 20,000 statements and undecided runs in all, and lets
+go of a request when its entry is recorded, after ten minutes, or sooner when
+newer requests need the room. A request it let go of loses its findings, not
+the application's memory.
+
+What it does not see:
+
+- a query outside a request — a job, a scheduled task, a bootstrap seed — has
+  no request to count it against;
+- a Prisma client on Prisma 6's Rust query engine, whose queries arrive
+  outside their request: see
+  [Prisma: requests and N+1 detection](../integrations/prisma.md#requests-and-n1-detection);
+- a request that ran more than 100 distinct statements: the rest of them are
+  not followed.
+
+## Query Plans (EXPLAIN)
+
+A slow query's detail page has an **Explain** button: NestLens asks the
+database that ran the query how it plans it, and shows the answer. The same
+is `GET __nestlens__/api/queries/:id/explain`, and the MCP tool
+`explain_query`. Nothing is planned until someone asks.
+
+```json
+{
+  "data": {
+    "entryId": 42,
+    "database": "postgres",
+    "statement": "SELECT \"user\".\"id\" FROM \"user\" WHERE \"user\".\"email\" = $1",
+    "format": "json",
+    "plan": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Index Scan\", …",
+    "generic": false,
+    "truncated": false
+  }
+}
+```
+
+### What is sent, and what is not
+
+The plan is asked of your own database on your application's own connection,
+so what reaches it is narrow:
+
+- **Only a query NestLens recorded.** The request names an entry by id; it
+  never carries SQL. The statement is the one recorded, and the parameters are
+  the ones recorded with it.
+- **Only one statement that reads.** Before anything is sent, the statement is
+  read as the database reads it — outside quotes, literals and comments — and
+  has to be one `SELECT`, or a `WITH` whose parts only select, with at most a
+  trailing `;`. Refused, with the reason: any other statement; more than one; a
+  data-modifying `WITH`, `SELECT … INTO` and `FOR UPDATE`; a line comment (the
+  statement was recorded on one line, so what followed the comment is inside it
+  now); MySQL's executable `/*! … */`; a backslash inside a quoted part, where
+  Postgres and MySQL disagree about where the quote ends. On Postgres any `;`
+  but one at the end is refused, even inside a literal. Names are read as
+  Postgres reads them — `$` continues a name, and a letter outside ASCII is a
+  letter — so `x$a$` is a name, not a quote opening. Block comments are taken
+  out of what is sent.
+- **One statement, as far as the database is concerned too.** The reading
+  above is the first check, not the only one. On Postgres the plan is sent
+  prepared — in the extended protocol, on the driver's own client — so
+  Postgres itself refuses a second statement ("cannot insert multiple
+  commands into a prepared statement"), whatever the reading missed. TypeORM
+  sends a statement without parameters in the simple protocol, which runs
+  every statement in it; measured on Postgres 17 before this was so, a `COMMIT`
+  and a `DELETE` smuggled after the `EXPLAIN` both ran. Prisma prepares raw
+  statements on its Rust engine; on the client engine (Prisma 7, or 6 with
+  `engineType = "client"`) it sends one without parameters unprepared, so a
+  plan without parameters is refused there (`unprepared-statement`). A MySQL
+  or MariaDB DataSource configured with `multipleStatements` is refused
+  (`several-statements-allowed`); `mysql2` and better-sqlite3 run one
+  statement per call otherwise.
+- **`EXPLAIN`, never `EXPLAIN ANALYZE`.** `EXPLAIN` plans the statement without
+  running it. `ANALYZE` runs it — a SELECT's volatile functions included — so
+  it is not offered; the entry's duration already says how long the run took.
+- **Read-only, and time-limited.** On Postgres inside `BEGIN TRANSACTION READ
+  ONLY` with `SET LOCAL statement_timeout = 5000`, rolled back; on MySQL and
+  MariaDB inside `START TRANSACTION READ ONLY`, rolled back. Everywhere the
+  answer is given up after 5 seconds, and the connection goes back to its pool
+  when the database finishes.
+- **Bounded.** A plan is cut at 100,000 characters (`truncated: true`); a
+  database's refusal is returned as its first line, at most 500 characters,
+  and never with the connection's settings. The plan is not stored.
+- **Behind NestLensGuard**, like every other route, and logged
+  (`Planned query entry 42 on postgres`).
+- **Only from the dashboard's own origin, or from no browser at all.** It is
+  a `GET`, but it runs a statement on your database, so it takes the
+  cross-site checks the routes that change something take: `Sec-Fetch-Site:
+  cross-site` or `same-site` and a foreign `Origin` are refused with `403`
+  ([Cross-Site Requests](../security/access-control.md#cross-site-requests)).
+  `curl`, scripts and `nestlens-mcp` send neither header and pass.
+- **Not recorded.** A plan's own statements — the transaction around it, the
+  `EXPLAIN` — are NestLens's, and are kept out of the Queries tab, slow tags,
+  alerting and N+1 detection. Where a driver reports them outside the call
+  that sent them — Prisma 6's Rust engine, TypeORM on `mysql2` — they are
+  recognised by their text for the second the plan takes, so an application
+  statement with the same text at that moment (a `COMMIT`, a `ROLLBACK`) may be
+  left out in their place.
+- **Two at a time.** A third plan asked for while two are in flight is refused
+  with `429`; each holds a connection of your pool for up to 5 seconds.
+- **Only where the environment allows it.** On in `development`, `local` and
+  `test`. Anywhere else — `production`, `staging` — the route answers `403`
+  naming the environment, until `watchers.query.explain.allowedEnvironments`
+  lists it. The environment is read from the variable
+  `authorization.environmentVariable` names (`NODE_ENV` by default), the gate
+  [request replay](../dashboard/request-replay.md#in-production) has: the
+  dashboard can be allowed in production while what it runs there is not.
+  `false` switches plans off everywhere; the startup line says
+  `query plans on` where they are on.
+
+  ```typescript
+  NestLensModule.forRoot({
+    authorization: { allowedEnvironments: ['production'], canAccess: isAdmin },
+    watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+  })
+  ```
+
+A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
+`several-statements`, `line-comment`, `executable-comment`,
+`backslash-in-quotes`, `unterminated`, `mixed-placeholders`, `not-a-query`,
+`masked-query`, `masked-parameters`, `missing-parameters`,
+`parameters-mismatch`, `unreadable-parameters`, `unknown-connection`,
+`several-prisma-clients`, `unsupported-database`, `unprepared-statement`,
+`several-statements-allowed` — and its message says it in
+a sentence. A database that does not answer with a plan is a `422`.
+
+### Masked parameters
+
+A plan depends on the values: an index that suits a rare email may not suit
+a common status. A parameter masked when it was recorded is not guessed at.
+Postgres 12 and later plan the statement without values, as the generic plan
+it uses when it cannot see them — the statement is prepared and its `EXECUTE`
+explained under `plan_cache_mode = force_generic_plan`, then deallocated — and
+the answer says so (`generic: true` and a `note`). `EXPLAIN (GENERIC_PLAN)`
+is not used: it cannot be sent prepared. On Prisma this is the Rust engine's
+only, as above. Every other database is refused with
+`masked-parameters`, naming the parameter. To plan it with its value, leave
+that field out of the masking terms. A parameter recorded as an object — a
+Buffer, a JSON column — cannot be sent back as it was, and is refused too.
+
+### Per database
+
+| Database | Through | Plan | Read-only | Time limit | Masked parameters | Measured |
+|---|---|---|---|---|---|---|
+| PostgreSQL | TypeORM `postgres`, Prisma `postgresql` | `EXPLAIN (FORMAT JSON)` | `BEGIN TRANSACTION READ ONLY` | `statement_timeout`, 5 s | generic plan from 12 | 14.17 and 17.6: TypeORM with `pg`; Prisma 6.19.3 (Rust engine) and 7.10.1 (`@prisma/adapter-pg`) on 17 |
+| MySQL | TypeORM `mysql`, Prisma `mysql` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` (TypeORM) | 5 s, NestLens's side | refused | 8.4: TypeORM with `mysql2`. Prisma on MySQL against driver-shaped fakes only |
+| MariaDB | TypeORM `mariadb` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` | 5 s, NestLens's side | refused | 11.4: TypeORM with `mysql2` |
+| SQLite | TypeORM `sqlite`, `better-sqlite3`; Prisma `sqlite` | `EXPLAIN QUERY PLAN`, drawn as the sqlite3 shell draws it | not needed: it does not run the statement | 5 s, NestLens's side | refused | TypeORM with better-sqlite3; Prisma 6.19.3 (both engines) and 7.10.1 |
+| SQL Server, Oracle, CockroachDB, others | — | refused, `unsupported-database` | | | | |
+| MongoDB | the query watcher's MongoDB integration | refused, `unsupported-database`: a command has no SQL plan, and MongoDB's `explain` is not run | | | | |
+
+A Prisma query names no client, so with more than one Prisma client recorded
+a Prisma query is refused (`several-prisma-clients`); TypeORM queries name
+their DataSource. Prisma 6.13 and earlier record operation names
+(`User.findMany`), not SQL, and those have no plan.
 
 ### Filtering Noisy Queries
 
@@ -198,11 +446,13 @@ In the NestLens dashboard, query entries appear in the Queries tab showing:
 - Slowest queries
 - Query details with parameters
 - Correlation with HTTP requests
+- The `N+1` tag on each run of an N+1, and an **N+1 Only** switch
 
 ### Filters Available
 
 - **Slow Queries** (`slow`) - Over the watcher's `slowThreshold`
-- **Sources** (`sources`) - `typeorm` or `prisma`
+- **N+1** (`nPlusOne`) - The runs of a statement one request repeated
+- **Sources** (`sources`) - `typeorm`, `prisma` or `mongodb`
 - **Query Types** (`queryTypes`) - What the statement starts with
 - **Duration** (`slower`) - Over 100ms to over 5s
 - **Search** (`search`) - The query text and its parameters
@@ -215,8 +465,10 @@ Use the Query Watcher to identify performance bottlenecks:
 
 ### 1. Find N+1 Query Problems
 
+[N+1 detection](#n1-detection) names them on the request that ran them:
+
 ```typescript
-// BAD: N+1 query problem (visible in dashboard)
+// BAD: N+1 query problem — the request is tagged N+1, and so is each lookup
 async getPostsWithAuthors() {
   const posts = await this.postRepository.find();
   // This causes N additional queries!

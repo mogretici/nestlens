@@ -126,11 +126,14 @@ describe('CommandWatcher', () => {
       const bus = createCommandBus();
       watcher = await createWatcher(mockConfig, bus);
 
+      const original = bus.execute;
+
       // Act
       watcher.onModuleInit();
 
       // Assert
-      expect((watcher as any).originalExecute).toBeDefined();
+      expect(bus.execute).not.toBe(original);
+      expect(watcher.watcherStatus().state).toBe('recording');
     });
 
     it('should not setup interceptors when disabled', async () => {
@@ -139,11 +142,13 @@ describe('CommandWatcher', () => {
       const bus = createCommandBus();
       watcher = await createWatcher(mockConfig, bus);
 
+      const original = bus.execute;
+
       // Act
       watcher.onModuleInit();
 
       // Assert
-      expect((watcher as any).originalExecute).toBeUndefined();
+      expect(bus.execute).toBe(original);
     });
 
     it('should handle command bus without execute method', async () => {
@@ -168,22 +173,19 @@ describe('CommandWatcher', () => {
       ) {}
     }
 
-    it('should collect executing event', async () => {
-      // Arrange
+    it('records one entry per execution, when it settles, and none before', async () => {
+      // An `executing` entry used to be recorded before the command ran, and
+      // was never updated: every command was two entries.
       const bus = createCommandBus();
       watcher = await createWatcher(mockConfig, bus);
       watcher.onModuleInit();
       const command = new CreateUserCommand('John', 'john@example.com');
 
-      // Act
       await bus.execute(command);
 
-      // Assert - "executing" event has no duration (undefined or 0)
-      const executingCall = mockCollector.collect.mock.calls.find(
-        (c) => (c[1] as any).status === 'executing',
-      );
-      expect(executingCall).toBeDefined();
-      expect((executingCall![1] as any).name).toBe('CreateUserCommand');
+      const statuses = mockCollector.collect.mock.calls.map((c) => (c[1] as any).status);
+      expect(statuses).toEqual(['completed']);
+      expect((mockCollector.collect.mock.calls[0]![1] as any).name).toBe('CreateUserCommand');
     });
 
     it('should collect completed event', async () => {
@@ -740,10 +742,9 @@ describe('CommandWatcher', () => {
   // ============================================================================
 
   describe('Command Tracking', () => {
-    it('reports a command while it is still running', async () => {
-      // The watcher used to keep a map of commands in flight that nothing ever
-      // read — the durations come from closure variables. What a reader can
-      // actually see is the entry, so that is what this checks.
+    it('records a command once it settles, and nothing while it runs', async () => {
+      // One entry per execution: the `executing` entry recorded before the
+      // command ran was never updated, and doubled the volume.
       let resolveExecute: (value?: unknown) => void;
       const bus = createCommandBus({
         execute: vi.fn().mockImplementation(
@@ -758,10 +759,7 @@ describe('CommandWatcher', () => {
 
       const executePromise = bus.execute({});
 
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'command',
-        expect.objectContaining({ status: 'executing' }),
-      );
+      expect(mockCollector.collect).not.toHaveBeenCalled();
 
       resolveExecute!();
       await executePromise;

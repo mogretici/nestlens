@@ -21,12 +21,12 @@ Watchers are specialized services that hook into different parts of your applica
 
 ## Available Watchers
 
-NestLens provides 19 different watchers to cover various aspects of your application:
+NestLens provides 21 different watchers to cover various aspects of your application:
 
 | Watcher | Type | Default | Description |
 |---------|------|---------|-------------|
 | [Request](./request) | `request` | Enabled | Tracks HTTP requests and responses |
-| [Query](./query) | `query` | Enabled | Monitors database queries (TypeORM, Prisma) |
+| [Query](./query) | `query` | Enabled | Monitors database queries (TypeORM, Prisma, MongoDB) |
 | [Exception](./exception) | `exception` | Enabled | Captures unhandled exceptions and errors |
 | [Log](./log) | `log` | Enabled | Collects application logs |
 | [Cache](./cache) | `cache` | Disabled | Tracks cache operations (get, set, delete) |
@@ -39,11 +39,13 @@ NestLens provides 19 different watchers to cover various aspects of your applica
 | [Model](./model) | `model` | Disabled | Monitors ORM model operations (CRUD) |
 | [Notification](./notification) | `notification` | Disabled | Tracks notification delivery |
 | [View](./view) | `view` | Disabled | Monitors template rendering |
-| [Command](./command) | `command` | Disabled | Tracks CQRS command execution |
+| [Command](./command) | `command` | Disabled | Tracks CQRS commands, queries and events |
 | [Gate](./gate) | `gate` | Disabled | Monitors authorization checks |
 | [Batch](./batch) | `batch` | Disabled | Tracks batch/bulk operations |
 | [Dump](./dump) | `dump` | Disabled | Monitors database dumps and imports |
 | [GraphQL](./graphql) | `graphql` | Disabled | Tracks GraphQL operations and subscriptions |
+| [Message](./message) | `message` | Disabled | Tracks microservice messages on every transport |
+| [WebSocket](./websocket) | `websocket` | Disabled | Tracks WebSocket gateway messages |
 
 ## Default Enabled vs Disabled Watchers
 
@@ -56,7 +58,7 @@ The following watchers are enabled by default because they provide essential mon
 - **Exception** - Error tracking
 - **Log** - Application logging
 
-### Disabled by Default (15 watchers)
+### Disabled by Default (17 watchers)
 
 Most watchers are disabled by default to avoid overhead and because they require specific integrations or services:
 
@@ -146,7 +148,7 @@ There are three places to read it:
 
   ```text
   WARN [NestLens] 2 enabled watchers are recording nothing, so their tabs stay empty:
-    watchers.log: NestLensLogger is not the application logger and nothing has called it: app.useLogger(app.get(NestLensLogger)) installs it. Fix: https://nestlens-docs.vercel.app/docs/watchers/log#using-nestlens-logger
+    watchers.log: The application logs through Nest's own console logger, which NestLens does not replace on its own: app.useLogger(app.get(NestLensLogger)) prints the same lines and records them. Fix: https://nestlens-docs.vercel.app/docs/watchers/log#using-nestlens-logger
     watchers.redis: No Redis client is provided under NESTLENS_REDIS_CLIENT. Fix: https://nestlens-docs.vercel.app/docs/watchers/redis#provide-redis-client-to-nestlens
   Switch off one you do not use with `watchers.<name>: false`. GET /nestlens/__nestlens__/api/watchers reports every watcher as it is now.
   ```
@@ -157,6 +159,22 @@ There are three places to read it:
   makes during `onApplicationBootstrap`, such as a queue registered there, may
   not be in it: Nest does not promise an order between modules' bootstrap
   hooks. A call made later is not. With `enabled: false` nothing is printed.
+
+  A Redis client and a BullMQ queue's `QueueEvents` are usually still making
+  their first connection when bootstrap ends, which is not a fault. So when one
+  is, the warning waits — after bootstrap, never holding it or `app.listen()`,
+  at most two seconds — for it to connect or fail, and a Redis that was down at
+  boot is in it; one still connecting after two seconds is listed as not
+  having connected. After that, a Redis or job watcher that starts recording
+  nothing because its connection was lost says so once, and once more when it
+  records again:
+
+  ```text
+  WARN [NestLens] watchers.redis is recording nothing now: The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (reconnecting): its commands wait until it connects. Fix: …
+  LOG  [NestLens] watchers.redis is recording again.
+  ```
+
+  Neither names the server's address.
 - **`GET /nestlens/__nestlens__/api/watchers`** answers every watcher as it is
   now, behind the same access control as the rest of the API, and AI agents
   reach it through the [MCP server](../integrations/mcp.md) as
@@ -185,23 +203,25 @@ added to the request path.
 | --- | --- | --- |
 | Request | It is switched on: it is a global interceptor. | — |
 | Exception | No global filter of the application's that takes every exception is tried before it. | `waiting`: a `@Catch()`, `@Catch(Error)` or `@Catch(Object)` filter registered after it — `app.useGlobalFilters()` before the application starts, or `APP_FILTER` in a module imported after `NestLensModule` — takes them first. |
-| Query | A TypeORM `DataSource` or a Prisma client was among the providers at bootstrap: a client of Prisma 6.13 or earlier through its `$use` middleware, with or without logging; from 6.14 on, one built with a query log option. | `waiting`: none was; every Prisma client from 6.14 on was built without query logging; or each is recorded by another application in the same process, until that application closes and this one takes it over. A client made with `$extends` is not found: it has neither `$on` nor `$use`. |
-| Log | `NestLensLogger` is the application logger (`app.useLogger(app.get(NestLensLogger))`), or something has called it. | `waiting` |
+| Query | A TypeORM `DataSource`, a Prisma client or a MongoDB client was among the providers at bootstrap: a client of Prisma 6.13 or earlier through its `$use` middleware, with or without logging; from 6.14 on, one built with a query log option, a client made with `$extends` through the client it extends; a `MongoClient` or Mongoose connection created with `monitorCommands: true`. | `waiting`: none was; every Prisma client from 6.14 on was built without query logging; every MongoDB client was created without `monitorCommands`, or a Mongoose connection had not been opened; or each is recorded by another application in the same process, until that application closes and this one takes it over. A MongoDB client without `monitorCommands` beside one that records is named in the `recording` reason. |
+| Log | `NestLensLogger` is the application logger (`app.useLogger(app.get(NestLensLogger))`); the application's own logger is wrapped — when the application initialises, or by `wrap()`; `pinoHooks()` or `winstonTransport()` was handed out; or something has called `NestLensLogger`. | `waiting`: the application prints with Nest's own console logger or `@nestjs/testing`'s, which are not wrapped; logs nothing (`logger: false`); or installed a logger after the application initialised. |
 | Cache | A cache manager under `CACHE_MANAGER` was wrapped. | `waiting` |
 | Event | An emitter under `NESTLENS_EVENT_EMITTER` was wrapped. | `waiting` |
 | Job | `setupQueue()`, `setupBullMQQueue()` or `setupQueueWithEvents()` has registered a queue. | `waiting`, also while `setupBullMQQueue()` waits for its Redis connection. |
 | Schedule | `ScheduleModule.forRoot()` from `@nestjs/schedule` is imported. | `waiting` |
 | Mail | A mailer under `NESTLENS_MAILER_SERVICE` was wrapped, or `setupMailer()` was called. | `waiting` |
-| HTTP Client | An axios instance or `HttpService` under `NESTLENS_HTTP_CLIENT` was wrapped, or `setupInterceptors()` was called. | `waiting` |
+| HTTP Client | It is switched on: it subscribes to Node's diagnostics channels for `fetch` and `node:http(s)`. With `diagnosticsChannels: false`, an axios instance or `HttpService` under `NESTLENS_HTTP_CLIENT` was wrapped, or `setupInterceptors()` was called. | `waiting`, only with `diagnosticsChannels: false`. |
 | Redis | A client under `NESTLENS_REDIS_CLIENT` had a command it records. | `waiting` |
 | Model | An entity subscriber under `NESTLENS_MODEL_SUBSCRIBER` was wrapped, or `setupPrismaClient()` was called. | `waiting` |
 | Notification | A service under `NESTLENS_NOTIFICATION_SERVICE` had a send method. | `waiting` |
 | View | An engine under `NESTLENS_VIEW_ENGINE` had `render()`. | `waiting` |
-| Command | A `CommandBus` under `NESTLENS_COMMAND_BUS` had `execute()`. | `waiting` |
+| Command | A `CommandBus`, `QueryBus` or `EventBus` of `@nestjs/cqrs` was found and wrapped, or a bus under `NESTLENS_COMMAND_BUS` had `execute()`. | `waiting` |
 | Gate | A service under `NESTLENS_GATE_SERVICE` was wrapped, or `trackCheck()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | Batch | A processor under `NESTLENS_BATCH_PROCESSOR` was wrapped, or `trackBatch()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | Dump | A service under `NESTLENS_DUMP_SERVICE` was wrapped, or `trackDump()` was called. | `manual`; `waiting` if what was handed over has nothing to wrap. |
 | GraphQL | Its plugin is registered: an Apollo server started with it, Mercurius accepted its hooks, or `getPlugin()` handed it out to be [wired by hand](./graphql.md#manual-wiring). | `waiting`: no server package, or a plugin no server has taken. |
+| Message | A controller has a `@MessagePattern` or `@EventPattern` handler, which it is bound to. | `waiting`: there is none. |
+| WebSocket | A `@WebSocketGateway` provider has a `@SubscribeMessage` handler, which it is bound to. | `waiting`: there is none. |
 
 ## Watcher Configuration Patterns
 
@@ -298,7 +318,7 @@ do nothing and it installs nothing.
 
 ## Request Correlation
 
-Watchers automatically correlate entries with HTTP requests when possible. Each request is assigned a unique ID that propagates through related operations:
+Watchers automatically correlate entries with HTTP requests when possible. Each request — and each message a microservice handler or a WebSocket gateway receives — is assigned a unique ID that propagates through related operations:
 
 ```typescript
 // Request generates ID: abc-123

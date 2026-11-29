@@ -37,6 +37,8 @@ const BAR_COLOURS: Record<string, string> = {
   gate: 'bg-amber-500',
   dump: 'bg-emerald-500',
   event: 'bg-sky-500',
+  message: 'bg-sky-700',
+  websocket: 'bg-zinc-500',
 };
 
 /** One row of the waterfall. */

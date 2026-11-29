@@ -40,7 +40,7 @@
         },
         {
           "name": "NESTLENS_MCP_ALLOW_WRITE",
-          "description": "Enable the tools that change data: clear, prune, pause, resolve, tags.",
+          "description": "Enable the tools that change data: clear, prune, pause, resolve, tags, replay.",
           "format": "boolean",
           "default": "false",
           "choices": [

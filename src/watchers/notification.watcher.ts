@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { NotificationEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 type NotificationMethod = (...args: unknown[]) => unknown;
 
@@ -29,7 +23,7 @@ export const NESTLENS_NOTIFICATION_SERVICE = Symbol('NESTLENS_NOTIFICATION_SERVI
  */
 @Injectable()
 export class NotificationWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(NotificationWatcher.name);
+  private readonly logger = new InternalLogger(NotificationWatcher.name);
   private readonly config: NotificationWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: NotificationWatcher[] = [];

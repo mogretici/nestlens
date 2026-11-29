@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
 import { MethodOutcome, wrapMethodPreservingShape } from './wrap-method';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The cache-manager surface this watcher touches. Every method is optional
@@ -41,7 +35,7 @@ try {
 
 @Injectable()
 export class CacheWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(CacheWatcher.name);
+  private readonly logger = new InternalLogger(CacheWatcher.name);
   private readonly config: CacheWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: CacheWatcher[] = [];

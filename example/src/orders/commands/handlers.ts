@@ -1,4 +1,5 @@
-import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
+import { CommandHandler, EventBus, ICommandHandler } from '@nestjs/cqrs';
+import { OrderShippedEvent } from '../events/order-shipped.event';
 import type { Order } from '../order.entity';
 import { OrdersService } from '../orders.service';
 import {
@@ -18,10 +19,15 @@ export class PlaceOrderHandler implements ICommandHandler<PlaceOrderCommand> {
 
 @CommandHandler(ShipOrderCommand)
 export class ShipOrderHandler implements ICommandHandler<ShipOrderCommand> {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly events: EventBus,
+  ) {}
 
-  execute({ orderId }: ShipOrderCommand): Promise<Order> {
-    return this.orders.changeStatus(orderId, 'pending', 'shipped');
+  async execute({ orderId }: ShipOrderCommand): Promise<Order> {
+    const order = await this.orders.changeStatus(orderId, 'pending', 'shipped');
+    this.events.publish(new OrderShippedEvent(order.id));
+    return order;
   }
 }
 

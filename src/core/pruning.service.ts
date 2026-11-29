@@ -1,13 +1,14 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
+import { InternalLogger } from './internal-logger';
 
 const DEFAULT_INTERVAL_MINUTES = 60;
 const DEFAULT_MAX_AGE_HOURS = 24;
 
 @Injectable()
 export class PruningService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(PruningService.name);
+  private readonly logger = new InternalLogger(PruningService.name);
   private intervalId: NodeJS.Timeout | null = null;
   /** Options already complained about, so a poll does not repeat the warning. */
   private readonly warned = new Set<string>();

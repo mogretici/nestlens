@@ -49,8 +49,9 @@ docs/docs/api-reference/
 *.tgz
 
 # Local tool caches
-.claude/cache/
-.claude/tsc-cache/
+# Local Claude Code state: personal settings, caches and agent worktrees.
+# The project's plugin lives in .claude-plugin/ and plugins/.
+.claude/
 .tldr/
 .tldrignore
 

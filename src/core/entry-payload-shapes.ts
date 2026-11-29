@@ -1,4 +1,4 @@
-import { Entry, EntryType } from '../types';
+import { Entry, EntryType, TraceCorrelation } from '../types';
 
 /**
  * What a payload key NestLens defines holds, and so how a masking term treats it.
@@ -15,6 +15,10 @@ import { Entry, EntryType } from '../types';
  * - `user`: the authenticated user, as NestLens recorded it. Masked as
  *   `content`, and by `sensitiveUserFields` as well — the key and every key
  *   under it.
+ * - `headers`: a set of HTTP headers, as a request, a response, an outgoing
+ *   call, a GraphQL operation or a message carried them. Masked as `content`,
+ *   and each header by `sensitiveHeaders` as well — the one place those terms
+ *   apply, so a header is masked the same way in every entry that records it.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
  *   describes each item. Its exact name masks it whole; a term its name only
@@ -25,7 +29,7 @@ import { Entry, EntryType } from '../types';
  * query string masked, and an object found where a string was expected is
  * masked as data.
  */
-export type FieldRule = 'owned' | 'content' | 'user' | PayloadShape;
+export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | PayloadShape;
 
 /** A payload's keys, each with what it holds. A key not listed is data. */
 export interface PayloadShape {
@@ -38,6 +42,7 @@ type RuleFor<V> =
   | 'owned'
   | 'content'
   | 'user'
+  | 'headers'
   | (NonNullable<Element<V>> extends object ? ShapeOf<NonNullable<Element<V>>> : never);
 
 /**
@@ -63,14 +68,25 @@ type PayloadOf<T extends EntryType> = Extract<Entry, { type: T }>['payload'];
  * only under a term that is that name; everything else is matched by
  * substring, as before.
  */
+/**
+ * The trace the collector reads off the active span, on every entry type: ids
+ * and a flag NestLens writes, which the dashboard links to and filters by.
+ */
+const TRACE_FIELDS = {
+  traceId: 'owned',
+  spanId: 'owned',
+  traceSampled: 'owned',
+} as const satisfies ShapeOf<TraceCorrelation>;
+
 export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadOf<T>> } = {
   request: {
+    ...TRACE_FIELDS,
     method: 'owned',
     url: 'owned',
     path: 'owned',
     query: 'content',
     params: 'content',
-    headers: 'content',
+    headers: 'headers',
     body: 'content',
     // The caller's address and client, as it reported them: personal data a
     // reader may have named to hide.
@@ -78,7 +94,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     userAgent: 'content',
     statusCode: 'owned',
     responseBody: 'content',
-    responseHeaders: 'content',
+    responseHeaders: 'headers',
     duration: 'owned',
     memory: 'owned',
     controllerAction: 'owned',
@@ -88,8 +104,14 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     session: 'content',
     tags: 'owned',
     isGraphQL: 'owned',
+    failed: 'owned',
+    // NestLens's own finding: a statement with every value taken out.
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
+    // NestLens's own link: the id of the entry a replay was sent from.
+    replayOf: 'owned',
   },
   query: {
+    ...TRACE_FIELDS,
     query: 'owned',
     parameters: 'content',
     duration: 'owned',
@@ -100,14 +122,18 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     stack: 'owned',
   },
   exception: {
+    ...TRACE_FIELDS,
     name: 'owned',
     message: 'owned',
     stack: 'owned',
     code: 'owned',
     context: 'owned',
+    cause: { name: 'owned', message: 'owned', stack: 'owned' },
     request: { method: 'owned', url: 'owned', body: 'content' },
+    origin: { type: 'owned', pattern: 'owned', transport: 'owned', data: 'content' },
   },
   log: {
+    ...TRACE_FIELDS,
     level: 'owned',
     message: 'owned',
     context: 'owned',
@@ -115,6 +141,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     metadata: 'content',
   },
   cache: {
+    ...TRACE_FIELDS,
     operation: 'owned',
     key: 'owned',
     hit: 'owned',
@@ -123,12 +150,14 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
   },
   event: {
+    ...TRACE_FIELDS,
     name: 'owned',
     payload: 'content',
     listeners: 'owned',
     duration: 'owned',
   },
   job: {
+    ...TRACE_FIELDS,
     name: 'owned',
     queue: 'owned',
     data: 'content',
@@ -139,6 +168,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     result: 'content',
   },
   schedule: {
+    ...TRACE_FIELDS,
     name: 'owned',
     cron: 'owned',
     interval: 'owned',
@@ -149,6 +179,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     nextRun: 'owned',
   },
   mail: {
+    ...TRACE_FIELDS,
     to: 'content',
     cc: 'content',
     bcc: 'content',
@@ -161,19 +192,21 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
   },
   'http-client': {
+    ...TRACE_FIELDS,
     method: 'owned',
     url: 'owned',
     hostname: 'owned',
     path: 'owned',
-    requestHeaders: 'content',
+    requestHeaders: 'headers',
     requestBody: 'content',
     statusCode: 'owned',
-    responseHeaders: 'content',
+    responseHeaders: 'headers',
     responseBody: 'content',
     duration: 'owned',
     error: 'content',
   },
   redis: {
+    ...TRACE_FIELDS,
     command: 'owned',
     args: 'content',
     duration: 'owned',
@@ -183,6 +216,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   model: {
+    ...TRACE_FIELDS,
     action: 'owned',
     entity: 'owned',
     source: 'owned',
@@ -193,6 +227,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   notification: {
+    ...TRACE_FIELDS,
     type: 'owned',
     recipient: 'content',
     title: 'content',
@@ -203,6 +238,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   view: {
+    ...TRACE_FIELDS,
     template: 'owned',
     format: 'owned',
     duration: 'owned',
@@ -214,7 +250,9 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   command: {
+    ...TRACE_FIELDS,
     name: 'owned',
+    kind: 'owned',
     handler: 'owned',
     status: 'owned',
     duration: 'owned',
@@ -224,6 +262,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     metadata: 'content',
   },
   gate: {
+    ...TRACE_FIELDS,
     gate: 'owned',
     action: 'owned',
     subject: 'owned',
@@ -234,6 +273,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     context: 'content',
   },
   batch: {
+    ...TRACE_FIELDS,
     name: 'owned',
     operation: 'owned',
     totalItems: 'owned',
@@ -246,6 +286,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     memory: 'owned',
   },
   dump: {
+    ...TRACE_FIELDS,
     operation: 'owned',
     format: 'owned',
     source: 'content',
@@ -259,6 +300,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   graphql: {
+    ...TRACE_FIELDS,
     operationName: 'owned',
     operationType: 'owned',
     query: 'owned',
@@ -285,7 +327,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     potentialN1: { field: 'owned', parentType: 'owned', count: 'owned', suggestion: 'owned' },
     ip: 'content',
     userAgent: 'content',
-    headers: 'content',
+    headers: 'headers',
     user: 'user',
     tags: 'owned',
     batchIndex: 'owned',
@@ -303,5 +345,54 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
       startOffset: 'owned',
       duration: 'owned',
     },
+  },
+  message: {
+    ...TRACE_FIELDS,
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
+    transport: 'owned',
+    pattern: 'owned',
+    kind: 'owned',
+    handler: 'owned',
+    data: 'content',
+    response: 'content',
+    status: 'owned',
+    error: 'content',
+    duration: 'owned',
+    // Where the transport delivered it from. The key and the headers are what
+    // the producer put there; the peer's address is personal data, as a
+    // request's `ip` is.
+    context: {
+      topic: 'owned',
+      partition: 'owned',
+      offset: 'owned',
+      key: 'content',
+      subject: 'owned',
+      channel: 'owned',
+      exchange: 'owned',
+      routingKey: 'owned',
+      redelivered: 'owned',
+      qos: 'owned',
+      retain: 'owned',
+      service: 'owned',
+      method: 'owned',
+      headers: 'headers',
+      remoteAddress: 'content',
+    },
+  },
+  websocket: {
+    ...TRACE_FIELDS,
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
+    event: 'owned',
+    gateway: 'owned',
+    handler: 'owned',
+    adapter: 'owned',
+    namespace: 'owned',
+    clientId: 'owned',
+    ip: 'content',
+    data: 'content',
+    response: 'content',
+    status: 'owned',
+    error: 'content',
+    duration: 'owned',
   },
 };

@@ -8,6 +8,9 @@ import {
   StorageStats,
   CheckNewResponse,
   WatcherStatusReport,
+  ReplayDraft,
+  ReplayResult,
+  ReplayStatus,
 } from './types';
 import { nestlensUrl } from './basePath';
 
@@ -40,6 +43,36 @@ async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> 
     throw new Error(`API error: ${response.status}`);
   }
   return response.json();
+}
+
+/** A recorded query's plan, as `GET queries/:id/explain` answers it. */
+export interface QueryPlan {
+  entryId?: number;
+  database: 'postgres' | 'mysql' | 'mariadb' | 'sqlite';
+  statement: string;
+  format: 'json' | 'text';
+  plan: string;
+  generic: boolean;
+  truncated: boolean;
+  note?: string;
+}
+
+/**
+ * Asks the database for a recorded query's plan.
+ *
+ * A refusal is an answer, not a failure: the API says why — not a SELECT,
+ * masked parameters, off in production — and the reader needs those words.
+ */
+export async function explainQuery(
+  id: number,
+): Promise<{ ok: true; result: QueryPlan } | { ok: false; message: string }> {
+  const response = await fetch(`${API_BASE}/queries/${id}/explain`);
+  const body = (await response.json().catch(() => undefined)) as
+    | { data?: QueryPlan; error?: { message?: string } }
+    | undefined;
+
+  if (response.ok && body?.data) return { ok: true, result: body.data };
+  return { ok: false, message: body?.error?.message ?? `API error: ${response.status}` };
 }
 
 export async function getEntry(id: number): Promise<ApiResponse<Entry>> {
@@ -135,6 +168,7 @@ export interface CursorFilters {
   // Command
   commandStatuses?: string[];
   commandNames?: string[];
+  commandKinds?: string[];
   // Gate
   gateNames?: string[];
   gateResults?: string[];
@@ -150,7 +184,21 @@ export interface CursorFilters {
   operationNames?: string[];
   hasErrors?: boolean;
   hasN1?: boolean;
+  /** Requests and queries tagged N+1 by the query watcher. */
+  nPlusOne?: boolean;
+  // Message
+  messageStatuses?: string[];
+  messageTransports?: string[];
+  messagePatterns?: string[];
+  // WebSocket
+  websocketStatuses?: string[];
+  websocketEvents?: string[];
+  gateways?: string[];
   // Common
+  /** Everything one request produced. */
+  requestId?: string;
+  /** Everything recorded inside one OpenTelemetry trace. */
+  traceId?: string;
   tags?: string[];
   search?: string;
   /** ISO 8601 instant; only entries recorded at or after it. */
@@ -223,6 +271,7 @@ export async function getEntriesWithCursor(params: {
     // Command filters
     if (f.commandStatuses && f.commandStatuses.length > 0) searchParams.set('commandStatuses', f.commandStatuses.join(','));
     if (f.commandNames && f.commandNames.length > 0) searchParams.set('commandNames', f.commandNames.join(','));
+    if (f.commandKinds && f.commandKinds.length > 0) searchParams.set('commandKinds', f.commandKinds.join(','));
     // Gate filters
     if (f.gateNames && f.gateNames.length > 0) searchParams.set('gateNames', f.gateNames.join(','));
     if (f.gateResults && f.gateResults.length > 0) searchParams.set('gateResults', f.gateResults.join(','));
@@ -238,7 +287,18 @@ export async function getEntriesWithCursor(params: {
     if (f.operationNames && f.operationNames.length > 0) searchParams.set('operationNames', f.operationNames.join(','));
     if (f.hasErrors !== undefined) searchParams.set('hasErrors', f.hasErrors.toString());
     if (f.hasN1 !== undefined) searchParams.set('hasN1', f.hasN1.toString());
+    if (f.nPlusOne !== undefined) searchParams.set('nPlusOne', f.nPlusOne.toString());
+    // Message filters
+    if (f.messageStatuses && f.messageStatuses.length > 0) searchParams.set('messageStatuses', f.messageStatuses.join(','));
+    if (f.messageTransports && f.messageTransports.length > 0) searchParams.set('messageTransports', f.messageTransports.join(','));
+    if (f.messagePatterns && f.messagePatterns.length > 0) searchParams.set('messagePatterns', f.messagePatterns.join(','));
+    // WebSocket filters
+    if (f.websocketStatuses && f.websocketStatuses.length > 0) searchParams.set('websocketStatuses', f.websocketStatuses.join(','));
+    if (f.websocketEvents && f.websocketEvents.length > 0) searchParams.set('websocketEvents', f.websocketEvents.join(','));
+    if (f.gateways && f.gateways.length > 0) searchParams.set('gateways', f.gateways.join(','));
     // Common filters
+    if (f.requestId) searchParams.set('requestId', f.requestId);
+    if (f.traceId) searchParams.set('traceId', f.traceId);
     if (f.tags && f.tags.length > 0) searchParams.set('tags', f.tags.join(','));
     if (f.search) searchParams.set('search', f.search);
     if (f.from) searchParams.set('from', f.from);
@@ -395,4 +455,54 @@ export async function getRecordingStatus(): Promise<ApiResponse<RecordingStatus>
 
 export async function getWatcherStatus(): Promise<ApiResponse<WatcherStatusReport[]>> {
   return fetchApi('/watchers');
+}
+
+// ==================== Request replay ====================
+
+/**
+ * A replay the API refused or could not complete, with its own sentence.
+ *
+ * The refusals here are the reader's to act on — a masked value still in the
+ * draft, a path that is not one of this application's, replay switched off —
+ * so the message the API wrote is kept rather than reduced to a status.
+ */
+export class ReplayRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ReplayRefusedError';
+  }
+}
+
+export async function getReplayStatus(): Promise<ApiResponse<ReplayStatus>> {
+  return fetchApi('/replay/status');
+}
+
+/**
+ * Sends a replay. JSON, always: the endpoint refuses any other content type,
+ * which is what keeps a page on another site from sending one.
+ */
+export async function replayRequest(draft: ReplayDraft): Promise<ReplayResult> {
+  const response = await fetch(`${API_BASE}/replay`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(draft),
+  });
+
+  const body = (await response.json().catch(() => undefined)) as
+    | { data?: ReplayResult | null; error?: { code?: string; message?: string } }
+    | undefined;
+
+  if (!response.ok || !body?.data) {
+    throw new ReplayRefusedError(
+      response.status,
+      body?.error?.code,
+      body?.error?.message ?? `API error: ${response.status}`,
+    );
+  }
+
+  return body.data;
 }

@@ -40,7 +40,10 @@ const isFailure = (entry: Entry): boolean => {
     case 'graphql':
       return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
     case 'request':
-      return (entry.payload.statusCode ?? 0) >= 500;
+      // A request whose handler threw is a failure however the application's
+      // own exception filter answered it — a catch-all filter can turn any
+      // exception into a 4xx, and is ahead of NestLens's exception watcher.
+      return entry.payload.failed === true || (entry.payload.statusCode ?? 0) >= 500;
     case 'job':
     case 'schedule':
       return entry.payload.status === 'failed';

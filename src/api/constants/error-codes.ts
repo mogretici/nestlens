@@ -27,6 +27,16 @@ export enum ErrorCode {
   // Configuration errors
   CONFIG_ERROR = 'ERR_CONFIG',
   DISABLED = 'ERR_DISABLED',
+
+  // A query plan the database did not give
+  EXPLAIN_FAILED = 'ERR_EXPLAIN_FAILED',
+  // Request replay
+  REPLAY_DISABLED = 'ERR_REPLAY_DISABLED',
+  REPLAY_UNRESOLVED = 'ERR_REPLAY_UNRESOLVED',
+  REPLAY_UNAVAILABLE = 'ERR_REPLAY_UNAVAILABLE',
+  REPLAY_FAILED = 'ERR_REPLAY_FAILED',
+  REPLAY_TIMEOUT = 'ERR_REPLAY_TIMEOUT',
+  UNSUPPORTED_MEDIA_TYPE = 'ERR_UNSUPPORTED_MEDIA_TYPE',
 }
 
 /**
@@ -46,6 +56,13 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   [ErrorCode.STORAGE_TIMEOUT]: 'Storage operation timed out',
   [ErrorCode.CONFIG_ERROR]: 'Configuration error',
   [ErrorCode.DISABLED]: 'NestLens is disabled',
+  [ErrorCode.EXPLAIN_FAILED]: 'The database did not give a plan',
+  [ErrorCode.REPLAY_DISABLED]: 'Request replay is off',
+  [ErrorCode.REPLAY_UNRESOLVED]: 'The request still holds masked values',
+  [ErrorCode.REPLAY_UNAVAILABLE]: 'The application cannot take a replayed request',
+  [ErrorCode.REPLAY_FAILED]: 'The replayed request failed before it was answered',
+  [ErrorCode.REPLAY_TIMEOUT]: 'The replayed request was not answered in time',
+  [ErrorCode.UNSUPPORTED_MEDIA_TYPE]: 'Unsupported media type',
 };
 
 /**
@@ -65,4 +82,11 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.STORAGE_TIMEOUT]: 504,
   [ErrorCode.CONFIG_ERROR]: 500,
   [ErrorCode.DISABLED]: 503,
+  [ErrorCode.EXPLAIN_FAILED]: 422,
+  [ErrorCode.REPLAY_DISABLED]: 403,
+  [ErrorCode.REPLAY_UNRESOLVED]: 422,
+  [ErrorCode.REPLAY_UNAVAILABLE]: 503,
+  [ErrorCode.REPLAY_FAILED]: 502,
+  [ErrorCode.REPLAY_TIMEOUT]: 504,
+  [ErrorCode.UNSUPPORTED_MEDIA_TYPE]: 415,
 };

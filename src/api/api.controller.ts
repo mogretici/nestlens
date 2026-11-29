@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Inject,
+  Optional,
   Param,
   ParseIntPipe,
   Patch,
@@ -22,6 +23,10 @@ import { CollectorService } from '@/core';
 import { NestLensConfig, NESTLENS_API_PREFIX, NESTLENS_CONFIG } from '@/nestlens.config';
 import { EntryType, CursorPaginatedResponse, CursorPaginationParams, Entry } from '@/types';
 import { NestLensGuard } from './api.guard';
+import { SameOriginGuard } from './same-origin.guard';
+import { SameOriginReadGuard } from './same-origin-read.guard';
+import { ErrorCode } from './constants/error-codes';
+import { ExplainError, QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import {
   CheckNewQueryDto,
   CursorQueryDto,
@@ -35,13 +40,19 @@ import {
   PageQueryDto,
   PauseRecordingDto,
   QueriesQueryDto,
+  RequestsQueryDto,
 } from './dto';
 import { NestLensApiExceptionFilter } from '@/api/filters';
 import { NestLensApiResponseInterceptor } from '@/api/interceptors';
 import { NestLensApiException } from '@/api/exceptions';
 import { NestLensTool, NestLensToolManifest, buildToolManifest } from './tools';
+import { traceLinkFor, traceUrlTemplate } from '@/core/trace-context';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
+import { ReplayController } from './replay.controller';
+
+/** The entry types whose watcher opens a request context: the rest are recorded inside one. */
+const CONTEXT_OWNERS: ReadonlySet<EntryType> = new Set(['request', 'message', 'websocket']);
 
 /**
  * Every handler here takes an unused `@Res() _res` parameter. It is not a
@@ -55,7 +66,7 @@ import { WatcherStatusController } from './watcher-status.controller';
  * envelope shape lives in one place — the interceptor.
  */
 @Controller(`${NESTLENS_API_PREFIX}/api`)
-@UseGuards(NestLensGuard)
+@UseGuards(NestLensGuard, SameOriginGuard)
 @UseFilters(NestLensApiExceptionFilter)
 @UseInterceptors(NestLensApiResponseInterceptor)
 @UsePipes(new NestLensValidationPipe())
@@ -67,6 +78,7 @@ export class NestLensApiController {
     private readonly config: NestLensConfig,
     private readonly pruningService: PruningService,
     private readonly collectorService: CollectorService,
+    @Optional() private readonly queryExplain?: QueryExplainService,
   ) {}
 
   /**
@@ -79,7 +91,12 @@ export class NestLensApiController {
   @Get('tools')
   async getTools(@Res() _res?: unknown): Promise<{ data: NestLensToolManifest }> {
     return {
-      data: buildToolManifest([NestLensApiController, TagController, WatcherStatusController]),
+      data: buildToolManifest([
+        NestLensApiController,
+        TagController,
+        WatcherStatusController,
+        ReplayController,
+      ]),
     };
   }
 
@@ -147,7 +164,7 @@ export class NestLensApiController {
    */
   @NestLensTool({
     description:
-      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), graphql (operationTypes, operationNames, hasErrors, hasN1), and so on. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
+      "List recorded entries with every filter NestLens has, paged by sequence number. Set `type` first, then use that type's filters: logs (levels, contexts), queries (slow, queryTypes, sources), requests (methods, paths, statuses, controllers, hostnames, ips), exceptions (names, resolved), jobs (jobStatuses, jobNames, queues), commands (commandKinds — command, query or event — commandStatuses, commandNames), graphql (operationTypes, operationNames, hasErrors, hasN1), message (messageStatuses, messageTransports, messagePatterns), websocket (websocketStatuses, websocketEvents, gateways), and so on. `traceId` takes an OpenTelemetry trace id and, without `type`, returns every entry recorded in that trace. `search` matches the entry's text. To get the next page pass the last entry's sequence as `beforeSequence` (older) or `afterSequence` (newer).",
   })
   @Get('entries/cursor')
   async getEntriesWithCursor(
@@ -225,7 +242,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'One entry in full by id. For a request entry it also returns what that request produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why a request was slow or failed.',
+      'One entry in full by id. For a request, a microservice message or a WebSocket message it also returns what handling it produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why it was slow or failed. An entry recorded inside an OpenTelemetry span carries `payload.traceId`; pass it to get_entries_with_cursor as `traceId` for the rest of the trace, and `traceUrl`, when configured, is where the trace opens in the tracing backend.',
   })
   @Get('entries/:id')
   async getEntry(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
@@ -235,8 +252,15 @@ export class NestLensApiController {
       throw NestLensApiException.entryNotFound(id);
     }
 
-    // If it's a request entry, also get related queries, exceptions, logs
-    if (entry.type === 'request' && entry.requestId) {
+    // Where its trace opens in the application's tracing backend, made here
+    // so the template is checked and the ids encoded in one place, for the
+    // dashboard and for an agent alike.
+    const traceUrl = traceLinkFor(traceUrlTemplate(this.config.openTelemetry), entry.payload);
+    const link = traceUrl ? { traceUrl } : {};
+
+    // An entry that opens a request context — an HTTP request, a message a
+    // microservice or a gateway handled — comes with what was recorded in it.
+    if (CONTEXT_OWNERS.has(entry.type) && entry.requestId) {
       const related = await this.storage.find({
         requestId: entry.requestId,
         limit: 100,
@@ -245,10 +269,11 @@ export class NestLensApiController {
       return {
         data: entry,
         related: related.filter((e) => e.id !== entry.id),
+        ...link,
       };
     }
 
-    return { data: entry };
+    return { data: entry, ...link };
   }
 
   @NestLensTool({
@@ -263,24 +288,62 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'List recorded HTTP requests, newest first. Same filters as get_entries; for filtering by method, path or status use get_entries_with_cursor with type=request.',
+      'List recorded HTTP requests, newest first. Same filters as get_entries, and nPlusOne=true for only the requests that ran one SQL statement over and over (an N+1; the entry lists each under payload.nPlusOne). For filtering by method, path or status use get_entries_with_cursor with type=request.',
   })
   @Get('requests')
-  async getRequests(@Query() query: PageQueryDto, @Res() _res?: unknown) {
-    return this.filteredPage('request', query);
+  async getRequests(@Query() query: RequestsQueryDto, @Res() _res?: unknown) {
+    return this.filteredPage(
+      'request',
+      query,
+      query.nPlusOne === undefined ? undefined : { nPlusOne: query.nPlusOne },
+    );
   }
 
   @NestLensTool({
     description:
-      'List recorded database queries, newest first. Pass slow=true for only the queries over the slow threshold.',
+      'List recorded database queries, newest first. Pass slow=true for only the queries over the slow threshold, and nPlusOne=true for only the runs of a statement a request repeated (an N+1, tagged N+1); add requestId for one request.',
   })
   @Get('queries')
   async getQueries(@Query() query: QueriesQueryDto, @Res() _res?: unknown) {
-    return this.filteredPage(
-      'query',
-      query,
-      query.slow === undefined ? undefined : { slow: query.slow },
-    );
+    return this.filteredPage('query', query, {
+      ...(query.slow === undefined ? {} : { slow: query.slow }),
+      ...(query.nPlusOne === undefined ? {} : { nPlusOne: query.nPlusOne }),
+    });
+  }
+
+  @NestLensTool({
+    description:
+      "The database's plan for one recorded SELECT, by query entry id: EXPLAIN (never EXPLAIN ANALYZE) on the DataSource or Prisma client that ran it, with its recorded parameters, read-only and time-limited. Postgres and MySQL answer JSON, SQLite the sqlite3 shell's tree. Refused, with a reason, for anything but one SELECT, for masked parameters the database cannot plan without, and in production unless watchers.query.explain is true.",
+  })
+  @Get('queries/:id/explain')
+  @UseGuards(SameOriginReadGuard)
+  async explainQuery(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
+    const entry = await this.storage.findById(id);
+    if (!entry) throw NestLensApiException.entryNotFound(id);
+    if (!this.queryExplain) {
+      throw new NestLensApiException(
+        ErrorCode.FORBIDDEN,
+        'Query plans need the query watcher, which is off.',
+      );
+    }
+
+    try {
+      return { data: await this.queryExplain.explain(entry) };
+    } catch (error) {
+      if (!(error instanceof ExplainError)) throw error;
+      if (error.kind === 'busy') {
+        throw new NestLensApiException(ErrorCode.RATE_LIMITED, error.message);
+      }
+      if (error.kind === 'disabled') {
+        throw new NestLensApiException(ErrorCode.FORBIDDEN, error.message);
+      }
+      if (error.kind === 'refused') {
+        throw new NestLensApiException(ErrorCode.BAD_REQUEST, error.message, {
+          reason: error.reason,
+        });
+      }
+      throw new NestLensApiException(ErrorCode.EXPLAIN_FAILED, error.message);
+    }
   }
 
   @NestLensTool({
@@ -293,7 +356,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'List recorded log lines, newest first. Pass level (log, error, warn, debug, verbose) to narrow to one level.',
+      'List recorded log lines, newest first. Pass level (verbose, debug, log, warn, error, fatal) to narrow to one level.',
   })
   @Get('logs')
   async getLogs(@Query() query: LogsQueryDto, @Res() _res?: unknown) {

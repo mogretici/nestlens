@@ -10,7 +10,7 @@
 
 <p align="center">
   Laravel Telescope-inspired debugging and monitoring for NestJS.<br/>
-  Track requests, queries, exceptions, jobs, and 15 more watchers<br/>
+  Track requests, queries, exceptions, jobs, and 17 more watchers<br/>
   with a beautiful real-time dashboard.
 </p>
 
@@ -144,9 +144,9 @@ For a NestLens on a development or production server, run `nestlens-mcp --http` 
 <a href="https://nestlens-docs.vercel.app/docs/watchers/redis"><img src="https://img.shields.io/badge/Redis-dc382d?style=flat-square" alt="Redis" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/job"><img src="https://img.shields.io/badge/Job-f59e0b?style=flat-square" alt="Job" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/schedule"><img src="https://img.shields.io/badge/Schedule-f59e0b?style=flat-square" alt="Schedule" /></a>
-<br/>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/event"><img src="https://img.shields.io/badge/Event-f59e0b?style=flat-square" alt="Event" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/batch"><img src="https://img.shields.io/badge/Batch-f59e0b?style=flat-square" alt="Batch" /></a>
+<br/>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/mail"><img src="https://img.shields.io/badge/Mail-ec4899?style=flat-square" alt="Mail" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/http-client"><img src="https://img.shields.io/badge/HTTP_Client-ec4899?style=flat-square" alt="HTTP Client" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/notification"><img src="https://img.shields.io/badge/Notification-ec4899?style=flat-square" alt="Notification" /></a>
@@ -155,6 +155,8 @@ For a NestLens on a development or production server, run `nestlens-mcp --http` 
 <a href="https://nestlens-docs.vercel.app/docs/watchers/view"><img src="https://img.shields.io/badge/View-64748b?style=flat-square" alt="View" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/dump"><img src="https://img.shields.io/badge/Dump-64748b?style=flat-square" alt="Dump" /></a>
 <a href="https://nestlens-docs.vercel.app/docs/watchers/graphql"><img src="https://img.shields.io/badge/GraphQL-e10098?style=flat-square" alt="GraphQL" /></a>
+<a href="https://nestlens-docs.vercel.app/docs/watchers/message"><img src="https://img.shields.io/badge/Message-ec4899?style=flat-square" alt="Message" /></a>
+<a href="https://nestlens-docs.vercel.app/docs/watchers/websocket"><img src="https://img.shields.io/badge/WebSocket-ec4899?style=flat-square" alt="WebSocket" /></a>
 </p>
 
 <br/>

@@ -9,8 +9,9 @@
  * @see https://docs.nestjs.com/graphql/plugins
  */
 
-import { Injectable, Optional, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Optional, OnModuleInit } from '@nestjs/common';
 import { GraphQLWatcher } from '@/watchers';
+import { InternalLogger } from '../../../core/internal-logger';
 
 /**
  * Type for the @Plugin decorator factory from @nestjs/apollo.
@@ -85,7 +86,7 @@ function applyPluginDecorator(): ClassDecorator {
 @Injectable()
 @applyPluginDecorator()
 export class NestLensApolloPlugin implements OnModuleInit {
-  private readonly logger = new Logger(NestLensApolloPlugin.name);
+  private readonly logger = new InternalLogger(NestLensApolloPlugin.name);
   private plugin: {
     requestDidStart?: (requestContext: unknown) => Promise<unknown>;
   } | null = null;

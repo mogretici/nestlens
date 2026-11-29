@@ -7,7 +7,7 @@
  * a store recording health checks and nothing else, a webhook that could not
  * fire — and three of the four are visible here the moment the process starts.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { startupSummary, waitingWatchersWarning } from '../startup-summary';
 import { WatcherStatusReport } from '../watchers/watcher-status.service';
 import { NestLensConfig } from '../nestlens.config';
@@ -15,6 +15,40 @@ import { NestLensConfig } from '../nestlens.config';
 describe('the startup summary', () => {
   it('says it is recording everything by default', () => {
     expect(startupSummary({})).toContain('recording everything');
+  });
+
+  it('says request replay is on, which runs application code from the dashboard', () => {
+    expect(startupSummary({ replay: { enabled: true } })).toContain('request replay on');
+  });
+
+  it('says query plans are on where they are allowed, and nothing where they are not', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    expect(startupSummary({})).toContain('query plans on');
+    expect(startupSummary({ watchers: { query: { explain: false } } })).not.toContain(
+      'query plans',
+    );
+    expect(startupSummary({ watchers: { query: false } })).not.toContain('query plans');
+
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(startupSummary({})).not.toContain('query plans');
+    expect(
+      startupSummary({ watchers: { query: { explain: { allowedEnvironments: ['production'] } } } }),
+    ).toContain('query plans on');
+    vi.unstubAllEnvs();
+  });
+
+  it('says nothing about replay where it is not allowed, as replay does not run there', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(startupSummary({ replay: { enabled: true } })).not.toContain('replay');
+    expect(
+      startupSummary({ replay: { enabled: true, allowedEnvironments: ['production'] } }),
+    ).toContain('request replay on');
+    vi.unstubAllEnvs();
+  });
+
+  it('says nothing about replay while it is off', () => {
+    expect(startupSummary({})).not.toContain('replay');
+    expect(startupSummary({ replay: { enabled: false } })).not.toContain('replay');
   });
 
   it('says what a rate of zero really keeps', () => {

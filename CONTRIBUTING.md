@@ -23,7 +23,11 @@ taking part, you agree to uphold it.
    11.21.3 write the example's lockfile differently — so npm 10.9 and later
    refuse to run here at all unless they are that version (`EBADDEVENGINES`).
    Node itself has to be 22.13 or later, which is what `engines` asks for; the
-   test suite (Vitest, on Vite 8) needs 22.12.
+   test suite (Vitest, on Vite 8) needs 22.12. Any supported Node will do, but
+   run the suite under the one you installed with: better-sqlite3's native
+   addon is built for that Node at install time, and under another the suite
+   stops before its first test and says so. Switching Node means
+   `npm rebuild better-sqlite3`, or a fresh `npm ci`.
 
    Pick the line that matches how Node is installed:
 

@@ -6,6 +6,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import { currentRequestId } from '../../../core/request-context';
 import { MAX_RECORDED_ERRORS, GraphQLPayload } from '../../../types';
 import {
   hashQuery,
@@ -236,8 +237,10 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
       return;
     }
 
-    // Initialize operation context
-    const requestId = uuidv4();
+    // The HTTP request's id, which everything the resolvers record carries —
+    // queries, log lines, outgoing calls. A fresh id per operation left every
+    // one of them unlinked from the operation.
+    const requestId = currentRequestId() ?? uuidv4();
     const startTime = process.hrtime.bigint();
 
     /**
@@ -369,7 +372,11 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
       // stored whole, on every request that carried one.
       const sanitizedVariables = adapter.config.captureVariables
         ? (capturePayload(
-            sanitizeVariables(request.variables, adapter.config.sensitiveVariables),
+            sanitizeVariables(
+              request.variables,
+              adapter.config.sensitiveVariables,
+              adapter.config.maskReplacement,
+            ),
             adapter.config.maxVariablesSize,
           ) as Record<string, unknown> | undefined)
         : undefined;
@@ -381,6 +388,7 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
               ctx.response.body.singleResult.data,
               adapter.config.sensitiveVariables,
               adapter.config.maxResponseSize,
+              adapter.config.maskReplacement,
             )
           : undefined;
 

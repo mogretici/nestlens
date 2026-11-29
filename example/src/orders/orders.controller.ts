@@ -12,7 +12,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { CommandBus } from '@nestjs/cqrs';
+import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
@@ -35,6 +35,7 @@ import {
 import { PlaceOrderCommand } from './commands/place-order.command';
 import { Order } from './order.entity';
 import { OrdersService } from './orders.service';
+import { GetOrderQuery } from './queries/get-order.query';
 
 class PlaceOrderInput {
   @IsArray()
@@ -59,6 +60,7 @@ export class OrdersController {
   constructor(
     private readonly orders: OrdersService,
     private readonly commands: CommandBus,
+    private readonly queries: QueryBus,
     private readonly authorization: AuthorizationService,
     private readonly currentUser: CurrentUserResolver,
     private readonly views: ViewService,
@@ -72,10 +74,18 @@ export class OrdersController {
     );
   }
 
+  @Get('lines')
+  @ApiOperation({
+    summary: 'Every order line, a product read per line: an N+1 on purpose',
+  })
+  lines(): Promise<{ orderId: number; product: string | null }[]> {
+    return this.orders.lines();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'An order with its items' })
   findOne(@Param('id', ParseIntPipe) id: number): Promise<Order> {
-    return this.orders.findOne(id);
+    return this.queries.execute(new GetOrderQuery(id));
   }
 
   @Post()

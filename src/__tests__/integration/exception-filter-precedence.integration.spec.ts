@@ -14,6 +14,12 @@
  * The exception watcher said `recording` through all of it. These measure the
  * same arrangements and ask what it says now.
  *
+ * Since 0.21.0 the request watcher records what a handler throws before any
+ * filter runs, so a filter of the application's tried first takes only what is
+ * thrown before a handler runs — a route that does not exist, a guard, a
+ * middleware. With the request watcher off, the filter is still the only way
+ * in, and what is starved is as it was.
+ *
  * Following AAA (Arrange-Act-Assert).
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -119,6 +125,7 @@ type Arrangement =
 const measure = async (
   platform: 'express' | 'fastify',
   arrangement: Arrangement,
+  requestWatcher = true,
 ): Promise<{ recorded: string[]; status: WatcherStatusReport; handledBy?: string }> => {
   const providers: Provider[] =
     arrangement === 'APP_FILTER in AppModule'
@@ -133,7 +140,7 @@ const measure = async (
 
   @Module({
     imports: [
-      NestLensModule.forRoot({}),
+      NestLensModule.forRoot(requestWatcher ? {} : { watchers: { request: false } }),
       ...(arrangement === 'APP_FILTER after NestLens' ? [FilterModule] : []),
       ...(arrangement === 'APP_FILTER Error after NestLens' ? [ErrorFilterModule] : []),
     ],
@@ -193,8 +200,26 @@ describe.each(['express', 'fastify'] as const)('the exception watcher on %s', (p
     expect(status.state).toBe('recording');
   });
 
-  it('is starved by a catch-all passed to useGlobalFilters, and says so', async () => {
+  it('records past a catch-all passed to useGlobalFilters, and says what it cannot see', async () => {
     const { recorded, status } = await measure(platform, 'useGlobalFilters catch-all');
+
+    expect(recorded).toEqual(['Error', 'NotFoundException']);
+    expect(status).toMatchObject({
+      state: 'recording',
+      reason: expect.stringMatching(/CatchEverything takes every exception.*guard/),
+      docs: expect.stringContaining('/docs/watchers/exception#'),
+    });
+  });
+
+  it('records past a catch-all APP_FILTER registered after it', async () => {
+    const { recorded, status } = await measure(platform, 'APP_FILTER after NestLens');
+
+    expect(recorded).toEqual(['Error', 'NotFoundException']);
+    expect(status.state).toBe('recording');
+  });
+
+  it('is starved by a catch-all passed to useGlobalFilters with the request watcher off, and says so', async () => {
+    const { recorded, status } = await measure(platform, 'useGlobalFilters catch-all', false);
 
     expect(recorded).toEqual([]);
     expect(status).toMatchObject({
@@ -204,13 +229,6 @@ describe.each(['express', 'fastify'] as const)('the exception watcher on %s', (p
     });
   });
 
-  it('is starved by a catch-all APP_FILTER registered after it, and says so', async () => {
-    const { recorded, status } = await measure(platform, 'APP_FILTER after NestLens');
-
-    expect(recorded).toEqual([]);
-    expect(status.state).toBe('waiting');
-  });
-
   it('still records behind a catch-all APP_FILTER registered before it', async () => {
     const { recorded, status } = await measure(platform, 'APP_FILTER in AppModule');
 
@@ -218,8 +236,18 @@ describe.each(['express', 'fastify'] as const)('the exception watcher on %s', (p
     expect(status.state).toBe('recording');
   });
 
-  it('records what a typed filter ahead of it leaves, and names what it does not see', async () => {
+  it('records past a typed filter ahead of it, and names it', async () => {
     const { recorded, status } = await measure(platform, 'useGlobalFilters HttpException');
+
+    expect(recorded).toEqual(['Error', 'NotFoundException']);
+    expect(status).toMatchObject({
+      state: 'recording',
+      reason: expect.stringMatching(/CatchHttpExceptions takes HttpException/),
+    });
+  });
+
+  it('records only what a typed filter ahead of it leaves with the request watcher off', async () => {
+    const { recorded, status } = await measure(platform, 'useGlobalFilters HttpException', false);
 
     expect(recorded).toEqual(['Error']);
     expect(status).toMatchObject({
@@ -236,9 +264,27 @@ describe.each(['express', 'fastify'] as const)('the exception watcher on %s', (p
   });
 
   it.each(['useGlobalFilters Error', 'APP_FILTER Error after NestLens'] as const)(
-    'is starved of every Error by @Catch(Error) through %s, and says so',
+    'records past @Catch(Error) through %s',
     async (arrangement) => {
       const { recorded, status } = await measure(platform, arrangement);
+
+      expect(recorded).toEqual([
+        'Error',
+        'NotFoundException',
+        'NonErrorThrow:string',
+        'UnknownError',
+      ]);
+      expect(status).toMatchObject({
+        state: 'recording',
+        reason: expect.stringContaining('CatchErrors takes every Error'),
+      });
+    },
+  );
+
+  it.each(['useGlobalFilters Error', 'APP_FILTER Error after NestLens'] as const)(
+    'is starved of every Error by @Catch(Error) through %s with the request watcher off',
+    async (arrangement) => {
+      const { recorded, status } = await measure(platform, arrangement, false);
 
       // Only a throw that is not an Error gets past it: a string, a plain object.
       expect(recorded).toEqual(['NonErrorThrow:string', 'UnknownError']);
@@ -258,8 +304,8 @@ describe.each(['express', 'fastify'] as const)('the exception watcher on %s', (p
     expect(status.state).toBe('recording');
   });
 
-  it('is starved of every Error by @Catch(Object), and says so', async () => {
-    const { recorded, status } = await measure(platform, 'useGlobalFilters Object');
+  it('is starved of every Error by @Catch(Object) with the request watcher off, and says so', async () => {
+    const { recorded, status } = await measure(platform, 'useGlobalFilters Object', false);
 
     // Every Error and every plain object is an instance of Object; a thrown
     // string, a primitive, is not.

@@ -93,6 +93,14 @@ const sidebars: SidebarsConfig = {
             'watchers/view',
           ],
         },
+        {
+          type: 'category',
+          label: 'Microservices & WebSockets',
+          items: [
+            'watchers/message',
+            'watchers/websocket',
+          ],
+        },
       ],
     },
     {
@@ -104,6 +112,7 @@ const sidebars: SidebarsConfig = {
         'dashboard/filtering',
         'dashboard/keyboard-shortcuts',
         'dashboard/live-tail',
+        'dashboard/request-replay',
       ],
     },
     {
@@ -112,8 +121,10 @@ const sidebars: SidebarsConfig = {
       items: [
         'integrations/typeorm',
         'integrations/prisma',
+        'integrations/mongodb',
         'integrations/bull-bullmq',
         'integrations/redis',
+        'integrations/opentelemetry',
         'integrations/mcp',
         'integrations/custom-integrations',
       ],

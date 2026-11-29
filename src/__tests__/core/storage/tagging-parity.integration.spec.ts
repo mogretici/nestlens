@@ -67,7 +67,7 @@ describe('the backends agree about tagging', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 9,
+        db: 12,
         keyPrefix: 'nestlens-tag-parity-test:',
       });
 

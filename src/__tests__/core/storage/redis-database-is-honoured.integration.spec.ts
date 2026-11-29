@@ -31,26 +31,28 @@ const entry = (): Entry =>
 describe('the database a URL-configured store writes to', () => {
   describe('the URL it builds', () => {
     it('puts the configured database in the path', () => {
-      expect(withDatabase('redis://127.0.0.1:6379', 4)).toBe('redis://127.0.0.1:6379/4');
+      expect(withDatabase('redis://127.0.0.1:6379', 13)).toBe('redis://127.0.0.1:6379/13');
     });
 
     it('replaces a database the URL already named', () => {
-      expect(withDatabase('redis://127.0.0.1:6379/0', 4)).toBe('redis://127.0.0.1:6379/4');
+      expect(withDatabase('redis://127.0.0.1:6379/12', 13)).toBe('redis://127.0.0.1:6379/13');
     });
 
     it('leaves the URL alone when no database is configured', () => {
-      expect(withDatabase('redis://127.0.0.1:6379/2', undefined)).toBe('redis://127.0.0.1:6379/2');
+      expect(withDatabase('redis://127.0.0.1:6379/12', undefined)).toBe(
+        'redis://127.0.0.1:6379/12',
+      );
     });
 
     it('keeps credentials and options', () => {
-      expect(withDatabase('rediss://user:secret@host:6380/1?family=6', 3)).toBe(
-        'rediss://user:secret@host:6380/3?family=6',
+      expect(withDatabase('rediss://user:secret@host:6380/12?family=6', 13)).toBe(
+        'rediss://user:secret@host:6380/13?family=6',
       );
     });
 
     it('passes on something it cannot parse', () => {
       // ioredis has its own parser and may accept what this cannot.
-      expect(withDatabase('not-a-url', 3)).toBe('not-a-url');
+      expect(withDatabase('not-a-url', 13)).toBe('not-a-url');
     });
 
     it('says so when the two disagree', () => {
@@ -59,10 +61,10 @@ describe('the database a URL-configured store writes to', () => {
         .spyOn(Logger.prototype, 'warn')
         .mockImplementation((message: unknown) => void warnings.push(String(message)));
 
-      withDatabase('redis://127.0.0.1:6379/7', 4);
+      withDatabase('redis://127.0.0.1:6379/12', 13);
 
-      expect(warnings.join('\n')).toContain('database 7');
-      expect(warnings.join('\n')).toContain('says 4');
+      expect(warnings.join('\n')).toContain('database 12');
+      expect(warnings.join('\n')).toContain('says 13');
       spy.mockRestore();
     });
 
@@ -72,7 +74,7 @@ describe('the database a URL-configured store writes to', () => {
         .spyOn(Logger.prototype, 'warn')
         .mockImplementation((message: unknown) => void warnings.push(String(message)));
 
-      withDatabase('redis://127.0.0.1:6379/4', 4);
+      withDatabase('redis://127.0.0.1:6379/13', 13);
 
       expect(warnings).toHaveLength(0);
       spy.mockRestore();
@@ -85,18 +87,18 @@ describe('the database a URL-configured store writes to', () => {
 
     it('writes to the configured database and not to the URL’s', async () => {
       const url = new URL(REDIS_URL as string);
-      url.pathname = '/0';
+      url.pathname = '/12';
 
       const store = (db: number): RedisStorage =>
         new RedisStorage({ url: url.toString(), db, keyPrefix: 'nestlens-db-test:' });
 
       // The database the URL names, emptied first: what is being measured is
       // where this write lands, not what an earlier run left behind.
-      const urlDatabase = store(0);
+      const urlDatabase = store(12);
       await urlDatabase.initialize();
       await urlDatabase.clear();
 
-      const configured = store(15);
+      const configured = store(13);
       await configured.initialize();
       await configured.clear();
       await configured.save(entry());

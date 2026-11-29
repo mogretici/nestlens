@@ -12,6 +12,8 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { of, throwError } from 'rxjs';
 import { RequestWatcher, REQUEST_ID_HEADER } from '../../watchers/request.watcher';
 import { CollectorService } from '../../core/collector.service';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { NESTLENS_CONFIG } from '../../nestlens.config';
 
 // Mock HttpAdapterHost whose adapter delegates to the response mock, mirroring
@@ -73,6 +75,7 @@ describe('RequestWatcher', () => {
     mockCollector = {
       collect: vi.fn(),
       collectImmediate: vi.fn(),
+      holdForShutdown: vi.fn(),
       shutdown: vi.fn(),
     } as unknown as Mocked<CollectorService>;
 
@@ -476,8 +479,10 @@ describe('RequestWatcher', () => {
       );
     });
 
-    it('should redact sensitive headers', async () => {
-      // Arrange
+    it('leaves sensitive headers to the collector, which stores them masked', async () => {
+      // One list for every entry's headers: `security.dataMasking.sensitiveHeaders`
+      // and its defaults, applied by the collector. The watcher's own fixed
+      // list kept a configured header term from ever reaching a request.
       const context = createMockContext({
         request: {
           headers: {
@@ -489,22 +494,21 @@ describe('RequestWatcher', () => {
         },
       });
 
-      // Act
       await watcher.intercept(context, createMockHandler()).toPromise();
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'request',
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            authorization: '***',
-            cookie: '***',
-            'x-api-key': '***',
-            'content-type': 'application/json',
-          }),
-        }),
-        expect.any(String),
-      );
+      const payload = (mockCollector.collect as ReturnType<typeof vi.fn>).mock.calls[0][1];
+      expect(
+        (
+          new DataMaskerService().maskPayload(payload, ENTRY_PAYLOAD_SHAPES.request) as {
+            headers: Record<string, string>;
+          }
+        ).headers,
+      ).toEqual({
+        authorization: '***REDACTED***',
+        cookie: '***REDACTED***',
+        'x-api-key': '***REDACTED***',
+        'content-type': 'application/json',
+      });
     });
 
     it('should join array headers', async () => {
@@ -667,17 +671,19 @@ describe('RequestWatcher', () => {
         // Expected
       }
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'request',
-        expect.objectContaining({
-          statusCode: 500,
-          responseBody: expect.objectContaining({
-            error: 'Internal Server Error',
-            name: 'Error',
+      // Assert — recorded once the response's status is read, a tick later
+      await vi.waitFor(() =>
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'request',
+          expect.objectContaining({
+            statusCode: 500,
+            responseBody: expect.objectContaining({
+              error: 'Internal Server Error',
+              name: 'Error',
+            }),
           }),
-        }),
-        expect.any(String),
+          expect.any(String),
+        ),
       );
     });
 
@@ -696,13 +702,15 @@ describe('RequestWatcher', () => {
         // Expected
       }
 
-      // Assert
-      expect(mockCollector.collect).toHaveBeenCalledWith(
-        'request',
-        expect.objectContaining({
-          statusCode: 500,
-        }),
-        expect.any(String),
+      // Assert — recorded once the response's status is read, a tick later
+      await vi.waitFor(() =>
+        expect(mockCollector.collect).toHaveBeenCalledWith(
+          'request',
+          expect.objectContaining({
+            statusCode: 500,
+          }),
+          expect.any(String),
+        ),
       );
     });
   });

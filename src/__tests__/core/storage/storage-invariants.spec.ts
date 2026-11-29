@@ -100,7 +100,7 @@ describe('every backend, given whatever an application produced', () => {
       const redis = new RedisStorage({
         host: url.hostname,
         port: Number(url.port || 6379),
-        db: 4,
+        db: 12,
         keyPrefix: 'nestlens-invariants-test:',
       });
 

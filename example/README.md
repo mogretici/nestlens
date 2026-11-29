@@ -53,14 +53,14 @@ phone number), three posts, four products and four orders.
 |---|---|---|
 | request, exception | global interceptor and filter | every route; `/status/*` for each status code |
 | log | `NestLensLogger` as the app logger (`main.ts`) | everything |
-| query | TypeORM 1.x on better-sqlite3, found by itself | every repository call; `/status/slow-query` |
+| query | TypeORM 1.x on better-sqlite3, found by itself | every repository call; `/status/slow-query`; `GET /orders/lines` reads a product per line, an N+1 the request is tagged with |
 | model | `ModelEventsSubscriber` under `NESTLENS_MODEL_SUBSCRIBER` | every entity loaded, inserted, updated or removed |
 | cache | `@nestjs/cache-manager`, in memory | `GET /users/:id`, `GET /products/:id`, `DELETE /admin/cache` |
 | event | `EventEmitter2` under `NESTLENS_EVENT_EMITTER` | `user.created`, `order.created`, `order.shipped`, `order.cancelled`, `product.viewed` |
-| http-client | `HttpService` under `NESTLENS_HTTP_CLIENT` | `GET /products/:id/stock` calls the app's own `/warehouse` API; webhooks |
+| http-client | `HttpService` under `NESTLENS_HTTP_CLIENT`; the global `fetch` through Node's diagnostics channels, with nothing handed over | `GET /products/:id/stock` calls the app's own `/warehouse` API through `HttpService`, `GET /products/:id/shipping` through `fetch`; webhooks |
 | mail | a nodemailer `jsonTransport` under `NESTLENS_MAILER_SERVICE` | welcome, order confirmation and invoice mail; nothing leaves the machine |
 | notification | `NotificationService` under `NESTLENS_NOTIFICATION_SERVICE` | shipping or cancelling an order: email, SMS (logged), GraphQL subscription, webhook |
-| command | `CommandBus` under `NESTLENS_COMMAND_BUS` | `POST /orders`, `POST /orders/:id/ship`, `POST /orders/:id/cancel`, `placeOrder` |
+| command | `CqrsModule`'s `CommandBus`, `QueryBus` and `EventBus`, found by themselves | `POST /orders`, `POST /orders/:id/ship` (which publishes `OrderShippedEvent`), `POST /orders/:id/cancel`, `placeOrder`; `GET /orders/:id` is a query |
 | gate | `AuthorizationService` under `NESTLENS_GATE_SERVICE` | routes that need an admin; send `x-user-id: 1` (admin) or `2` (member) |
 | batch | `ProductImportService` under `NESTLENS_BATCH_PROCESSOR` | `POST /products/import` |
 | dump | `ExportService` under `NESTLENS_DUMP_SERVICE` | `GET /reports/exports/:table`, `POST /reports/backup` |

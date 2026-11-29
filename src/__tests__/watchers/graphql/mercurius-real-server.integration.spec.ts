@@ -230,7 +230,7 @@ describeMercurius('Mercurius, running', () => {
       { name: 'ada' },
     );
 
-    expect(payload.variables).toEqual({ name: '***' });
+    expect(payload.variables).toEqual({ name: '***REDACTED***' });
   });
 
   it('leaves the variables out when asked to', async () => {

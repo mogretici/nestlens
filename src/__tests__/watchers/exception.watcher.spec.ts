@@ -15,6 +15,9 @@ import { CollectorService } from '../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { NestLensRequest } from '../../types';
 import { ExceptionWatcher } from '../../watchers/exception.watcher';
+import { RpcException, TcpContext } from '@nestjs/microservices';
+import { WsException } from '@nestjs/websockets';
+import { Observable, lastValueFrom } from 'rxjs';
 
 describe('ExceptionWatcher', () => {
   let watcher: ExceptionWatcher;
@@ -595,25 +598,124 @@ describe('ExceptionWatcher', () => {
       );
     });
 
-    it('should skip RPC context and re-throw exception', async () => {
+    it("records an RPC exception and answers with Nest's own reply for it", async () => {
       // Arrange
-      const request = createMockRequest();
-      const host = createMockHost(request, mockResponse, 'rpc');
-      const error = new Error('Test');
+      const message = new TcpContext([{} as never, 'orders.create']);
+      const host = {
+        getType: () => 'rpc',
+        getArgByIndex: (index: number) => [{ id: 1 }, message][index],
+        getArgs: () => [{ id: 1 }, message],
+      } as unknown as ArgumentsHost;
+      const exception = new RpcException({ code: 'E_STOCK', message: 'out of stock' });
 
-      // Act & Assert
-      expect(() => watcher.catch(error, host)).toThrow(error);
-      expect(mockCollector.collectImmediate).not.toHaveBeenCalled();
+      // Act
+      const reply = watcher.catch(exception, host) as Observable<unknown>;
+
+      // Assert: the reply the caller would get without NestLens, as an error.
+      await expect(lastValueFrom(reply)).rejects.toEqual({
+        code: 'E_STOCK',
+        message: 'out of stock',
+      });
+      expect(mockCollector.collectImmediate).toHaveBeenCalledWith(
+        'exception',
+        expect.objectContaining({
+          name: 'RpcException',
+          context: 'RPC',
+          origin: { type: 'message', pattern: 'orders.create', transport: 'tcp', data: { id: 1 } },
+        }),
+        undefined,
+      );
     });
 
-    it('should skip WebSocket context and re-throw exception', async () => {
+    it('records an RPC message once, whichever path sees its exception first', async () => {
       // Arrange
-      const request = createMockRequest();
-      const host = createMockHost(request, mockResponse, 'ws');
-      const error = new Error('Test');
+      const message = new TcpContext([{} as never, 'orders.create']);
+      const host = {
+        getType: () => 'rpc',
+        getArgByIndex: (index: number) => [{}, message][index],
+      } as unknown as ArgumentsHost;
+      const exception = new Error('boom');
+      const origin = { type: 'message' as const, pattern: 'orders.create', transport: 'tcp' };
 
-      // Act & Assert
-      expect(() => watcher.catch(error, host)).toThrow(error);
+      // Act
+      watcher.recordOutsideHttp(exception, origin, message, 'msg-1');
+      await lastValueFrom(watcher.catch(exception, host) as Observable<unknown>).catch(
+        () => undefined,
+      );
+
+      // Assert
+      expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+    });
+
+    describe('on a transport whose context is not an object', () => {
+      const origin = { type: 'message' as const, pattern: 'orders.create', transport: 'custom' };
+      const hostWith = (context: unknown) =>
+        ({
+          getType: () => 'rpc',
+          getArgByIndex: (index: number) => [{ id: 1 }, context][index],
+        }) as unknown as ArgumentsHost;
+      /** One message as Nest runs it: the interceptor sees the exception, then the filter. */
+      const fail = async (thrown: unknown, context: unknown): Promise<void> => {
+        watcher.recordOutsideHttp(thrown, origin, undefined, 'msg-1');
+        await lastValueFrom(watcher.catch(thrown, hostWith(context)) as Observable<unknown>).catch(
+          () => undefined,
+        );
+      };
+
+      it.each([
+        ['an undefined context', undefined],
+        ['a string context', 'orders.create'],
+        ['a numeric context', 7],
+      ])('records an exception once with %s', async (_name, context) => {
+        await fail(new Error('boom'), context);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+
+      it('records a thrown string once', async () => {
+        await fail('boom', undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+
+      it('records one exception object thrown by two messages twice', async () => {
+        const constant = new RpcException('out of stock');
+
+        await fail(constant, undefined);
+        await fail(constant, undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(2);
+      });
+
+      it('records what only the filter sees, such as a guard’s refusal', async () => {
+        await lastValueFrom(
+          watcher.catch(new Error('forbidden'), hostWith(undefined)) as Observable<unknown>,
+        ).catch(() => undefined);
+
+        expect(mockCollector.collectImmediate).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('answers a WebSocket exception as Nest does, which it records from the gateway', async () => {
+      // Arrange: a filter on a gateway is reached only through @UseFilters().
+      const client = { emit: vi.fn() };
+      const host = {
+        getType: () => 'ws',
+        switchToWs: () => ({
+          getClient: () => client,
+          getData: () => ({ room: 1 }),
+          getPattern: () => 'join',
+        }),
+      } as unknown as ArgumentsHost;
+
+      // Act
+      watcher.catch(new WsException('the room is full'), host);
+
+      // Assert
+      expect(client.emit).toHaveBeenCalledWith(
+        'exception',
+        expect.objectContaining({ status: 'error', message: 'the room is full' }),
+      );
       expect(mockCollector.collectImmediate).not.toHaveBeenCalled();
     });
 

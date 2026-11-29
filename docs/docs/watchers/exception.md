@@ -68,11 +68,22 @@ interface ExceptionEntry {
     message: string;              // Error message
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
-    context?: string;             // 'HTTP': only HTTP exceptions are recorded
+    context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
+    cause?: {                     // What it replaced: the handler's error, mapped
+      name: string;               // to this one before the filter, or its own cause
+      message: string;
+      stack?: string;
+    };
     request?: {                   // The request that threw
       method: string;
       url: string;
       body?: unknown;
+    };
+    origin?: {                    // The message or gateway event that threw
+      type: 'message' | 'websocket';
+      pattern: string;            // The message pattern, or the event name
+      transport?: string;         // 'tcp', 'kafka', ...; absent for a gateway
+      data?: unknown;
     };
   };
 }
@@ -258,48 +269,85 @@ async upload(@UploadedFile() file: Express.Multer.File) {
 ## Exception Filters Integration
 
 Nest gives an exception to **one** filter: the most specific that catches it —
-a method's, then a controller's, then a global one — and among global filters,
-one registered with `app.useGlobalFilters()` before one provided as
-`APP_FILTER`, which is how NestLens registers its own. So a filter of yours that
-catches an exception handles it **instead of** NestLens, and it is not recorded:
+a method's, then a controller's, then a global one. Among global filters it
+tries the one registered **last** first, and matches `@Catch()` types by
+`instanceof`, so `@Catch(Error)` takes every `HttpException` too.
 
-```typescript
-@Catch(HttpException)
-export class HttpExceptionFilter implements ExceptionFilter {
-  catch(exception: HttpException, host: ArgumentsHost) {
-    // Every HttpException ends here, and NestLens never sees it.
-  }
-}
+NestLens records an exception in two places, so that your filters decide the
+answer and NestLens does not have to win that contest to see it:
 
-app.useGlobalFilters(new HttpExceptionFilter());
-```
+- **The request watcher**, before any filter runs, records what a handler, an
+  interceptor or a pipe throws. This is what records an exception your own
+  filter then handles — a method's, a controller's, or a global one tried
+  before NestLens's.
+- **NestLens's exception filter**, a global `APP_FILTER`, records what reaches
+  it: an exception thrown before a handler runs — by a guard, a middleware, or
+  for a route that does not exist — when no filter of yours took it first.
 
-Measured on NestJS 12.6: a `NotFoundException` with this filter registered
-globally, or on the handler, reached that filter alone. Exceptions no filter of
-yours catches are still recorded. To keep both, catch only the types your filter
-has to answer differently.
+A request gets **one** exception entry: the exception its answer was made
+from. An interceptor of yours that maps errors — Nest's documentation turns
+them into a `BadGatewayException` with `catchError` — may sit outside the
+request watcher, which then sees the handler's error while the filter is handed
+the mapped one. The entry is the mapped one, the exception the client was
+answered with, and the original is its `cause`, shown under **Caused By**. An
+exception that carries a `cause` of its own records that instead:
+`new BadGatewayException('…', { cause: error })`. With no NestLens filter
+reached, the entry is what the request watcher saw, recorded once the answer
+is out.
 
-Among global filters, Nest tries the one registered **last** first, and matches
-`@Catch()` types by `instanceof`, so `@Catch(Error)` takes every `HttpException`
-too. Measured on Express and Fastify:
+NestLens's filter **never decides the answer**. When Nest hands it an exception,
+it records it and passes it to the filter Nest would have chosen had NestLens
+not been installed — the next global filter whose `@Catch()` matches — and
+answers as Nest does only when there is none. A catch-all of yours provided as
+`APP_FILTER` in your root module is registered before NestLens's, so Nest tries
+NestLens's first; before 0.21.0 it then answered with Nest's default, a 500,
+where your filter answers otherwise.
 
-| Your filter, and where it is registered | What NestLens records |
+The same holds for a GraphQL resolver's exception and a microservice's: the
+filter Nest would have chosen answers — a `GqlExceptionFilter` of yours with the
+`GraphQLError` it returns, its message and `extensions.code` — and with none,
+the exception goes on as Nest would send it. Before 0.21.0, NestLens's filter
+rethrew a GraphQL exception, and your filter's error never reached the client.
+Measured on Apollo with Express and on Mercurius with Fastify.
+
+Measured on Express and Fastify, with the request watcher on (the default):
+
+| Your filter, and where it is registered | Who answers | What NestLens records |
+| --- | --- | --- |
+| None | Nest | Every exception |
+| `@Catch()`, with `app.useGlobalFilters()` or as `APP_FILTER` in a module imported after `NestLensModule` | Your filter | Every exception a handler, an interceptor or a pipe throws; not a guard's, a middleware's or an unmatched route's |
+| `@Catch()`, as `APP_FILTER` in `AppModule` itself | Your filter | Every exception: NestLens's filter is tried first, records it and hands it on |
+| `@Catch(HttpException)` or another type, anywhere | Your filter, for that type | Every exception, except one of that type thrown before a handler runs |
+| On a controller or a method, with `@UseFilters()` | Your filter | Every exception that handler throws |
+
+With the request watcher off, the filter is the only way in, and a filter of
+yours tried before NestLens's takes what it catches unrecorded:
+
+| Your filter, with `watchers: { request: false }` | What NestLens records |
 | --- | --- |
-| `@Catch()`, with `app.useGlobalFilters()` | Nothing |
-| `@Catch()`, as `APP_FILTER` in a module imported after `NestLensModule` | Nothing |
-| `@Catch()`, as `APP_FILTER` in `AppModule` itself | Every exception: it is registered before NestLens's filter |
-| `@Catch(Error)`, with `app.useGlobalFilters()` or as `APP_FILTER` after `NestLensModule` | Only a throw that is not an `Error`, such as `throw 'text'` or `throw { code: 1 }` |
-| `@Catch(Object)`, with `app.useGlobalFilters()` | Only a thrown primitive, such as `throw 'text'`: every `Error` and every object is an `Object` |
-| `@Catch(HttpException)`, with `app.useGlobalFilters()` | Every exception that is not an `HttpException` |
+| `@Catch()`, with `app.useGlobalFilters()` or as `APP_FILTER` in a module imported after `NestLensModule` | Nothing |
+| `@Catch()`, as `APP_FILTER` in `AppModule` itself | Every exception: NestLens's filter is tried first, and hands it on |
+| `@Catch(Error)`, ahead of NestLens's | Only a throw that is not an `Error`, such as `throw 'text'` |
+| `@Catch(Object)`, ahead of NestLens's | Only a thrown primitive: every `Error` and every object is an `Object` |
+| `@Catch(HttpException)`, ahead of NestLens's | Every exception that is not an `HttpException` |
 | `@Catch()`, with `app.useGlobalFilters()` after `app.listen()` | Every exception: the routes already have their filters |
 
 The exception watcher reads the same list, as the routes were built with it.
-With a `@Catch()`, `@Catch(Error)` or `@Catch(Object)` filter ahead of it, it reports itself
-`waiting`, naming the filter, and the startup warning lists it;
-with a filter of narrower types ahead of it, it reports `recording` and names
-the types that go to your filter instead. A filter on a controller or a method
-is not in that list and is not reported. See
+With a filter of yours ahead of NestLens's it names the filter, and says what is
+not recorded: with the request watcher on, it reports `recording` and names
+what is thrown before a handler runs; with it off, a `@Catch()`, `@Catch(Error)`
+or `@Catch(Object)` filter ahead makes it report `waiting`, and the startup
+warning lists it. A filter on a controller or a method is not in that list and
+is not reported. See
 [Is a watcher recording?](./overview.md#is-a-watcher-recording)
+
+:::note What a guard throws
+A guard runs before any interceptor, so what it throws reaches no request
+watcher: the request has no request entry, and its exception is recorded only
+when NestLens's filter is the one Nest hands it to — no filter of yours ahead of
+it takes it. Under a catch-all of yours registered after NestLens's, a guard's
+exception is answered by your filter and recorded by neither watcher.
+:::
 
 ## Error Monitoring Alerts
 
@@ -309,10 +357,29 @@ To be told about exceptions as they happen, send them to a webhook: see
 
 ## Context Types
 
-Only exceptions from HTTP handlers are recorded, so `context` is always
-`HTTP`. An exception in a microservice (`rpc`) or a WebSocket gateway (`ws`)
-is handed back to Nest unrecorded, and one thrown by a GraphQL resolver is
-recorded by the [GraphQL watcher](./graphql) instead.
+`context` says where the exception was thrown: `HTTP` for a route, `RPC` for a
+microservice handler, `WebSocket` for a gateway. One a GraphQL resolver throws
+is recorded by the [GraphQL watcher](./graphql) instead.
+
+## Microservices and gateways
+
+With the [message watcher](./message) or the [WebSocket watcher](./websocket)
+on, an exception their handlers throw is recorded here, with `origin` naming
+the message or event and the same `requestId` as the message's entry. What the
+caller receives is what it receives without NestLens.
+
+Where Nest gives a microservice the global filters — a standalone one, or a
+hybrid one connected with `app.connectMicroservice(options, { inheritAppConfig:
+true })` — this filter also sees what is thrown before a handler runs, such as
+a guard's refusal, records it, and answers with Nest's own reply for a
+microservice: an `RpcException`'s error, or `Internal server error`. It used to
+rethrow those, which a microservice does not read as an answer: an
+`RpcException` meant for the caller reached it as `Internal server error` on
+NestJS 12, and as the thrown value itself on NestJS 9. An exception reaching
+both the handler's watcher and this filter is recorded once.
+
+A gateway gets no global filter at all, so a guard's refusal there is not
+recorded. The exception watcher switched off records neither.
 
 ## Immediate Collection
 

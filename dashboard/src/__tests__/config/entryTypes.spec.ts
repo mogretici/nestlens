@@ -15,7 +15,7 @@ import {
 
 describe('ENTRY_TYPES', () => {
   describe('Structure', () => {
-    it('contains all 18 entry types', () => {
+    it('contains every entry type', () => {
       // Arrange & Act
       const entryTypes = Object.keys(ENTRY_TYPES);
 
@@ -39,7 +39,9 @@ describe('ENTRY_TYPES', () => {
       expect(entryTypes).toContain('batch');
       expect(entryTypes).toContain('dump');
       expect(entryTypes).toContain('graphql');
-      expect(entryTypes).toHaveLength(19);
+      expect(entryTypes).toContain('message');
+      expect(entryTypes).toContain('websocket');
+      expect(entryTypes).toHaveLength(21);
     });
 
     it('each entry type has required properties', () => {
@@ -109,6 +111,7 @@ describe('ENTRY_TYPES', () => {
       expect(query.filters.sources.urlKey).toBe('sources');
       expect(query.filters.sources.values).toContain('typeorm');
       expect(query.filters.sources.values).toContain('prisma');
+      expect(query.filters.sources.values).toContain('mongodb');
     });
   });
 
@@ -316,5 +319,13 @@ describe('Route Mapping', () => {
 
     // Assert
     expect(config?.displayName).toBe(expectedDisplayName);
+  });
+});
+
+describe('the command status filter', () => {
+  // A command is recorded once, when it settles, since 0.21: `executing` is
+  // never written, and an old entry carrying it is still shown and linked.
+  it('offers only the statuses a command is recorded with', () => {
+    expect(ENTRY_TYPES.command.filters.statuses.values).toEqual(['completed', 'failed']);
   });
 });

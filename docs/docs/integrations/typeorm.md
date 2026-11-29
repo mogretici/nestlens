@@ -215,6 +215,11 @@ interface QueryWatcherConfig {
   enabled?: boolean;
   slowThreshold?: number;        // milliseconds, default: 100
   ignorePatterns?: RegExp[];     // queries to ignore
+  nPlusOne?: boolean | {         // N+1 detection, on by default
+    enabled?: boolean;
+    minRepeats?: number;         // runs of one statement in a request, default: 5
+    minTotalDuration?: number;   // milliseconds between them, default: 50
+  };
 }
 ```
 

@@ -358,6 +358,7 @@ describe('the manifest of the real controllers', () => {
             'add_tags_to_entry.id',
             'add_tags_to_entry.tags',
             'check_new_entries.afterSequence',
+            'explain_query.id',
             'get_entries_by_family_hash.hash',
             'get_entries_by_tags.tags',
             'get_entry.id',

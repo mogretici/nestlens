@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import NPlusOneCallout from './NPlusOneCallout';
 import { format, formatDistanceToNow } from 'date-fns';
 import { RequestEntry, Entry, JsonValue } from '../types';
 import { parseDate } from '../utils/date';
@@ -8,6 +10,7 @@ import Tabs from './Tabs';
 import UserCard from './UserCard';
 import RelatedEntries from './RelatedEntries';
 import RequestTimeline from './RequestTimeline';
+import RequestReplay from './RequestReplay';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
 
@@ -162,6 +165,8 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
 
   return (
     <div className="space-y-6">
+      <NPlusOneCallout findings={payload.nPlusOne} requestId={entry.requestId} />
+
       {/* Request Details Card */}
       <div className="card">
         <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
@@ -192,6 +197,20 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
                 ) : '-'
               }
             />
+            {payload.replayOf !== undefined && (
+              <DetailRow
+                label="Replay of"
+                value={
+                  <Link
+                    to={`/requests/${payload.replayOf}`}
+                    aria-label={`Replay of #${payload.replayOf}`}
+                    className="font-mono text-primary-600 dark:text-primary-400 hover:underline"
+                  >
+                    #{payload.replayOf}
+                  </Link>
+                }
+              />
+            )}
             {payload.controllerAction && (
               <DetailRow
                 label="Controller Action"
@@ -274,6 +293,8 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
           </dl>
         </div>
       </div>
+
+      <RequestReplay entry={entry} />
 
       {/* Authenticated User Card */}
       {payload.user && (

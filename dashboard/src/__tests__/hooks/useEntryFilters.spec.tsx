@@ -346,6 +346,7 @@ describe('useEntryFilters', () => {
       { entryType: 'views', category: 'statuses', expectedUrlKey: 'viewStatuses' },
       { entryType: 'commands', category: 'statuses', expectedUrlKey: 'commandStatuses' },
       { entryType: 'commands', category: 'names', expectedUrlKey: 'commandNames' },
+      { entryType: 'commands', category: 'kinds', expectedUrlKey: 'commandKinds' },
       { entryType: 'gates', category: 'names', expectedUrlKey: 'gateNames' },
       { entryType: 'gates', category: 'results', expectedUrlKey: 'gateResults' },
       { entryType: 'batches', category: 'operations', expectedUrlKey: 'batchOperations' },

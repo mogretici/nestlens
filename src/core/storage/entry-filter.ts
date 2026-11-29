@@ -1,4 +1,5 @@
 import { CursorPaginationParams, StoredEntry } from '../../types';
+import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
 
 /**
  * Whether `haystack` contains `needle`, ignoring case.
@@ -130,6 +131,7 @@ export const matchesEntryFilters = (
   if (filters.to && entry.createdAt > filters.to) return false;
 
   if (filters.requestId && entry.requestId !== filters.requestId) return false;
+  if (filters.traceId && payload.traceId !== filters.traceId) return false;
 
   // How long it took. An entry that measures nothing — a log line, a cache
   // read that records no duration — cannot satisfy a bound on one, so asking
@@ -286,6 +288,11 @@ export const matchesEntryFilters = (
     const name = payload.name as string;
     if (!filters.commandNames.some((n) => containsIgnoringCase(name, n))) return false;
   }
+  if (filters.commandKinds?.length && entry.type === 'command') {
+    // Recorded before there were kinds, by the one bus there was.
+    const kind = (payload.kind as string | undefined) ?? 'command';
+    if (!filters.commandKinds.includes(kind)) return false;
+  }
 
   // Gate filters
   if (filters.gateNames?.length && entry.type === 'gate') {
@@ -338,6 +345,37 @@ export const matchesEntryFilters = (
     const n1Warnings = payload.potentialN1;
     const hasN1 = Array.isArray(n1Warnings) && n1Warnings.length > 0;
     if (hasN1 !== filters.hasN1) return false;
+  }
+
+  // N+1: the tag the query watcher puts on a request and on each run of the
+  // statement it found.
+  if (filters.nPlusOne !== undefined) {
+    const tagged = (entry.tags ?? []).some((tag) => tag.toUpperCase() === N_PLUS_ONE_TAG);
+    if (tagged !== filters.nPlusOne) return false;
+  }
+
+  // Message filters
+  if (filters.messageStatuses?.length && entry.type === 'message') {
+    if (!filters.messageStatuses.includes(payload.status as string)) return false;
+  }
+  if (filters.messageTransports?.length && entry.type === 'message') {
+    if (!filters.messageTransports.includes(payload.transport as string)) return false;
+  }
+  if (filters.messagePatterns?.length && entry.type === 'message') {
+    const pattern = payload.pattern as string;
+    if (!filters.messagePatterns.some((p) => containsIgnoringCase(pattern, p))) return false;
+  }
+
+  // WebSocket filters
+  if (filters.websocketStatuses?.length && entry.type === 'websocket') {
+    if (!filters.websocketStatuses.includes(payload.status as string)) return false;
+  }
+  if (filters.websocketEvents?.length && entry.type === 'websocket') {
+    const event = payload.event as string;
+    if (!filters.websocketEvents.some((e) => containsIgnoringCase(event, e))) return false;
+  }
+  if (filters.gateways?.length && entry.type === 'websocket') {
+    if (!filters.gateways.includes(payload.gateway as string)) return false;
   }
 
   // Tag filter (case-insensitive)

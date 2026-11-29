@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Filtering
 
-The API accepts 50 filter parameters, and the dashboard reaches them from the
+The API accepts 59 filter parameters, and the dashboard reaches them from the
 header, the search box and the values in each table.
 
 ## Filter Types
@@ -38,8 +38,13 @@ Available on every list:
 - **Duration bounds** (`minDuration`) - API only: `minDuration` and
   `maxDuration` in milliseconds; the dashboard's `slower` becomes a
   `minDuration`, and an entry that measures nothing never matches either
-- **Request** (`requestId`) - API only: everything one request produced, which
-  is what an entry's detail page shows
+- **Request** (`requestId`) - Everything one request produced, which is what an
+  entry's detail page shows. API only, except on the Queries page, where a
+  request's N+1 callout links with it
+- **Trace** (`traceId`) - Everything recorded inside one OpenTelemetry trace,
+  of every type when no `type` is given: 32 hex characters, capitals accepted.
+  API only; an entry's page lists the rest of its trace. See
+  [OpenTelemetry](../integrations/opentelemetry.md)
 
 ### Request Filters
 
@@ -61,9 +66,15 @@ Available on every list:
 
 - **Query Types** (`queryTypes`) - SELECT, INSERT, UPDATE, DELETE, CREATE,
   DROP, ALTER: what the statement starts with
-- **Sources** (`sources`) - `typeorm` or `prisma`, the two the watcher records
+- **Sources** (`sources`) - `typeorm`, `prisma` or `mongodb`, the three the
+  watcher records
 - **Slow Queries** (`slow`) - `true` for queries over the watcher's
   `slowThreshold`
+- **N+1** (`nPlusOne`) - `true` for the runs of a statement one request
+  repeated, tagged `N+1` by the query watcher's
+  [N+1 detection](../watchers/query.md#n1-detection); `false` for the rest. On
+  requests, the requests that ran one. The **N+1 Only** switch on both pages
+  sets it
 
 ### Exception Filters
 
@@ -75,7 +86,7 @@ Available on every list:
 
 ### Log Filters
 
-- **Levels** (`levels`) - debug, log, warn, error, verbose
+- **Levels** (`levels`) - verbose, debug, log, warn, error, fatal
 - **Contexts** (`contexts`) - Logger context names
 
 ### Event Filters
@@ -132,8 +143,11 @@ Available on every list:
 
 ### Command Filters
 
+- **Kinds** (`commandKinds`) - command, query, event: the CQRS bus it went
+  through. An entry recorded before 0.21.0 has no kind and counts as a command
 - **Names** (`commandNames`) - Contains, against the command's name
-- **Statuses** (`commandStatuses`) - executing, completed, failed
+- **Statuses** (`commandStatuses`) - completed, failed (and executing, on entries
+  recorded before 0.21.0)
 
 ### Gate Filters
 
@@ -159,6 +173,20 @@ Available on every list:
   error badge on a row sets it
 - **N+1** (`hasN1`) - `true` for operations with a suspected N+1; the N+1
   badge on a row sets it
+
+### Message Filters
+
+- **Statuses** (`messageStatuses`) - completed, failed
+- **Transports** (`messageTransports`) - tcp, redis, nats, mqtt, rmq, kafka,
+  grpc, or a custom strategy's name
+- **Patterns** (`messagePatterns`) - Contains, against the pattern as recorded
+  (an object pattern is JSON)
+
+### WebSocket Filters
+
+- **Statuses** (`websocketStatuses`) - completed, failed
+- **Events** (`websocketEvents`) - Contains, against the event name
+- **Gateways** (`gateways`) - The gateway's class name
 
 ## Filter UI Components
 
@@ -194,7 +222,8 @@ applied by the server alongside the other filters.
 
 Some lists carry a control of their own:
 
-- **Queries** - a **Slow Only** switch in the header
+- **Queries** - **Slow Only** and **N+1 Only** switches in the header
+- **Requests** - an **N+1 Only** switch in the header
 - **Exceptions** - **All / Unresolved / Resolved** tabs
 - **GraphQL** - the error and N+1 badges on a row filter the list to operations
   that have them

@@ -14,9 +14,11 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 require('reflect-metadata');
 
-const { Module, Controller, Get, Post, Body } = require('@nestjs/common');
+const { Module, Controller, Get, Post, Body, Inject, Logger } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
-const { NestLensModule } = require('../dist/index.js');
+const { TypeOrmModule } = require('@nestjs/typeorm');
+const { DataSource, EntitySchema } = require('typeorm');
+const { NestLensModule, NestLensLogger } = require('../dist/index.js');
 const { STORAGE } = require('../dist/core/storage/storage.interface.js');
 const { CollectorService } = require('../dist/core/collector.service.js');
 
@@ -24,28 +26,68 @@ const [portArg, configArg] = process.argv.slice(2);
 const port = Number(portArg);
 const nestlens = configArg === 'none' ? undefined : JSON.parse(configArg);
 
+/** A product table in SQLite, in memory: what `GET /bench/work` reads one row at a time. */
+const Product = new EntitySchema({
+  name: 'Product',
+  columns: { id: { type: Number, primary: true, generated: true }, name: { type: String } },
+});
+
+const logger = new Logger('Bench');
+
 class BenchController {
+  constructor(dataSource) {
+    this.products = dataSource.getRepository('Product');
+  }
   ping() {
     return { ok: true };
   }
   order(body) {
     return { id: 'o_1', total: body?.items?.length ?? 0 };
   }
+  /**
+   * What a handler usually does besides answering: five lookups, one per item
+   * (an N+1, so detection counts and tags), an outgoing call, a log line.
+   */
+  async work() {
+    let found = 0;
+    for (let id = 1; id <= 5; id += 1) {
+      if (await this.products.findOneBy({ id })) found += 1;
+    }
+    await fetch(`http://127.0.0.1:${port}/bench/ping`);
+    logger.log(`worked on ${found} products`);
+    return { found };
+  }
 }
 
 const describe = (name) => Object.getOwnPropertyDescriptor(BenchController.prototype, name);
 Get('ping')(BenchController.prototype, 'ping', describe('ping'));
+Get('work')(BenchController.prototype, 'work', describe('work'));
+Inject(DataSource)(BenchController, undefined, 0);
 Body()(BenchController.prototype, 'order', 0);
 Post('order')(BenchController.prototype, 'order', describe('order'));
 Controller('bench')(BenchController);
 
 class AppModule {}
 Module({
-  imports: nestlens ? [NestLensModule.forRoot(nestlens)] : [],
+  imports: [
+    ...(nestlens ? [NestLensModule.forRoot(nestlens)] : []),
+    TypeOrmModule.forRoot({
+      type: 'better-sqlite3',
+      database: ':memory:',
+      entities: [Product],
+      synchronize: true,
+    }),
+  ],
   controllers: [BenchController],
 })(AppModule);
 
-const app = await NestFactory.create(AppModule, { logger: false });
+// The application logger is NestLens's where it is on, so the log line is
+// recorded; the child's stdout is discarded either way.
+const app = await NestFactory.create(AppModule, { bufferLogs: true });
+app.useLogger(nestlens ? app.get(NestLensLogger) : new Logger());
+await app.get(DataSource).getRepository('Product').save(
+  Array.from({ length: 5 }, (_, i) => ({ name: `product ${i}` })),
+);
 await app.listen(port, '127.0.0.1');
 
 let mark = process.cpuUsage();

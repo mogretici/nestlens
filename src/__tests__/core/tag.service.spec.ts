@@ -381,6 +381,18 @@ describe('TagService', () => {
         expect(tags).toContain('ERROR');
       });
 
+      it('tags a fatal line FATAL and ERROR, so an ERROR filter finds it', async () => {
+        const entry = {
+          id: 1,
+          type: 'log' as const,
+          payload: { level: 'fatal', message: 'Out of memory' },
+        } as Entry;
+
+        const tags = await service.autoTag(entry);
+
+        expect(tags).toEqual(expect.arrayContaining(['FATAL', 'ERROR']));
+      });
+
       it('should add WARNING tag for warn level', async () => {
         // Arrange
         const entry = {
@@ -1197,6 +1209,62 @@ describe('TagService', () => {
 
         // Assert
         expect(tags.filter((t) => t === 'SUCCESS')).toHaveLength(1);
+      });
+    });
+
+    describe('Message Tags', () => {
+      const message = (overrides: Record<string, unknown>): Entry =>
+        ({
+          id: 1,
+          type: 'message' as const,
+          payload: {
+            transport: 'kafka',
+            pattern: 'orders',
+            kind: 'event',
+            status: 'completed',
+            duration: 5,
+            ...overrides,
+          },
+        }) as Entry;
+
+      it('tags the transport and the kind', async () => {
+        expect(await service.autoTag(message({}))).toEqual(['KAFKA', 'EVENT']);
+      });
+
+      it('tags a failed and a slow message', async () => {
+        expect(await service.autoTag(message({ status: 'failed', duration: 1500 }))).toEqual([
+          'KAFKA',
+          'EVENT',
+          'ERROR',
+          'SLOW',
+        ]);
+      });
+    });
+
+    describe('WebSocket Tags', () => {
+      const event = (overrides: Record<string, unknown>): Entry =>
+        ({
+          id: 1,
+          type: 'websocket' as const,
+          payload: {
+            event: 'chat',
+            gateway: 'ChatGateway',
+            status: 'completed',
+            duration: 5,
+            ...overrides,
+          },
+        }) as Entry;
+
+      it('tags the adapter when the client said which', async () => {
+        expect(await service.autoTag(event({ adapter: 'socket.io' }))).toEqual(['SOCKET.IO']);
+        expect(await service.autoTag(event({}))).toEqual([]);
+      });
+
+      it('tags a failed and a slow message', async () => {
+        expect(await service.autoTag(event({ status: 'failed', duration: 1500 }))).toEqual([
+          'ERROR',
+          'SLOW',
+        ]);
       });
     });
 

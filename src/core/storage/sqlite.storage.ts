@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import Database, { Database as DatabaseType } from 'better-sqlite3';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -17,6 +17,9 @@ import {
 import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { serializePayload } from './serialize-payload';
+import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
+import { InternalLogger } from '../internal-logger';
+import { countsOfEveryType } from './type-counts';
 
 /**
  * Database row type for nestlens_entries table
@@ -116,7 +119,7 @@ const escapeLike = (value: string): string =>
 
 @Injectable()
 export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(SqliteStorage.name);
+  private readonly logger = new InternalLogger(SqliteStorage.name);
   private db: DatabaseType;
 
   /**
@@ -634,13 +637,10 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       GROUP BY type
     `);
     const byTypeRows = byTypeStmt.all() as TypeCountRow[];
-    const byType = byTypeRows.reduce(
-      (acc, row) => {
-        acc[row.type] = row.count;
-        return acc;
-      },
-      {} as Record<EntryType, number>,
-    );
+    const byType = byTypeRows.reduce((acc, row) => {
+      acc[row.type] = row.count;
+      return acc;
+    }, countsOfEveryType());
 
     return {
       total: aggregateRow.total ?? 0,
@@ -759,6 +759,11 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
     if (filters.requestId) {
       conditions.push('e.request_id = ?');
       params.push(filters.requestId);
+    }
+
+    if (filters.traceId) {
+      conditions.push("json_extract(e.payload, '$.traceId') = ?");
+      params.push(filters.traceId);
     }
 
     // How long it took. `json_extract` gives NULL for an entry that measures
@@ -1051,6 +1056,17 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       params.push(...filters.commandNames.map((n) => `%${escapeLike(n)}%`));
     }
 
+    // Command: commandKinds filter (command, query, event). No `kind` is a
+    // command: the entry predates the query and event buses.
+    if (filters.commandKinds && filters.commandKinds.length > 0) {
+      const placeholders = filters.commandKinds.map(() => '?').join(', ');
+      // Other types pass, as they do on the backends that answer in JavaScript.
+      conditions.push(
+        `(e.type != 'command' OR COALESCE(json_extract(e.payload, '$.kind'), 'command') IN (${placeholders}))`,
+      );
+      params.push(...filters.commandKinds);
+    }
+
     // Gate: gateNames filter
     if (filters.gateNames && filters.gateNames.length > 0) {
       const nameConditions = filters.gateNames
@@ -1140,6 +1156,61 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
           `(json_extract(e.payload, '$.potentialN1') IS NULL OR json_array_length(json_extract(e.payload, '$.potentialN1')) = 0)`,
         );
       }
+    }
+
+    // N+1: the tag the query watcher puts on a request and on each run of the
+    // statement it found.
+    if (filters.nPlusOne !== undefined) {
+      conditions.push(
+        `${filters.nPlusOne ? '' : 'NOT '}EXISTS (SELECT 1 FROM nestlens_tags nt WHERE nt.entry_id = e.id AND nt.tag = ?)`,
+      );
+      params.push(N_PLUS_ONE_TAG);
+    }
+
+    // Message: messageStatuses filter (completed, failed)
+    if (filters.messageStatuses && filters.messageStatuses.length > 0) {
+      const placeholders = filters.messageStatuses.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.status') IN (${placeholders})`);
+      params.push(...filters.messageStatuses);
+    }
+
+    // Message: messageTransports filter (tcp, kafka, nats, ...)
+    if (filters.messageTransports && filters.messageTransports.length > 0) {
+      const placeholders = filters.messageTransports.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.transport') IN (${placeholders})`);
+      params.push(...filters.messageTransports);
+    }
+
+    // Message: messagePatterns filter (contains)
+    if (filters.messagePatterns && filters.messagePatterns.length > 0) {
+      const patternConditions = filters.messagePatterns
+        .map(() => `json_extract(e.payload, '$.pattern') LIKE ? ESCAPE '\\'`)
+        .join(' OR ');
+      conditions.push(`(${patternConditions})`);
+      params.push(...filters.messagePatterns.map((n) => `%${escapeLike(n)}%`));
+    }
+
+    // WebSocket: websocketStatuses filter (completed, failed)
+    if (filters.websocketStatuses && filters.websocketStatuses.length > 0) {
+      const placeholders = filters.websocketStatuses.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.status') IN (${placeholders})`);
+      params.push(...filters.websocketStatuses);
+    }
+
+    // WebSocket: websocketEvents filter (contains)
+    if (filters.websocketEvents && filters.websocketEvents.length > 0) {
+      const eventConditions = filters.websocketEvents
+        .map(() => `json_extract(e.payload, '$.event') LIKE ? ESCAPE '\\'`)
+        .join(' OR ');
+      conditions.push(`(${eventConditions})`);
+      params.push(...filters.websocketEvents.map((n) => `%${escapeLike(n)}%`));
+    }
+
+    // WebSocket: gateways filter
+    if (filters.gateways && filters.gateways.length > 0) {
+      const placeholders = filters.gateways.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.gateway') IN (${placeholders})`);
+      params.push(...filters.gateways);
     }
 
     // Tags filter (OR logic, case-insensitive) - handled separately since it requires JOIN
@@ -1331,13 +1402,10 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       GROUP BY type
     `);
     const byTypeRows = byTypeStmt.all() as TypeCountRow[];
-    const byType = byTypeRows.reduce(
-      (acc, row) => {
-        acc[row.type] = row.count;
-        return acc;
-      },
-      {} as Record<EntryType, number>,
-    );
+    const byType = byTypeRows.reduce((acc, row) => {
+      acc[row.type] = row.count;
+      return acc;
+    }, countsOfEveryType());
 
     const oldestStmt = this.db.prepare(
       'SELECT created_at FROM nestlens_entries ORDER BY id ASC LIMIT 1',

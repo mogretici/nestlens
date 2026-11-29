@@ -23,10 +23,14 @@ import { DashboardController } from './dashboard.controller';
 import { NestLensStreamController } from './stream.controller';
 import { TagController } from './tag.controller';
 import { WatcherStatusController } from './watcher-status.controller';
+import { ReplayController } from './replay.controller';
+import { ReplayService } from '../core/replay/replay.service';
 import { WatcherStatusService } from '../watchers/watcher-status.service';
+import { QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import { NestLensGuard } from './api.guard';
 import { SpaRouteRegistrar } from './spa-wildcard';
 import { toBaseHref } from './route-path';
+import { InternalLogger } from '../core/internal-logger';
 
 /** The resolved `server` block, provided only when one was configured. */
 export const NESTLENS_SERVER_CONFIG = Symbol('NESTLENS_SERVER_CONFIG');
@@ -135,6 +139,7 @@ export class NestLensDashboardModule {
         NestLensApiController,
         TagController,
         WatcherStatusController,
+        ReplayController,
         NestLensStreamController,
         DashboardController,
       ],
@@ -199,7 +204,7 @@ function createAdapter(preferredType: string | undefined): AbstractHttpAdapter {
  */
 @Injectable()
 export class NestLensDashboardServer implements OnApplicationBootstrap, OnModuleDestroy {
-  private readonly logger = new Logger('NestLens');
+  private readonly logger = new InternalLogger('NestLens');
   private application?: INestApplication;
   private bound?: AddressInfo;
   /**
@@ -357,6 +362,16 @@ export class NestLensDashboardServer implements OnApplicationBootstrap, OnModule
       {
         provide: WatcherStatusService,
         useValue: borrow(this.moduleRef.get(WatcherStatusService, { strict: false })),
+      },
+      {
+        provide: QueryExplainService,
+        useValue: borrow(this.moduleRef.get(QueryExplainService, { strict: false })),
+      },
+      // The application's, not one of its own: a replay goes to the server
+      // the application listens on, never to this listener.
+      {
+        provide: ReplayService,
+        useValue: borrow(this.moduleRef.get(ReplayService, { strict: false })),
       },
     ];
   }

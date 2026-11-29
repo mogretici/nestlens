@@ -19,6 +19,7 @@
  *     subscription   start       19ea160c  -
  */
 import { describe, it, expect } from 'vitest';
+import { GraphQLError } from 'graphql';
 import { CollectorService } from '../../../core/collector.service';
 import { instrumentSubscriptions } from '../../../watchers/graphql/subscription/schema-instrumentation';
 import { createSubscriptionTracker } from '../../../watchers/graphql/subscription/subscription.tracker';
@@ -224,6 +225,25 @@ describe('instrumenting a schema', () => {
       await settle();
 
       expect(entries.map((e) => e.payload.subscriptionEvent)).toContain('error');
+    });
+
+    it('records a 4xx-class error the source raises after it started at its status', async () => {
+      const { entries, collector } = recorder();
+      const field: Field = {
+        subscribe: async function* (): AsyncGenerator<unknown> {
+          yield { a: 1 };
+          throw new GraphQLError('not your order', { extensions: { code: 'FORBIDDEN' } });
+        },
+      };
+      instrumentSubscriptions(schemaWith({ orderCreated: field }), trackerFor(collector));
+
+      await expect(
+        drain(field.subscribe({}, {}, {}, info('subscription { x }')) as never),
+      ).rejects.toThrow('not your order');
+      await settle();
+
+      const failed = entries.find((e) => e.payload.subscriptionEvent === 'error');
+      expect(failed?.payload).toMatchObject({ statusCode: 403, hasErrors: true });
     });
 
     it('does not also report a completion after an error', async () => {

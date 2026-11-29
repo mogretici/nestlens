@@ -31,6 +31,20 @@ export interface WatcherStatus {
 /** A watcher, or the logger, that can say whether it is recording. */
 export interface ReportsWatcherStatus {
   watcherStatus(): WatcherStatus;
+  /**
+   * For a watcher whose status follows a connection: `settling` while a first
+   * connection is still being made — neither made nor failed, which is not a
+   * fault and reads as recording — `settled` otherwise. The startup report
+   * waits for `settling` to end, and the status of a watcher that has this is
+   * followed after startup, so a connection lost later is said.
+   */
+  connectionState?(): 'settling' | 'settled';
+  /**
+   * Whether there is a connection to follow now: the watcher is on and has a
+   * host whose connection can change. Read on every follow tick in place of
+   * the status, so it has to cost a field read.
+   */
+  followsConnection?(): boolean;
 }
 
 const DOCS_URL = 'https://nestlens-docs.vercel.app/docs';
