@@ -1,3 +1,80 @@
+# [0.21.0](https://github.com/mogretici/nestlens/compare/v0.20.3...v0.21.0) (2026-11-29)
+
+
+### Bug Fixes
+
+* **api:** answer a loopback connection only under a loopback host name ([8357f37](https://github.com/mogretici/nestlens/commit/8357f3752fe166ad12786325eb46c4ecdbc4c367))
+* **api:** ask for query plans only from the dashboard's origin, two at a time ([999e093](https://github.com/mogretici/nestlens/commit/999e093bb4390284e76267c97c53b1747ca1eafb))
+* **api:** refuse cross-site requests on every route that changes something ([e9bb417](https://github.com/mogretici/nestlens/commit/e9bb417010f28990e2ee6fbe86555f39ed8f6944))
+* **command:** one entry per command and query, recorded when it settles ([a099182](https://github.com/mogretici/nestlens/commit/a09918274debb6366bde58fb88d914f33f9d0821))
+* **dashboard:** offer only the statuses a command is recorded with ([eab304f](https://github.com/mogretici/nestlens/commit/eab304f24ab105be29b17989dc77c8fa28b4ad76))
+* **exception:** hand a GraphQL exception to the application's filter too ([e12ce49](https://github.com/mogretici/nestlens/commit/e12ce490c96b50818b836cad35381d6c0b651a4a))
+* **exception:** never change the application's answer, and record past its filter ([b43363e](https://github.com/mogretici/nestlens/commit/b43363ea26a4ab98cb5087238937ae02cd1b1609))
+* **exception:** one exception entry per request, the one the answer was made from ([77e64ce](https://github.com/mogretici/nestlens/commit/77e64ce27eb016b5987ebee3a2c635392d32c331))
+* **exception:** record a message's exception once on a transport with no context object ([a6af580](https://github.com/mogretici/nestlens/commit/a6af580d19bc542a91cd0d2f4a9975c384c4ccbe))
+* **exception:** start in a standalone application context on NestJS 9 ([ec21f3d](https://github.com/mogretici/nestlens/commit/ec21f3db482f402766a409332c031ec839efb40f))
+* **graphql:** give an operation the HTTP request's id, which its resolvers' entries carry ([5174be5](https://github.com/mogretici/nestlens/commit/5174be57b42904d85fa37078ace945d66ee11267))
+* **graphql:** record a subscription that fails mid-stream at its error's status ([bf22fb3](https://github.com/mogretici/nestlens/commit/bf22fb31ef5c25d67420f0cb40abc723af3c254b))
+* **http-client:** mask a body axios hands over already serialised ([e668478](https://github.com/mogretici/nestlens/commit/e66847889bc361faff08d78810254c3d0723edfa))
+* **http-client:** read an axios call's resolved URL for ignoreHosts, ignorePaths and the entry ([bb6671d](https://github.com/mogretici/nestlens/commit/bb6671d5e871b032b9d93d2b0b300837299fe360))
+* **http-client:** record a call in its caller's trace and leave out OpenTelemetry exports ([7a02eac](https://github.com/mogretici/nestlens/commit/7a02eac428c3bd3771307332dbe116bf3cf80ddc))
+* **job:** one bounded wait per Redis, and a docstring that says so ([3a995f2](https://github.com/mogretici/nestlens/commit/3a995f23cf264ad41077c0a74a0fc78bf40d0f1a))
+* **job:** wait on a Redis again once its start read settles either way ([fe415f4](https://github.com/mogretici/nestlens/commit/fe415f4398ac9abdc6fcdb6cbfde77400312e8c1))
+* **log:** hand the application logger to the next NestLens in the process ([36b358b](https://github.com/mogretici/nestlens/commit/36b358bc24288fe5a3f4e0d5575ee401828cbc41))
+* **log:** mark NestLens's own fatal lines as its own ([8657329](https://github.com/mogretici/nestlens/commit/8657329e80af7ae8dd4106813a70469300a50e59))
+* **log:** print NestLensLogger.fatal() as an error on NestJS 9 ([acef6c4](https://github.com/mogretici/nestlens/commit/acef6c4e479cda3b2b3c304dc3900189f3887ea0))
+* **log:** record an application line whatever its context is named ([de9115a](https://github.com/mogretici/nestlens/commit/de9115ab407f2c07486d03137189701ea39c703a))
+* **log:** record pino's fields from the line it wrote, after redact and serializers ([10f278e](https://github.com/mogretici/nestlens/commit/10f278e363a9167011ffc49ca6933212074e7493))
+* **masking:** a term covers the words a name ends with, the same in every watcher ([92d885d](https://github.com/mogretici/nestlens/commit/92d885d93f914e00e89b016f2cda8c186a37fac1))
+* **masking:** count a short term where it starts a word, not only where it ends one ([b2487dd](https://github.com/mogretici/nestlens/commit/b2487dd6973ae39fd34ddda2a91a16d0d91e63a6))
+* **masking:** mask a credential an API takes in the URL path ([bb3bd60](https://github.com/mogretici/nestlens/commit/bb3bd604c12ffb0b2060033cf083fedfb400a53d))
+* **masking:** mask a name containing a term unless its tail only describes the value ([972123f](https://github.com/mogretici/nestlens/commit/972123f0a0bc8b9f4f304fd9141386fb98abae2e))
+* **masking:** mask a thrown class instance and what its toJSON returns ([d95c982](https://github.com/mogretici/nestlens/commit/d95c9827e6721f26b88cc9a3be857d79348c4b54))
+* **masking:** mask a thrown object's keys before describing it ([cebc9bb](https://github.com/mogretici/nestlens/commit/cebc9bbe06ef416a08798f7cf33d96a709b34d2a))
+* **masking:** one string for a masked value, and maskReplacement everywhere ([7fdac60](https://github.com/mogretici/nestlens/commit/7fdac6054d4d820ed9b378105121ad953a3092ee))
+* **masking:** sensitiveHeaders masks every entry's headers, from one list ([de3a3d2](https://github.com/mogretici/nestlens/commit/de3a3d2578ca577b3b668f1f793a9c40a69ceb44))
+* **query:** a query plan can never run a second statement on Postgres ([c94b83b](https://github.com/mogretici/nestlens/commit/c94b83bd351e9d5c8627dddf3568b0abb6cc425c))
+* **query:** bound the MongoDB commands waiting for a reply by their size ([5fcd31f](https://github.com/mogretici/nestlens/commit/5fcd31f96ceb909ed0b6bd942fadec838070c799))
+* **query:** count MongoDB commands for N+1 by their shape, without getMore ([59d02ff](https://github.com/mogretici/nestlens/commit/59d02ff436df4b7038d0ac3720ca7a8694710bee))
+* **query:** count N+1s in message handlers, and let every request context go ([8b2c7b5](https://github.com/mogretici/nestlens/commit/8b2c7b5c38c1aa3677be17b9cf01ee4dbd2de8a0))
+* **query:** gate query plans by environment, as request replay is ([9059d41](https://github.com/mogretici/nestlens/commit/9059d41d596c85b1dbc90d392bf8bc28471d8de6))
+* **query:** keep a query plan's own statements out of the Queries tab ([053ceb3](https://github.com/mogretici/nestlens/commit/053ceb3b1159a491a45fd0aa35a29e9e259662aa))
+* **query:** record a failed Prisma 6.14+ and 7 operation, with what failed ([aa48fa7](https://github.com/mogretici/nestlens/commit/aa48fa7937d75a80400831c9c975bd233adc64fa))
+* **query:** record a Prisma client built with $extends ([e90b1e7](https://github.com/mogretici/nestlens/commit/e90b1e7f08dd2a974abcd9663ff1fa0d55943d46))
+* **replay:** refuse NestLens's own paths in any letter case ([3bd7532](https://github.com/mogretici/nestlens/commit/3bd7532be27b776e309c9093925e308916991396))
+* **request:** a request whose handler threw is a failure, whatever the filter answered ([a6dfae8](https://github.com/mogretici/nestlens/commit/a6dfae806019a00a0c2f357dcb65a250f75c3927))
+* **request:** count any throw but an HttpException below 500 as a failure ([15de7e9](https://github.com/mogretici/nestlens/commit/15de7e9a66894db8e4839c6a4e6b1a2074bc4de3))
+* **request:** hold shutdown until a failed request is buffered, not just built ([b3682fb](https://github.com/mogretici/nestlens/commit/b3682fbad6c7be3ccb3a57db2a491a6a80a58583))
+* **request:** write a failed request still waiting for its answer at shutdown ([3176835](https://github.com/mogretici/nestlens/commit/31768350652791e136f6ca2b49eea9c616e4c449))
+* **status:** wait for first connections before the startup report ([9926ead](https://github.com/mogretici/nestlens/commit/9926ead097b5faca0543ef9f2589e43af167ef60))
+* **storage:** count every entry type in stats, 0 where there are none ([dcba2ab](https://github.com/mogretici/nestlens/commit/dcba2abeeff24a2bca925993f6e507b322a6c05b))
+* **watchers:** give an inherited method back by taking the wrapper off ([b62403d](https://github.com/mogretici/nestlens/commit/b62403d0d13aae2f4592d0ed8bc16cd8559c7c65))
+* **watchers:** record a call that threw undefined as failed ([0b74faa](https://github.com/mogretici/nestlens/commit/0b74faa5e1682be7854a6cee2a1c55b41be063bd))
+
+
+### Features
+
+* **api:** replay a recorded request into the application, off by default ([30bd618](https://github.com/mogretici/nestlens/commit/30bd618f8b9a068d62763c3267d82b3e32d5c7dd))
+* **command:** record the CQRS QueryBus and EventBus, found with nothing handed over ([db3b6fa](https://github.com/mogretici/nestlens/commit/db3b6fa3df650dcd304bec7b7456cd6d7e113172))
+* **dashboard:** Messages and WebSockets pages ([dec479e](https://github.com/mogretici/nestlens/commit/dec479e65a8ac2df9186c2b474987bd5e7fa8d57))
+* **dashboard:** replay a request from its page, edited and confirmed ([dbeaaa8](https://github.com/mogretici/nestlens/commit/dbeaaa838342fd3374b7e5a00b48d5f8acff81b5))
+* **http-client:** leave a handed-over axios call's redirect hops to it ([37129b9](https://github.com/mogretici/nestlens/commit/37129b918b30f955ff78d2d3aacef9dd3cdd9df7))
+* **http-client:** leave out a call by its path with ignorePaths ([ca0742a](https://github.com/mogretici/nestlens/commit/ca0742a99e16f674f31dd02a1ecf84fc8b5edc57))
+* **http-client:** record fetch and node:http calls through diagnostics channels ([f755c4e](https://github.com/mogretici/nestlens/commit/f755c4ec5c20e910b33525e3d2533317967c1c99))
+* **log:** record the application's own logger, and pino and winston ([89628b5](https://github.com/mogretici/nestlens/commit/89628b5bb40c0f75c743840edb5c5214051c2303))
+* **otel:** put the active OpenTelemetry trace on every entry, and link to it ([f859e19](https://github.com/mogretici/nestlens/commit/f859e191173dde561cb657d184459271b353876b))
+* **query:** a recorded SELECT's plan, on request ([44ae386](https://github.com/mogretici/nestlens/commit/44ae38649f585c4c9bf1b58714040334519d222e))
+* **query:** find N+1s in SQL, per request ([7940366](https://github.com/mogretici/nestlens/commit/794036691fbb1edc847d40910c36be1cf75db725))
+* **query:** record MongoDB commands from Mongoose and the native driver ([25a3137](https://github.com/mogretici/nestlens/commit/25a3137ec72ca88edf70a24f3f751e9949c39999))
+* **watchers:** record microservice messages and WebSocket gateway messages ([6e24579](https://github.com/mogretici/nestlens/commit/6e245796143194c185d5ab086c144152205979fc))
+
+
+### Performance Improvements
+
+* **log:** parse no pino line that has no fields to read ([90984b3](https://github.com/mogretici/nestlens/commit/90984b366b2d504fdc824b8473a420732490d428))
+* **query:** fingerprint each statement once, not on every run ([536793a](https://github.com/mogretici/nestlens/commit/536793a0845b8ecbc72c56ffc29256fcc9d37665))
+* **watchers:** follow only the connection watchers that are on and have a host ([c53fbd8](https://github.com/mogretici/nestlens/commit/c53fbd88ddb3edc4ad40da3ee50f0cfe9b059c95))
+
 ## [0.20.3](https://github.com/mogretici/nestlens/compare/v0.20.2...v0.20.3) (2026-11-29)
 
 
