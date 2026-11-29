@@ -31,6 +31,7 @@ import { QueryExplainService } from './watchers/query/explain/query-explain.serv
 import { STORAGE } from './core/storage';
 import { RequestContextMiddleware } from './core/request-context.middleware';
 import { DataMaskerService } from './core/data-masker.service';
+import { assertTraceUrl, traceUrlTemplate } from './core/trace-context';
 import { createStorage } from './core/storage/storage.factory';
 import {
   NestLensApiController,
@@ -358,6 +359,10 @@ export class NestLensModule implements NestModule, OnModuleInit {
         exports: [...OPT_IN_WATCHERS, NestLensLogger],
       };
     }
+
+    // Rendered as an `href` on every entry's page, so refused before anything
+    // is built rather than discovered as a link that runs script.
+    assertTraceUrl(traceUrlTemplate(mergedConfig.openTelemetry));
 
     // Given an address of its own, the dashboard is not registered on this
     // application at all. Leaving the controllers here as well and filtering by

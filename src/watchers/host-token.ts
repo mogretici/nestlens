@@ -19,6 +19,19 @@ import { DiscoveryService, ModuleRef, ModulesContainer } from '@nestjs/core';
  */
 
 /**
+ * What a host is provided under: NestLens's own token, or the class a library
+ * provides it as — `CommandBus` from `@nestjs/cqrs` is its own token.
+ */
+export type HostToken = string | symbol | Function;
+
+const nameOf = (token: HostToken): string =>
+  typeof token === 'symbol'
+    ? (token.description ?? String(token))
+    : typeof token === 'function'
+      ? token.name
+      : token;
+
+/**
  * Every instance provided under `token`, the injected one among them.
  *
  * `CacheModule.register()` in two feature modules is two `CACHE_MANAGER`s, and
@@ -36,7 +49,7 @@ import { DiscoveryService, ModuleRef, ModulesContainer } from '@nestjs/core';
 export const resolveHosts = <T>(
   injected: T | undefined,
   moduleRef: ModuleRef | undefined,
-  token: string | symbol,
+  token: HostToken | readonly HostToken[],
   logger: Logger,
 ): T[] => {
   const given = injected !== undefined && injected !== null ? [injected] : [];
@@ -49,7 +62,8 @@ export const resolveHosts = <T>(
     return given;
   }
 
-  const name = typeof token === 'symbol' ? (token.description ?? String(token)) : token;
+  // Any of them: a host provided under two tokens is one host, as below.
+  const tokens: readonly HostToken[] = Array.isArray(token) ? token : [token as HostToken];
   const found: T[] = [];
 
   // Each provider of the token on its own. `introspect` reads the scope of
@@ -57,7 +71,8 @@ export const resolveHosts = <T>(
   // of them is scoped — so a default-scoped host beside a request-scoped one
   // was dropped, with a warning that said nothing was recorded, or with none.
   for (const wrapper of discovery.getProviders()) {
-    if (wrapper.token !== token) continue;
+    if (!tokens.includes(wrapper.token as HostToken)) continue;
+    const name = nameOf(wrapper.token as HostToken);
 
     if (wrapper.isTransient || !wrapper.isDependencyTreeStatic()) {
       const where = wrapper.host?.name ? ` in ${wrapper.host.name}` : '';
@@ -152,7 +167,7 @@ export interface HostWatcherLifecycle {
 export const attachHosts = <T, W extends HostWatcherLifecycle>(options: {
   injected: T | undefined;
   moduleRef: ModuleRef | undefined;
-  token: string | symbol;
+  token: HostToken | readonly HostToken[];
   logger: Logger;
   watcher: string;
   sibling: (host: T) => W;

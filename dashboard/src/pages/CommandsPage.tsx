@@ -61,8 +61,24 @@ export default function CommandsPage() {
   // Table columns definition
   const tableColumns: Column<CommandEntry>[] = useMemo(() => [
     {
+      key: 'kind',
+      header: 'Kind',
+      width: '100px',
+      render: (entry) => {
+        // Recorded before there were kinds, by the one bus there was.
+        const kind = entry.payload.kind ?? 'command';
+        return (
+          <ClickableBadge
+            onClick={(e) => { e.stopPropagation(); addFilter('kinds', kind); }}
+          >
+            {kind.toUpperCase()}
+          </ClickableBadge>
+        );
+      },
+    },
+    {
       key: 'name',
-      header: 'Command',
+      header: 'Name',
       minWidth: '250px',
       render: (entry) => (
         <ClickableBadge
@@ -164,7 +180,7 @@ export default function CommandsPage() {
           keyExtractor={(entry) => entry.id}
           onRowClick={(entry) => navigate(`/commands/${entry.id}`)}
           rowClassName={(entry) => isHighlighted(entry.id) ? 'highlight-new' : ''}
-          emptyMessage="No commands recorded yet"
+          emptyMessage="No commands, queries or events recorded yet"
           watcher="command"
           error={error}
           onRetry={refresh}

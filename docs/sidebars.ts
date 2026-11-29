@@ -124,6 +124,7 @@ const sidebars: SidebarsConfig = {
         'integrations/mongodb',
         'integrations/bull-bullmq',
         'integrations/redis',
+        'integrations/opentelemetry',
         'integrations/mcp',
         'integrations/custom-integrations',
       ],

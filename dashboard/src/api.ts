@@ -168,6 +168,7 @@ export interface CursorFilters {
   // Command
   commandStatuses?: string[];
   commandNames?: string[];
+  commandKinds?: string[];
   // Gate
   gateNames?: string[];
   gateResults?: string[];
@@ -196,6 +197,8 @@ export interface CursorFilters {
   // Common
   /** Everything one request produced. */
   requestId?: string;
+  /** Everything recorded inside one OpenTelemetry trace. */
+  traceId?: string;
   tags?: string[];
   search?: string;
   /** ISO 8601 instant; only entries recorded at or after it. */
@@ -268,6 +271,7 @@ export async function getEntriesWithCursor(params: {
     // Command filters
     if (f.commandStatuses && f.commandStatuses.length > 0) searchParams.set('commandStatuses', f.commandStatuses.join(','));
     if (f.commandNames && f.commandNames.length > 0) searchParams.set('commandNames', f.commandNames.join(','));
+    if (f.commandKinds && f.commandKinds.length > 0) searchParams.set('commandKinds', f.commandKinds.join(','));
     // Gate filters
     if (f.gateNames && f.gateNames.length > 0) searchParams.set('gateNames', f.gateNames.join(','));
     if (f.gateResults && f.gateResults.length > 0) searchParams.set('gateResults', f.gateResults.join(','));
@@ -294,6 +298,7 @@ export async function getEntriesWithCursor(params: {
     if (f.gateways && f.gateways.length > 0) searchParams.set('gateways', f.gateways.join(','));
     // Common filters
     if (f.requestId) searchParams.set('requestId', f.requestId);
+    if (f.traceId) searchParams.set('traceId', f.traceId);
     if (f.tags && f.tags.length > 0) searchParams.set('tags', f.tags.join(','));
     if (f.search) searchParams.set('search', f.search);
     if (f.from) searchParams.set('from', f.from);

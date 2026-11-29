@@ -241,6 +241,7 @@ describe('the example application', () => {
       .set('x-user-id', NO_PHONE)
       .expect(201);
 
+    await http().get('/orders/1').expect(200);
     await http().get('/orders/1/receipt').expect(200);
     await http().get('/orders/1/receipt?format=pdf').expect(404);
 
@@ -437,6 +438,20 @@ describe('the example application', () => {
     expect(at('/warehouse/stock/999')).toEqual([
       expect.objectContaining({ statusCode: 404 }),
     ]);
+  });
+
+  it('records the CQRS query and event buses, found with nothing handed over', async () => {
+    const kinds = async (kind: string, name: string): Promise<boolean> =>
+      (
+        await eventually<{ kind?: string; name: string }>(
+          'command',
+          (e) => e.payload.kind === kind && e.payload.name === name,
+        )
+      ).some((e) => e.payload.kind === kind && e.payload.name === name);
+
+    expect(await kinds('command', 'ShipOrderCommand')).toBe(true);
+    expect(await kinds('query', 'GetOrderQuery')).toBe(true);
+    expect(await kinds('event', 'OrderShippedEvent')).toBe(true);
   });
 
   it('records each outcome where the application produced one', async () => {

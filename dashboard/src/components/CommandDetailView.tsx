@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { Terminal, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { CommandEntry, JsonValue } from '../types';
+import { CommandEntry, CommandKind, JsonValue } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge from './ClickableBadge';
@@ -14,8 +14,19 @@ interface CommandDetailViewProps {
   entry: CommandEntry;
 }
 
+/** What each bus's entries are called on the page. */
+const KIND_LABELS: Record<CommandKind, { name: string; subtitle: string }> = {
+  command: { name: 'Command', subtitle: 'Command execution' },
+  query: { name: 'Query', subtitle: 'Query execution' },
+  event: { name: 'Event', subtitle: 'Event published' },
+};
+
 export default function CommandDetailView({ entry }: CommandDetailViewProps) {
   const { payload, createdAt } = entry;
+  // No kind is an entry from before there were kinds, and anything else is
+  // not one this page knows: both are shown as a command.
+  const kind: CommandKind =
+    payload.kind === 'query' || payload.kind === 'event' ? payload.kind : 'command';
   const payloadToolbar = useJsonToolbar();
   const resultToolbar = useJsonToolbar();
   const metadataToolbar = useJsonToolbar();
@@ -105,7 +116,7 @@ export default function CommandDetailView({ entry }: CommandDetailViewProps) {
                   {payload.name}
                 </h2>
                 <p className="text-sm text-gray-500 dark:text-gray-400">
-                  Command Execution
+                  {KIND_LABELS[kind].subtitle}
                 </p>
               </div>
             </div>
@@ -118,7 +129,7 @@ export default function CommandDetailView({ entry }: CommandDetailViewProps) {
           <div className="p-4">
             <div className="flex items-center space-x-2 text-gray-500 dark:text-gray-400 mb-1">
               <Terminal className="h-4 w-4" />
-              <span className="text-xs uppercase tracking-wider">Command</span>
+              <span className="text-xs uppercase tracking-wider">{KIND_LABELS[kind].name}</span>
             </div>
             <p className="text-lg font-bold text-gray-900 dark:text-white font-mono truncate" title={payload.name}>
               {payload.name}
@@ -138,9 +149,13 @@ export default function CommandDetailView({ entry }: CommandDetailViewProps) {
               <Clock className="h-4 w-4" />
               <span className="text-xs uppercase tracking-wider">Duration</span>
             </div>
-            <p className="text-lg font-bold text-gray-900 dark:text-white">
-              {payload.duration}<span className="text-sm font-normal text-gray-500 dark:text-gray-400">ms</span>
-            </p>
+            {payload.duration !== undefined ? (
+              <p className="text-lg font-bold text-gray-900 dark:text-white">
+                {payload.duration}<span className="text-sm font-normal text-gray-500 dark:text-gray-400">ms</span>
+              </p>
+            ) : (
+              <p className="text-lg font-bold text-gray-500 dark:text-gray-400">-</p>
+            )}
           </div>
         </div>
       </div>
@@ -166,7 +181,15 @@ export default function CommandDetailView({ entry }: CommandDetailViewProps) {
               }
             />
             <DetailRow
-              label="Command"
+              label="Kind"
+              value={
+                <ClickableBadge listType="commands" filterType="kinds" filterValue={kind}>
+                  {kind.toUpperCase()}
+                </ClickableBadge>
+              }
+            />
+            <DetailRow
+              label={KIND_LABELS[kind].name}
               value={
                 <ClickableBadge listType="commands" filterType="names" filterValue={payload.name}>
                   {payload.name}

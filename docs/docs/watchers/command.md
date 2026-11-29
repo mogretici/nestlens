@@ -4,19 +4,35 @@ sidebar_position: 16
 
 # Command Watcher
 
-The Command Watcher tracks CQRS command execution in NestJS applications, monitoring command handling, performance, and results.
+The Command Watcher records the three buses of `@nestjs/cqrs`: every command
+the `CommandBus` executes, every query the `QueryBus` executes and every event
+the `EventBus` publishes. Each is a `command` entry, and its `kind` says which
+bus it went through.
 
 ## What Gets Captured
 
-- Command name (class name)
-- Handler name, when the command object carries one in a string `handler`
-  property — the bus does not say which handler ran
-- Execution status (executing, completed, failed)
-- Processing duration
-- Command payload
-- Command result
+- Kind: `command`, `query` or `event`
+- Name (the class name)
+- Handler name, when the message carries one in a string `handler` property —
+  the bus does not say which handler ran
+- Status: `executing` and then `completed` or `failed` for a command or a query;
+  one entry for an event, when it is published
+- Duration of a command or a query
+- Payload: the command, query or event itself
+- Result: what the handler of a command or a query returned
 - Error messages
-- Command metadata
+- Metadata: `timestamp`, `userId`, `correlationId` and `version`, when the
+  message has them
+- The request that dispatched it, as for every entry
+
+An event is recorded once, when the bus takes it, as `completed` — or `failed`,
+if `publish()` threw. Its handlers run after that on the bus's own stream, and
+`@nestjs/cqrs` sends a failing handler's error to the `UnhandledExceptionBus`,
+not back to the caller of `publish()`, so the event's entry has no duration and
+no handler result. `publishAll()` records one entry per event.
+
+A command a saga dispatches goes through the `CommandBus`, so it is recorded
+like any other.
 
 ## Configuration
 
@@ -37,9 +53,9 @@ NestLensModule.forRoot({
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `enabled` | boolean | `false` | Enable/disable command tracking |
-| `capturePayload` | boolean | `true` | Capture command payload |
-| `captureResult` | boolean | `true` | Capture command result |
+| `enabled` | boolean | `false` | Enable/disable command, query and event tracking |
+| `capturePayload` | boolean | `true` | Capture the command, query or event |
+| `captureResult` | boolean | `true` | Capture what a command or query returned |
 | `maxPayloadSize` | number | `64 * 1024` | Max payload size (bytes). `0` records the size only, never the content |
 
 ## Payload Structure
@@ -48,46 +64,53 @@ NestLensModule.forRoot({
 interface CommandEntry {
   type: 'command';
   payload: {
-    name: string;               // Command class name
-    handler?: string;           // The command's own `handler` string, if it has one
+    name: string;               // Command, query or event class name
+    kind?: 'command' | 'query' | 'event'; // Absent on entries from before 0.21.0: commands
+    handler?: string;           // The message's own `handler` string, if it has one
     status: 'executing' | 'completed' | 'failed';
-    duration?: number;          // Execution time (ms)
-    payload?: unknown;          // Command data
-    result?: unknown;           // Command result
+    duration?: number;          // Execution time (ms); none for an event
+    payload?: unknown;          // The command, query or event
+    result?: unknown;           // What the handler returned
     error?: string;             // Error message
-    metadata?: Record<string, unknown>; // Command metadata
+    metadata?: Record<string, unknown>; // Message metadata
   };
 }
 ```
 
 ## Usage Example
 
-### Setup CQRS Module
+### Setup
+
+Import `CqrsModule` and switch the watcher on. NestLens finds the
+`CommandBus`, `QueryBus` and `EventBus` where `CqrsModule` provides them, in any
+module, so nothing has to be handed over:
 
 ```typescript
 // Install: npm install @nestjs/cqrs
 import { CqrsModule } from '@nestjs/cqrs';
 
 @Module({
-  imports: [CqrsModule],
+  imports: [
+    NestLensModule.forRoot({ watchers: { command: true } }),
+    CqrsModule.forRoot(),
+  ],
 })
 export class AppModule {}
 ```
 
-### Provide CommandBus to NestLens
+Every argument a bus is called with reaches it unchanged, including the
+`AsyncContext` that `@nestjs/cqrs` 11 and later take after a command, a query
+or an event.
+
+`NESTLENS_COMMAND_BUS` still works. It records a bus `@nestjs/cqrs` does not
+provide, such as one of your own with an `execute()` method, as commands. A
+`CommandBus` provided there as well as by `CqrsModule` is recorded once:
 
 ```typescript
-import { Module } from '@nestjs/common';
-import { CommandBus } from '@nestjs/cqrs';
 import { NESTLENS_COMMAND_BUS } from 'nestlens';
 
 @Module({
-  providers: [
-    {
-      provide: NESTLENS_COMMAND_BUS,
-      useExisting: CommandBus,
-    },
-  ],
+  providers: [{ provide: NESTLENS_COMMAND_BUS, useExisting: MyCommandBus }],
 })
 export class AppModule {}
 ```
@@ -179,9 +202,25 @@ export class UserController {
 }
 ```
 
+### Queries and Events
+
+```typescript
+@QueryHandler(GetUserQuery)
+export class GetUserHandler implements IQueryHandler<GetUserQuery> {
+  execute({ userId }: GetUserQuery): Promise<User> {
+    // Recorded as kind 'query', with the user it returned
+    return this.userRepository.findOneByOrFail({ id: userId });
+  }
+}
+
+// Recorded as kind 'event', once, when it is published
+this.eventBus.publish(new UserCreatedEvent(user.id));
+```
+
 ## Dashboard View
 
-In the NestLens dashboard, command entries show:
+The Commands page has a **Kind** filter (`commandKinds`), and each entry shows
+its kind beside its status. Command entries show:
 
 - Command execution timeline
 - Most executed commands

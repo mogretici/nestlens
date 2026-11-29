@@ -126,11 +126,14 @@ describe('CommandWatcher', () => {
       const bus = createCommandBus();
       watcher = await createWatcher(mockConfig, bus);
 
+      const original = bus.execute;
+
       // Act
       watcher.onModuleInit();
 
       // Assert
-      expect((watcher as any).originalExecute).toBeDefined();
+      expect(bus.execute).not.toBe(original);
+      expect(watcher.watcherStatus().state).toBe('recording');
     });
 
     it('should not setup interceptors when disabled', async () => {
@@ -139,11 +142,13 @@ describe('CommandWatcher', () => {
       const bus = createCommandBus();
       watcher = await createWatcher(mockConfig, bus);
 
+      const original = bus.execute;
+
       // Act
       watcher.onModuleInit();
 
       // Assert
-      expect((watcher as any).originalExecute).toBeUndefined();
+      expect(bus.execute).toBe(original);
     });
 
     it('should handle command bus without execute method', async () => {

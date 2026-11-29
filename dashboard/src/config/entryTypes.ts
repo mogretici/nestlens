@@ -418,6 +418,12 @@ export const ENTRY_TYPES = {
         displayName: 'Command',
         values: [], // Dynamic
       },
+      // The @nestjs/cqrs bus it went through; no kind is a command.
+      kinds: {
+        urlKey: 'commandKinds',
+        displayName: 'Kind',
+        values: ['command', 'query', 'event'],
+      },
     },
   },
 
@@ -618,7 +624,7 @@ export type FilterCategory =
   | 'methods' | 'statuses' | 'paths' | 'controllers' | 'hostnames' | 'ips'
   | 'types' | 'sources' | 'names' | 'levels' | 'contexts'
   | 'queues' | 'operations' | 'commands' | 'formats'
-  | 'actions' | 'entities' | 'results'
+  | 'actions' | 'entities' | 'results' | 'kinds'
   | 'operationTypes' | 'operationNames'
   | 'transports' | 'patterns' | 'events' | 'gateways';
 

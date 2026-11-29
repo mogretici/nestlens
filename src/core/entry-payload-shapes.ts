@@ -1,4 +1,4 @@
-import { Entry, EntryType } from '../types';
+import { Entry, EntryType, TraceCorrelation } from '../types';
 
 /**
  * What a payload key NestLens defines holds, and so how a masking term treats it.
@@ -63,8 +63,19 @@ type PayloadOf<T extends EntryType> = Extract<Entry, { type: T }>['payload'];
  * only under a term that is that name; everything else is matched by
  * substring, as before.
  */
+/**
+ * The trace the collector reads off the active span, on every entry type: ids
+ * and a flag NestLens writes, which the dashboard links to and filters by.
+ */
+const TRACE_FIELDS = {
+  traceId: 'owned',
+  spanId: 'owned',
+  traceSampled: 'owned',
+} as const satisfies ShapeOf<TraceCorrelation>;
+
 export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadOf<T>> } = {
   request: {
+    ...TRACE_FIELDS,
     method: 'owned',
     url: 'owned',
     path: 'owned',
@@ -94,6 +105,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     replayOf: 'owned',
   },
   query: {
+    ...TRACE_FIELDS,
     query: 'owned',
     parameters: 'content',
     duration: 'owned',
@@ -104,6 +116,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     stack: 'owned',
   },
   exception: {
+    ...TRACE_FIELDS,
     name: 'owned',
     message: 'owned',
     stack: 'owned',
@@ -113,6 +126,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     origin: { type: 'owned', pattern: 'owned', transport: 'owned', data: 'content' },
   },
   log: {
+    ...TRACE_FIELDS,
     level: 'owned',
     message: 'owned',
     context: 'owned',
@@ -120,6 +134,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     metadata: 'content',
   },
   cache: {
+    ...TRACE_FIELDS,
     operation: 'owned',
     key: 'owned',
     hit: 'owned',
@@ -128,12 +143,14 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
   },
   event: {
+    ...TRACE_FIELDS,
     name: 'owned',
     payload: 'content',
     listeners: 'owned',
     duration: 'owned',
   },
   job: {
+    ...TRACE_FIELDS,
     name: 'owned',
     queue: 'owned',
     data: 'content',
@@ -144,6 +161,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     result: 'content',
   },
   schedule: {
+    ...TRACE_FIELDS,
     name: 'owned',
     cron: 'owned',
     interval: 'owned',
@@ -154,6 +172,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     nextRun: 'owned',
   },
   mail: {
+    ...TRACE_FIELDS,
     to: 'content',
     cc: 'content',
     bcc: 'content',
@@ -166,6 +185,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     duration: 'owned',
   },
   'http-client': {
+    ...TRACE_FIELDS,
     method: 'owned',
     url: 'owned',
     hostname: 'owned',
@@ -179,6 +199,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   redis: {
+    ...TRACE_FIELDS,
     command: 'owned',
     args: 'content',
     duration: 'owned',
@@ -188,6 +209,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   model: {
+    ...TRACE_FIELDS,
     action: 'owned',
     entity: 'owned',
     source: 'owned',
@@ -198,6 +220,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   notification: {
+    ...TRACE_FIELDS,
     type: 'owned',
     recipient: 'content',
     title: 'content',
@@ -208,6 +231,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   view: {
+    ...TRACE_FIELDS,
     template: 'owned',
     format: 'owned',
     duration: 'owned',
@@ -219,7 +243,9 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   command: {
+    ...TRACE_FIELDS,
     name: 'owned',
+    kind: 'owned',
     handler: 'owned',
     status: 'owned',
     duration: 'owned',
@@ -229,6 +255,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     metadata: 'content',
   },
   gate: {
+    ...TRACE_FIELDS,
     gate: 'owned',
     action: 'owned',
     subject: 'owned',
@@ -239,6 +266,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     context: 'content',
   },
   batch: {
+    ...TRACE_FIELDS,
     name: 'owned',
     operation: 'owned',
     totalItems: 'owned',
@@ -251,6 +279,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     memory: 'owned',
   },
   dump: {
+    ...TRACE_FIELDS,
     operation: 'owned',
     format: 'owned',
     source: 'content',
@@ -264,6 +293,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     error: 'content',
   },
   graphql: {
+    ...TRACE_FIELDS,
     operationName: 'owned',
     operationType: 'owned',
     query: 'owned',
@@ -310,6 +340,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     },
   },
   message: {
+    ...TRACE_FIELDS,
     transport: 'owned',
     pattern: 'owned',
     kind: 'owned',
@@ -341,6 +372,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     },
   },
   websocket: {
+    ...TRACE_FIELDS,
     event: 'owned',
     gateway: 'owned',
     handler: 'owned',

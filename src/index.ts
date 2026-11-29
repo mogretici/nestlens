@@ -17,6 +17,8 @@ export {
   SamplingConfig,
   // Replaying a recorded request
   ReplayConfig,
+  // Linking entries to an OpenTelemetry trace
+  OpenTelemetryConfig,
   // Watcher configs
   RequestWatcherConfig,
   QueryWatcherConfig,

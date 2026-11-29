@@ -51,6 +51,8 @@ export type FilterCategory =
   | 'operations' | 'formats'
   // Redis categories
   | 'commands'
+  // Command categories: which @nestjs/cqrs bus
+  | 'kinds'
   // Gate categories
   | 'results'
   // GraphQL categories

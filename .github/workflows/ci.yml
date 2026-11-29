@@ -247,6 +247,9 @@ jobs:
           #   cache-manager — `@nestjs/cache-manager` 12 admits NestJS 9 to 12,
           #     so every application installs it. It is ESM only, which is
           #     worth knowing on the NestJS 9 to 11 rows.
+          #   cqrs — `@nestjs/cqrs`: 10 admits NestJS 9 and 10, 11 admits 10
+          #     and 11, 12 admits 12. 10 has no `AsyncContext`; the spec that
+          #     needs one skips on that row.
           - nestjs: 9
             schedule: 4
             mercurius: 14
@@ -255,6 +258,7 @@ jobs:
             typeorm: 10
             axios: 3
             cache-manager: 12
+            cqrs: 10
           - nestjs: 10
             schedule: 6
             mercurius: 14
@@ -263,6 +267,7 @@ jobs:
             typeorm: 12
             axios: 12
             cache-manager: 12
+            cqrs: 11
           - nestjs: 11
             schedule: 12
             mercurius: 16
@@ -271,6 +276,7 @@ jobs:
             typeorm: 12
             axios: 12
             cache-manager: 12
+            cqrs: 11
           - nestjs: 12
             schedule: 12
             mercurius: 16
@@ -279,6 +285,7 @@ jobs:
             typeorm: 12
             axios: 12
             cache-manager: 12
+            cqrs: 12
           # The exact floor `engines` names, which `node: 22` never selects. A
           # Node that is not on the axis makes a job of its own carrying only
           # the keys written here, so the NestJS 12 companions are repeated in
@@ -293,6 +300,7 @@ jobs:
             typeorm: 12
             axios: 12
             cache-manager: 12
+            cqrs: 12
 
     steps:
       - name: Checkout
@@ -341,6 +349,7 @@ jobs:
             @nestjs/typeorm@${{ matrix.typeorm }} \
             @nestjs/axios@${{ matrix.axios }} \
             @nestjs/cache-manager@${{ matrix.cache-manager }} \
+            @nestjs/cqrs@${{ matrix.cqrs }} \
             mercurius@${{ matrix.mercurius }}
 
       # Installing a companion package can drag NestJS back up through peer
@@ -370,6 +379,7 @@ jobs:
             "@nestjs/typeorm": "${{ matrix.typeorm }}",
             "@nestjs/axios": "${{ matrix.axios }}",
             "@nestjs/cache-manager": "${{ matrix.cache-manager }}",
+            "@nestjs/cqrs": "${{ matrix.cqrs }}",
             "mercurius": "${{ matrix.mercurius }}"
             }
         run: |

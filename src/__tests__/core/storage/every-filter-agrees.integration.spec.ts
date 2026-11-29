@@ -272,6 +272,26 @@ const CASES: Record<string, Case> = {
     keep: { name: 'migrate-db', status: 'completed' },
     drop: { name: 'seed-db', status: 'completed' },
   },
+  commandKinds: {
+    filters: { commandKinds: ['query'] },
+    type: 'command',
+    keep: { name: 'FindOrderQuery', kind: 'query', status: 'completed' },
+    drop: { name: 'ShipOrderCommand', kind: 'command', status: 'completed' },
+  },
+  commandKindsUnwritten: {
+    // An entry recorded before there were kinds is a command: the bus that
+    // recorded it was the CommandBus.
+    filters: { commandKinds: ['command'] },
+    type: 'command',
+    keep: { name: 'ShipOrderCommand', status: 'completed' },
+    drop: { name: 'OrderShippedEvent', kind: 'event', status: 'completed' },
+  },
+  traceId: {
+    filters: { traceId: '4bf92f3577b34da6a3ce929d0e0e4736' },
+    type: 'log',
+    keep: { level: 'info', message: 'a', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' },
+    drop: { level: 'info', message: 'b', traceId: '0af7651916cd43dd8448eb211c80319c' },
+  },
   gateNames: {
     filters: { gateNames: ['orders'] },
     type: 'gate',
@@ -480,9 +500,12 @@ describe('every filter agrees across backends', () => {
           payload: { ...testCase.keep, __case: key },
         } as unknown as Entry);
 
+        // Labelled apart from the kept one: with one label for both, a filter
+        // that kept the wrong entry of the pair answered the same as one that
+        // kept the right one.
         const dropped = await storage.save({
           type: testCase.type,
-          payload: { ...testCase.drop, __case: key },
+          payload: { ...testCase.drop, __case: `${key}:drop` },
         } as unknown as Entry);
 
         if (testCase.keepTags) await storage.addTags(kept.id as number, testCase.keepTags);
@@ -522,7 +545,7 @@ describe('every filter agrees across backends', () => {
 
         const cases = page.data
           .map((entry) => (entry.payload as { __case?: string }).__case)
-          .filter((c) => c === key);
+          .filter((c) => c === key || c === `${key}:drop`);
 
         collected.push({ name, ids: JSON.stringify(cases) });
       }

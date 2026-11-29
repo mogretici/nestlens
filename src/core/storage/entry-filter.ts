@@ -131,6 +131,7 @@ export const matchesEntryFilters = (
   if (filters.to && entry.createdAt > filters.to) return false;
 
   if (filters.requestId && entry.requestId !== filters.requestId) return false;
+  if (filters.traceId && payload.traceId !== filters.traceId) return false;
 
   // How long it took. An entry that measures nothing — a log line, a cache
   // read that records no duration — cannot satisfy a bound on one, so asking
@@ -286,6 +287,11 @@ export const matchesEntryFilters = (
   if (filters.commandNames?.length && entry.type === 'command') {
     const name = payload.name as string;
     if (!filters.commandNames.some((n) => containsIgnoringCase(name, n))) return false;
+  }
+  if (filters.commandKinds?.length && entry.type === 'command') {
+    // Recorded before there were kinds, by the one bus there was.
+    const kind = (payload.kind as string | undefined) ?? 'command';
+    if (!filters.commandKinds.includes(kind)) return false;
   }
 
   // Gate filters

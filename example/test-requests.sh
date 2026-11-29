@@ -164,7 +164,9 @@ echo "  Bob placed order ${SHIPPED:-?} (PlaceOrderCommand, order.created, confir
 req POST "/orders/$SHIPPED/ship" "" "$MEMBER"
 echo "  Bob tried to ship it (gate denied)"
 req POST "/orders/$SHIPPED/ship" "" "$ADMIN"
-echo "  Alice shipped it (ShipOrderCommand; email, SMS, socket and webhook notifications)"
+echo "  Alice shipped it (ShipOrderCommand, OrderShippedEvent; email, SMS, socket and webhook notifications)"
+req GET "/orders/$SHIPPED"
+echo "  read it back (GetOrderQuery)"
 req POST "/orders/$SHIPPED/ship" "" "$ADMIN"
 echo "  Alice shipped it again (the command fails: it is not pending)"
 CANCELLED=$(call POST "/orders" '{"productIds":[3]}' "$NO_PHONE" | id_of)

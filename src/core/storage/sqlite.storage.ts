@@ -763,6 +763,11 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       params.push(filters.requestId);
     }
 
+    if (filters.traceId) {
+      conditions.push("json_extract(e.payload, '$.traceId') = ?");
+      params.push(filters.traceId);
+    }
+
     // How long it took. `json_extract` gives NULL for an entry that measures
     // nothing, and a NULL comparison is not true, so those are excluded — the
     // same answer the other two backends give.
@@ -1051,6 +1056,17 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
         .join(' OR ');
       conditions.push(`(${nameConditions})`);
       params.push(...filters.commandNames.map((n) => `%${escapeLike(n)}%`));
+    }
+
+    // Command: commandKinds filter (command, query, event). No `kind` is a
+    // command: the entry predates the query and event buses.
+    if (filters.commandKinds && filters.commandKinds.length > 0) {
+      const placeholders = filters.commandKinds.map(() => '?').join(', ');
+      // Other types pass, as they do on the backends that answer in JavaScript.
+      conditions.push(
+        `(e.type != 'command' OR COALESCE(json_extract(e.payload, '$.kind'), 'command') IN (${placeholders}))`,
+      );
+      params.push(...filters.commandKinds);
     }
 
     // Gate: gateNames filter

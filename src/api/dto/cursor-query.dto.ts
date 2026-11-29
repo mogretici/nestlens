@@ -1,4 +1,5 @@
-import { IsISO8601, IsIn, IsString, MaxLength } from 'class-validator';
+import { Transform, TransformFnParams } from 'class-transformer';
+import { IsISO8601, IsIn, IsString, Matches, MaxLength } from 'class-validator';
 import {
   TransformLimit,
   TransformSequence,
@@ -91,6 +92,23 @@ export class CursorQueryDto {
   @IsString()
   @MaxLength(200)
   requestId?: string;
+
+  /**
+   * Everything recorded inside one OpenTelemetry trace, of any type.
+   *
+   * 32 hex characters, as W3C Trace Context writes it. Capitals are accepted
+   * and lowered, since some backends display ids that way; storage holds them
+   * as OpenTelemetry writes them, in lowercase. The pattern is checked
+   * case-insensitively so it holds on the raw string as well — a host with a
+   * class-transformer of its own validates without running the transform.
+   */
+  @IsOptionalParameter()
+  @Transform(({ value }: TransformFnParams) =>
+    typeof value === 'string' ? value.toLowerCase() : value,
+  )
+  @IsString()
+  @Matches(/^[0-9a-f]{32}$/i, { message: 'traceId must be 32 hexadecimal characters' })
+  traceId?: string;
 
   // ==================== Log Filters ====================
 
@@ -280,6 +298,12 @@ export class CursorQueryDto {
   @IsCommaSeparatedStrings()
   commandNames?: string[];
 
+  /** Which CQRS bus: `command`, `query` or `event`. */
+  @IsOptionalParameter()
+  @TransformCommaSeparatedArray()
+  @IsCommaSeparatedStrings()
+  commandKinds?: string[];
+
   // ==================== Gate Filters ====================
 
   @IsOptionalParameter()
@@ -422,6 +446,7 @@ export class CursorQueryDto {
     'minDuration',
     'maxDuration',
     'requestId',
+    'traceId',
     'levels',
     'contexts',
     'queryTypes',
@@ -454,6 +479,7 @@ export class CursorQueryDto {
     'viewStatuses',
     'commandStatuses',
     'commandNames',
+    'commandKinds',
     'gateNames',
     'gateResults',
     'batchStatuses',

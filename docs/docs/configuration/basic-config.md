@@ -14,6 +14,7 @@ interface NestLensConfig {
   trustProxy?: boolean; // honour X-Forwarded-Prefix, off by default
   sampling?: SamplingConfig; // record a fraction; absent records everything
   server?: DashboardServerConfig; // a listener of its own; absent by default
+  openTelemetry?: boolean | OpenTelemetryConfig; // trace ids on entries; on with @opentelemetry/api
   authorization?: AuthorizationConfig;
   storage?: StorageConfig;
   pruning?: PruningConfig;
@@ -198,6 +199,28 @@ Authorization is unaffected — `allowedIps`, `canAccess`, `requiredRoles` and t
 rest are enforced on this listener too.
 
 See [Network Isolation](../security/network-isolation.md) for the full picture.
+
+### openTelemetry
+
+Puts the active OpenTelemetry trace on every entry, and links each entry's page
+to it in your tracing backend.
+
+- **Type**: `boolean | { enabled?: boolean; traceUrl?: string }`
+- **Default**: on whenever `@opentelemetry/api` is installed; nothing is added
+  outside a span
+
+```typescript
+NestLensModule.forRoot({
+  openTelemetry: {
+    traceUrl: 'https://grafana.example.com/explore?traceId={traceId}',
+  },
+});
+```
+
+`traceUrl` is an `http:` or `https:` URL with `{traceId}` in it, and `{spanId}`
+if your backend takes one. Any other scheme, or a template without `{traceId}`,
+stops the application starting. `openTelemetry: false` records no trace ids.
+See [OpenTelemetry](../integrations/opentelemetry.md).
 
 ## Watchers Configuration
 

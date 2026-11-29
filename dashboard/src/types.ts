@@ -76,6 +76,33 @@ export interface NPlusOneFinding {
   duration: number;
 }
 
+/**
+ * The OpenTelemetry trace an entry was recorded in, which the collector puts
+ * on any payload recorded inside a span.
+ */
+export interface TraceCorrelation {
+  traceId: string;
+  spanId?: string;
+  /** `false` when the SDK dropped the trace, so the tracing backend has no record of it. */
+  traceSampled?: boolean;
+}
+
+/**
+ * The trace on an entry's payload, read field by field: a payload is whatever
+ * storage handed back, so nothing here is taken on trust.
+ */
+export function traceOf(entry: Entry): TraceCorrelation | undefined {
+  const payload = entry.payload as unknown as Record<string, unknown> | null | undefined;
+  const traceId = payload?.traceId;
+  if (typeof traceId !== 'string' || traceId.length === 0) return undefined;
+
+  return {
+    traceId,
+    spanId: typeof payload?.spanId === 'string' ? payload.spanId : undefined,
+    traceSampled: typeof payload?.traceSampled === 'boolean' ? payload.traceSampled : undefined,
+  };
+}
+
 export interface RequestPayload {
   method: string;
   url: string;
@@ -303,8 +330,13 @@ export interface ViewPayload {
   error?: string;
 }
 
+/** Which CQRS bus a command entry was recorded on. */
+export type CommandKind = 'command' | 'query' | 'event';
+
 export interface CommandPayload {
   name: string;
+  /** Absent on entries recorded before there were kinds: those are commands. */
+  kind?: CommandKind;
   handler?: string;
   status: 'executing' | 'completed' | 'failed';
   duration?: number;
@@ -708,6 +740,8 @@ export interface ApiResponse<T> {
     offset: number;
   };
   related?: Entry[];
+  /** Where the entry's trace opens in the tracing backend, when `openTelemetry.traceUrl` is set. */
+  traceUrl?: string;
   error?: string;
 }
 
