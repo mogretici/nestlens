@@ -38,6 +38,9 @@ interface CronJobLike {
   nextDate?: () => unknown;
   /** What `fireOnTick` calls, in `cron` 2, 3 and 4 alike. */
   _callbacks?: unknown[];
+  /** cron 3 and 4: a tick returns early while one of these runs is going. */
+  waitForCompletion?: boolean;
+  _isCallbackRunning?: boolean;
 }
 
 /** How one callback of a tick ended; never a rejection. */
@@ -93,8 +96,8 @@ export class ScheduleWatcher
   private readonly wrappedErrorHandlers = new Map<CronJobLike, unknown>();
   /** Every cron job whose tick was replaced, so it can be put back. */
   private readonly wrappedTicks = new Map<CronJobLike, () => unknown>();
-  /** Every cron job whose callbacks were replaced, and what they were. */
-  private readonly wrappedCallbacks = new Map<CronJobLike, unknown[]>();
+  /** For every job, each wrapper put in its `_callbacks` and the callback it stands for. */
+  private readonly wrappedCallbacks = new Map<CronJobLike, Map<unknown, unknown>>();
   /** The registry is found during bootstrap, so the startup report waits for it. */
   private readonly releaseStartupReport: () => void;
 
@@ -369,9 +372,14 @@ export class ScheduleWatcher
       job.fireOnTick = fireOnTick as CronJobLike['fireOnTick'];
     }
 
-    for (const [job, callbacks] of this.wrappedCallbacks) {
-      if (Array.isArray(job._callbacks))
-        job._callbacks.splice(0, job._callbacks.length, ...callbacks);
+    // Slot by slot, and only where the wrapper still is: a callback the
+    // application added or removed since is left as it is.
+    for (const [job, wrappers] of this.wrappedCallbacks) {
+      const callbacks = job._callbacks;
+      if (!Array.isArray(callbacks)) continue;
+      callbacks.forEach((callback, index) => {
+        if (wrappers.has(callback)) callbacks[index] = wrappers.get(callback);
+      });
     }
     this.wrappedCallbacks.clear();
 
@@ -419,7 +427,8 @@ export class ScheduleWatcher
 
     /** Where the callbacks of the tick in progress report how they ended. */
     let outcomesOfRun: Promise<CallbackOutcome>[] | undefined;
-    const observesCallbacks = this.wrapCallbacks(job, (outcome) => outcomesOfRun?.push(outcome));
+    const report = (outcome: Promise<CallbackOutcome>): void => void outcomesOfRun?.push(outcome);
+    const observesCallbacks = this.wrapCallbacks(job, report);
 
     /** Set by the error handler below, read by the tick that caused it. */
     let failure: unknown;
@@ -453,6 +462,16 @@ export class ScheduleWatcher
     }
 
     job.fireOnTick = async (): Promise<void> => {
+      // A tick cron is about to skip, because the previous run of a
+      // `waitForCompletion` job is still going, runs nothing: not a run.
+      if (job.waitForCompletion === true && job._isCallbackRunning === true) {
+        await originalFireOnTick();
+        return;
+      }
+
+      // A callback added since the last tick (`job.addCallback()`) is watched too.
+      if (observesCallbacks) this.wrapCallbacks(job, report);
+
       const startTime = Date.now();
       inFlight += 1;
       if (inFlight === 1) {
@@ -508,39 +527,25 @@ export class ScheduleWatcher
   }
 
   /**
-   * Replaces each callback `cron` will call for this job with one that reports
-   * how it ended. What it returns, what it throws and the `this` it runs with
-   * are the callback's own. Answers whether there were callbacks to wrap.
+   * Replaces each callback `cron` will call for this job, and has not yet
+   * been replaced, with one that reports how it ended. Answers whether the job
+   * keeps its callbacks where they can be reached.
    */
   private wrapCallbacks(
     job: CronJobLike,
     report: (outcome: Promise<CallbackOutcome>) => void,
   ): boolean {
     const callbacks = job._callbacks;
-    if (!Array.isArray(callbacks) || callbacks.length === 0) return false;
-    if (!callbacks.every((callback) => typeof callback === 'function')) return false;
+    if (!Array.isArray(callbacks)) return false;
 
-    this.wrappedCallbacks.set(job, [...callbacks]);
+    const wrappers = this.wrappedCallbacks.get(job) ?? new Map<unknown, unknown>();
+    this.wrappedCallbacks.set(job, wrappers);
 
     callbacks.forEach((callback, index) => {
-      const original = callback as (...args: unknown[]) => unknown;
-      callbacks[index] = function (this: unknown, ...args: unknown[]): unknown {
-        let result: unknown;
-        try {
-          result = original.apply(this, args);
-        } catch (error) {
-          report(Promise.resolve({ failed: true, error }));
-          throw error;
-        }
-
-        report(
-          Promise.resolve(result).then(
-            (): CallbackOutcome => ({ failed: false }),
-            (error: unknown): CallbackOutcome => ({ failed: true, error }),
-          ),
-        );
-        return result;
-      };
+      if (typeof callback !== 'function' || wrappers.has(callback)) return;
+      const wrapper = observeCallback(callback as (...args: unknown[]) => unknown, report);
+      wrappers.set(wrapper, callback);
+      callbacks[index] = wrapper;
     });
 
     return true;
@@ -603,3 +608,47 @@ export class ScheduleWatcher
     this.collector.collect('schedule', payload);
   }
 }
+
+/**
+ * A callback that reports how it ended and otherwise behaves as `original`:
+ * the same `this` and arguments, the same value or exception.
+ *
+ * An async callback's outcome is read through a promise derived from its own,
+ * and that derived promise is what is returned — it settles exactly as the
+ * callback's does. Attaching a handler to the callback's own promise and
+ * returning it, as this first did, marked a rejection handled: `cron` 2 and 3
+ * do not catch an async callback without `waitForCompletion`, and the
+ * `unhandledRejection` the application would have seen disappeared.
+ */
+const observeCallback = (
+  original: (...args: unknown[]) => unknown,
+  report: (outcome: Promise<CallbackOutcome>) => void,
+): ((...args: unknown[]) => unknown) =>
+  function (this: unknown, ...args: unknown[]): unknown {
+    let result: unknown;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      report(Promise.resolve({ failed: true, error }));
+      throw error;
+    }
+
+    if (!isThenable(result)) {
+      report(Promise.resolve({ failed: false }));
+      return result;
+    }
+
+    let settle!: (outcome: CallbackOutcome) => void;
+    report(new Promise<CallbackOutcome>((resolve) => (settle = resolve)));
+
+    return Promise.resolve(result).then(
+      (value) => {
+        settle({ failed: false });
+        return value;
+      },
+      (error: unknown) => {
+        settle({ failed: true, error });
+        throw error;
+      },
+    );
+  };
