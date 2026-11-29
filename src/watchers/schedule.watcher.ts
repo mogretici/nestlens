@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
 import {
   Inject,
   Injectable,
@@ -674,18 +676,78 @@ const observeCallback = (
 /**
  * Whether cron itself calls into a thenable a callback returned.
  *
- * With `waitForCompletion` every cron awaits it. Without, cron 2 and 3 ignore
- * it, and cron 4 calls `catch` on it when it is an object with `then`
- * (job.js:126-139) — cron 4 is told apart by the `errorHandler` field it gives
- * every job, which 2 and 3 do not have.
+ * With `waitForCompletion` every cron awaits it. Without, cron calls `catch`
+ * on an object with `then` from 4.3.4 on (job.js:126-139 in 4.4.0), and
+ * earlier releases never touch it. That is told by the version of the `cron`
+ * the job's class comes from, not by a field: cron 3.4 to 4.3.3 already give
+ * every job an `errorHandler` and still leave the value alone (measured on
+ * 3.5.0 and 4.3.0, which @nestjs/schedule 5.0 and 6.0.0/6.0.1 pin). Where the
+ * version cannot be found the value is left alone, which never runs what
+ * cron would not.
  */
 const consumedByCron = (job: CronJobLike, result: unknown): boolean => {
   if (job.waitForCompletion === true) return true;
-  const isCron4 = Object.prototype.hasOwnProperty.call(job, 'errorHandler');
   return (
-    isCron4 &&
     typeof result === 'object' &&
     result !== null &&
-    typeof (result as { catch?: unknown }).catch === 'function'
+    typeof (result as { catch?: unknown }).catch === 'function' &&
+    cronCatchesThenables((job as { constructor?: unknown }).constructor)
   );
+};
+
+const catchesByClass = new WeakMap<object, boolean>();
+
+/** Whether the `cron` that defines this job class is 4.3.4 or later; read once per class. */
+const cronCatchesThenables = (jobClass: unknown): boolean => {
+  if (typeof jobClass !== 'function') return false;
+  const known = catchesByClass.get(jobClass);
+  if (known !== undefined) return known;
+
+  const version = cronVersionOf(jobClass);
+  const catches = version !== undefined && atLeast(version, [4, 3, 4]);
+  catchesByClass.set(jobClass, catches);
+  return catches;
+};
+
+/**
+ * The version of the `cron` package whose module exports this class: the
+ * loaded module that exports it, then the nearest `package.json` above it
+ * named `cron`. Read without running anything of cron's.
+ */
+const cronVersionOf = (jobClass: object): string | undefined => {
+  for (const loaded of Object.values(require.cache)) {
+    let exported: unknown;
+    try {
+      const exports = loaded?.exports as { CronJob?: unknown } | undefined;
+      exported = exports === jobClass ? jobClass : exports?.CronJob;
+    } catch {
+      continue;
+    }
+    if (exported !== jobClass || !loaded?.filename) continue;
+
+    for (let directory = dirname(loaded.filename); ; directory = dirname(directory)) {
+      try {
+        const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as {
+          name?: unknown;
+          version?: unknown;
+        };
+        if (manifest.name === 'cron' && typeof manifest.version === 'string') {
+          return manifest.version;
+        }
+      } catch {
+        // No package.json here; keep going up.
+      }
+      if (dirname(directory) === directory) break;
+    }
+  }
+  return undefined;
+};
+
+const atLeast = (version: string, floor: [number, number, number]): boolean => {
+  const parts = version.split(/[.-]/).slice(0, 3).map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    const part = parts[i] ?? 0;
+    if (part !== floor[i]) return part > floor[i];
+  }
+  return true;
 };
