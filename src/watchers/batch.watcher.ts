@@ -145,7 +145,7 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
               failed,
               durationMs,
               this.getBatchSize(options),
-              'completed',
+              statusOf(processed, failed),
               errors,
               memoryDelta,
             );
@@ -198,9 +198,6 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
     this.manuallyTracked = true;
 
-    const status: 'completed' | 'partial' | 'failed' =
-      failedItems === 0 ? 'completed' : processedItems > 0 ? 'partial' : 'failed';
-
     this.collectEntry(
       name,
       operation,
@@ -209,7 +206,7 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       failedItems,
       duration,
       options?.batchSize,
-      status,
+      statusOf(processedItems, failedItems),
       options?.errors,
       options?.memory,
     );
@@ -243,6 +240,14 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     this.collector.collect('batch', payload);
   }
 
+  /**
+   * The counts a batch method returned, read as the documentation describes.
+   *
+   * Each count is taken only when it is a number: `processed: 0` is an answer,
+   * and reading it with `||` turned an import that rejected every row into one
+   * that processed all of them. A count left out is what the other one leaves
+   * of the total; with neither, every item is taken as processed.
+   */
   private parseResult(
     result: unknown,
     totalItems: number,
@@ -251,36 +256,22 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     failed: number;
     errors: string[];
   } {
-    try {
-      if (typeof result === 'object' && result !== null) {
-        const r = result as Record<string, unknown>;
-
-        // Try to extract processed/failed counts
-        const processed = r.processed || r.successful || r.success || totalItems;
-        const errorsArray = Array.isArray(r.errors) ? r.errors : [];
-        const failed = r.failed || errorsArray.length || 0;
-        const errors = errorsArray.length > 0 ? errorsArray : r.failures || [];
-
-        return {
-          processed: typeof processed === 'number' ? processed : totalItems,
-          failed: typeof failed === 'number' ? failed : 0,
-          errors: Array.isArray(errors) ? errors.map(String) : [],
-        };
-      }
-
-      // If result is not an object, assume all items were processed
-      return {
-        processed: totalItems,
-        failed: 0,
-        errors: [],
-      };
-    } catch {
-      return {
-        processed: totalItems,
-        failed: 0,
-        errors: [],
-      };
+    if (typeof result !== 'object' || result === null) {
+      return { processed: totalItems, failed: 0, errors: [] };
     }
+
+    const r = result as Record<string, unknown>;
+    const listed = Array.isArray(r.errors) ? r.errors : Array.isArray(r.failures) ? r.failures : [];
+    const errors = listed.map(String);
+
+    const reportedProcessed = firstCount(r, ['processed', 'successful', 'success']);
+    const reportedFailed =
+      firstCount(r, ['failed']) ?? (errors.length > 0 ? errors.length : undefined);
+
+    const processed = reportedProcessed ?? Math.max(totalItems - (reportedFailed ?? 0), 0);
+    const failed = reportedFailed ?? 0;
+
+    return { processed, failed, errors };
   }
 
   private getBatchSize(options: unknown): number | undefined {
@@ -295,3 +286,16 @@ export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     }
   }
 }
+
+/** `completed` when nothing failed, `partial` when some did, `failed` when all did. */
+const statusOf = (processed: number, failed: number): 'completed' | 'partial' | 'failed' =>
+  failed === 0 ? 'completed' : processed > 0 ? 'partial' : 'failed';
+
+/** The first of `keys` that holds a finite, non-negative number. */
+const firstCount = (record: Record<string, unknown>, keys: string[]): number | undefined => {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
+};

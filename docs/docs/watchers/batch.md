@@ -107,6 +107,15 @@ export class BatchService {
 }
 ```
 
+The watcher wraps `process`, `processBatch`, `bulk` and `bulkProcess`, takes
+the item count from the second argument and reads the counts from what the
+method returns: `processed` (or `successful`, `success`) and `failed`, each only
+when it is a number, and `errors` (or `failures`) as the messages. Without
+`failed`, the length of `errors` is the failed count; a count left out is what
+the other leaves of the total; with neither, every item counts as processed.
+The status follows [Batch Status](#batch-status). A method that throws is
+recorded `failed`, every item failed, with the error's message.
+
 ### Manual Tracking
 
 Use the `trackBatch` method for custom implementations:
