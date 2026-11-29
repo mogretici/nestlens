@@ -16,6 +16,7 @@ import { HttpClientEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
+import { readTextBody } from './http-client-body';
 
 /**
  * The axios surface this watcher touches.
@@ -91,6 +92,13 @@ function hasInterceptors(value: unknown): value is AxiosLike {
     typeof (response as InterceptorManager<unknown> | undefined)?.use === 'function'
   );
 }
+
+const contentTypeOf = (headers: Record<string, unknown> | undefined): string | undefined => {
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (name.toLowerCase() === 'content-type' && typeof value === 'string') return value;
+  }
+  return undefined;
+};
 
 // Token for injecting custom axios instance
 export const NESTLENS_HTTP_CLIENT = Symbol('NESTLENS_HTTP_CLIENT');
@@ -312,13 +320,23 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       requestHeaders: this.captureHeaders(config.headers),
       requestBody:
         this.config.captureRequestBody !== false
-          ? this.captureBody(config.data, matchesRequestParam)
+          ? this.captureBody(
+              typeof config.data === 'string'
+                ? readTextBody(config.data, contentTypeOf(config.headers))
+                : config.data,
+              matchesRequestParam,
+            )
           : undefined,
       statusCode,
       responseHeaders: this.captureHeaders(responseHeaders),
       responseBody:
         this.config.captureResponseBody !== false
-          ? this.captureBody(responseData, matchesResponseParam)
+          ? this.captureBody(
+              typeof responseData === 'string'
+                ? readTextBody(responseData, contentTypeOf(responseHeaders))
+                : responseData,
+              matchesResponseParam,
+            )
           : undefined,
       duration,
       error: errorMessage,
