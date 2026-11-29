@@ -20,9 +20,15 @@ export interface ChannelCall {
   requestId?: string;
 }
 
+/** Told where a call that is left to someone else redirects, so its next hop can be left too. */
+export type RedirectListener = (location: string) => void;
+
 export interface ChannelCallSink {
-  /** Asked when a call starts. `false` and nothing more is kept about it. */
-  accepts(method: string, url: string): boolean;
+  /**
+   * Asked when a call starts: `true` to record it, `false` to keep nothing
+   * about it, or a listener to keep nothing but where it redirects.
+   */
+  accepts(method: string, url: string): boolean | RedirectListener;
   /** Bytes of each body to keep, or `undefined` to keep none. */
   readonly requestBodyLimit: number | undefined;
   readonly responseBodyLimit: number | undefined;
@@ -123,6 +129,8 @@ const nodeRequestUrl = (request: NodeRequest): string => {
   return `${request.protocol ?? 'http:'}//${host}${path}`;
 };
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error ?? 'Request failed');
 
@@ -153,9 +161,17 @@ export const subscribeToOutgoingCalls = (
   onFault: (error: unknown) => void,
 ): (() => void) => {
   const inFlight = new WeakMap<object, InFlight>();
+  const leftAlone = new WeakMap<object, { url: string; onRedirect: RedirectListener }>();
 
   const begin = (key: object, method: string, url: string, requestHeaders: HeaderMap): void => {
-    if (isUnrecorded() || !sink.accepts(method, url)) return;
+    if (isUnrecorded()) return;
+
+    const verdict = sink.accepts(method, url);
+    if (typeof verdict === 'function') {
+      leftAlone.set(key, { url, onRedirect: verdict });
+      return;
+    }
+    if (!verdict) return;
 
     inFlight.set(key, {
       startedAt: performance.now(),
@@ -174,6 +190,24 @@ export const subscribeToOutgoingCalls = (
         requestId: currentRequestId(),
       },
     });
+  };
+
+  /** For a call left alone: where its answer sends the client next, if anywhere. */
+  const followed = (key: object, statusCode: number | undefined, headers: HeaderMap): boolean => {
+    const left = leftAlone.get(key);
+    if (!left) return false;
+
+    leftAlone.delete(key);
+    const location = headers.location;
+    if (statusCode === undefined || !REDIRECTS.has(statusCode) || typeof location !== 'string') {
+      return true;
+    }
+    try {
+      left.onRedirect(new URL(location, left.url).href);
+    } catch {
+      // A location no client could follow is followed by none.
+    }
+    return true;
   };
 
   const finish = (key: object, error?: unknown): void => {
@@ -212,10 +246,13 @@ export const subscribeToOutgoingCalls = (
     ),
     'undici:request:headers': guarded<{ request: object; response: UndiciResponse }>(
       ({ request, response }) => {
+        const headers = undiciHeaders(response.headers);
+        if (followed(request, response.statusCode, headers)) return;
+
         const state = inFlight.get(request);
         if (!state) return;
         state.call.statusCode = response.statusCode;
-        state.call.responseHeaders = undiciHeaders(response.headers);
+        state.call.responseHeaders = headers;
       },
     ),
     'undici:request:bodyChunkReceived': guarded<{ request: object; chunk: Uint8Array | string }>(
@@ -235,10 +272,13 @@ export const subscribeToOutgoingCalls = (
     }),
     'http.client.response.finish': guarded<{ request: object; response: NodeResponse }>(
       ({ request, response }) => {
+        const headers = objectHeaders(response.headers);
+        if (followed(request, response.statusCode, headers)) return;
+
         const state = inFlight.get(request);
         if (!state) return;
         state.call.statusCode = response.statusCode;
-        state.call.responseHeaders = objectHeaders(response.headers);
+        state.call.responseHeaders = headers;
 
         // Published when the response's head has arrived; the call is over
         // when its body has been read, or the connection under it has gone.

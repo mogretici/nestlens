@@ -22,7 +22,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { decodeBody, readTextBody } from './http-client-body';
-import { ChannelCall, subscribeToOutgoingCalls } from './http-client-channels';
+import { ChannelCall, RedirectListener, subscribeToOutgoingCalls } from './http-client-channels';
 
 /**
  * The axios surface this watcher touches.
@@ -83,8 +83,11 @@ interface AxiosLike {
  * takes it, and the interceptors give back one nothing took.
  */
 interface Claim {
-  method: string;
+  /** Absent for a redirect's next hop, which may change the method. */
+  method?: string;
   url: string;
+  /** The hops a claimed call was redirected to, given back with it. */
+  hops: Claim[];
 }
 
 /** Claims left untaken past this are the oldest, from calls that never sent. */
@@ -294,17 +297,29 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     };
   }
 
-  private acceptsChannelCall(method: string, url: string): boolean {
+  private acceptsChannelCall(method: string, url: string): boolean | RedirectListener {
     if (isNestLensApi(url) || this.isIgnoredHost(hostnameOf(url))) return false;
 
     const comparable = comparableUrl(url);
     const index = this.claims.findIndex(
-      (claim) => claim.method === method && claim.url === comparable,
+      (claim) => (claim.method ?? method) === method && claim.url === comparable,
     );
     if (index < 0) return true;
 
-    this.claims.splice(index, 1);
-    return false;
+    const [claim] = this.claims.splice(index, 1);
+    // axios follows a redirect itself, and its entry is the whole call.
+    return (location) => this.claimHop(claim, location);
+  }
+
+  private claimHop(claim: Claim, location: string): void {
+    const hop: Claim = { url: comparableUrl(location), hops: [] };
+    claim.hops.push(hop);
+    this.addClaim(hop);
+  }
+
+  private addClaim(claim: Claim): void {
+    this.claims.push(claim);
+    if (this.claims.length > MAX_CLAIMS) this.claims.shift();
   }
 
   private recordChannelCall(call: ChannelCall): void {
@@ -342,9 +357,12 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
       // The URL as written, then: a claim that matches nothing costs a duplicate, never an entry.
     }
 
-    const claim = { method: (config.method ?? 'GET').toUpperCase(), url: comparableUrl(url) };
-    this.claims.push(claim);
-    if (this.claims.length > MAX_CLAIMS) this.claims.shift();
+    const claim: Claim = {
+      method: (config.method ?? 'GET').toUpperCase(),
+      url: comparableUrl(url),
+      hops: [],
+    };
+    this.addClaim(claim);
     this.claimByConfig.set(config, claim);
   }
 
@@ -353,8 +371,12 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     if (!claim) return;
 
     this.claimByConfig.delete(config);
-    const index = this.claims.indexOf(claim);
-    if (index >= 0) this.claims.splice(index, 1);
+    const release = (each: Claim): void => {
+      const index = this.claims.indexOf(each);
+      if (index >= 0) this.claims.splice(index, 1);
+      each.hops.forEach(release);
+    };
+    release(claim);
   }
 
   private isIgnoredHost(hostname: string | undefined): boolean {

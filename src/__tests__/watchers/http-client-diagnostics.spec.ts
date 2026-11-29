@@ -67,6 +67,12 @@ beforeAll(async () => {
       res.end(BIG);
       return;
     }
+    if (url.startsWith('/redirect')) {
+      res.statusCode = 302;
+      res.setHeader('location', `/json?after=${url.split('?')[1] ?? ''}`);
+      res.end();
+      return;
+    }
     if (url.startsWith('/slow')) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
@@ -365,6 +371,30 @@ describe('HttpClientWatcher through diagnostics channels', () => {
       });
       await settle();
       expect(payloads(collect).filter((p) => p.path === '/slow?same=1')).toHaveLength(2);
+    });
+
+    it('records a handed-over instance once when it follows a redirect', async () => {
+      const instance = axios.create();
+      const { collect } = watch({}, instance);
+
+      const response = await instance.post(`${base}/redirect?hop`, { a: 1 });
+      expect(response.status).toBe(200);
+      await (await fetch(`${base}/json?marker=redirect`)).text();
+      await recordedFor(collect, '/json?marker=redirect');
+
+      expect(payloads(collect).map((p) => p.path)).toEqual([
+        '/redirect?hop',
+        '/json?marker=redirect',
+      ]);
+    });
+
+    it('records each hop of a redirect a plain fetch follows', async () => {
+      const { collect } = watch();
+
+      await (await fetch(`${base}/redirect?plain`)).text();
+
+      expect((await recordedFor(collect, '/redirect?plain')).statusCode).toBe(302);
+      expect((await recordedFor(collect, '/json?after=plain')).statusCode).toBe(200);
     });
 
     it('records an instance nobody handed over through the channel', async () => {
