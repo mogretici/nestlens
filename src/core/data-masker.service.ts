@@ -3,6 +3,7 @@ import { isSanitized } from './sanitized-payload';
 import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
 import { PayloadShape } from './entry-payload-shapes';
+import { structureOf } from './payload-structure';
 
 /**
  * Configuration for data masking behavior.
@@ -439,7 +440,9 @@ export class DataMaskerService {
    * `statusCode` too when the whole payload was walked as a body. Its value is
    * still masked with every rule — a URL still has its query string masked, an
    * exception's `request.body` is still walked. A key marked `content`, or not
-   * listed at all, is masked as data, its own name included.
+   * listed at all, is masked as data, its own name included. A key marked
+   * `user` is the authenticated user: it and every key under it are matched by
+   * the user-field terms as well.
    */
   maskPayload(payload: unknown, shape: PayloadShape): unknown {
     return this.maskValue(payload, 0, newWalk(), true, shape);
@@ -457,6 +460,9 @@ export class DataMaskerService {
    * exactly as it was. Parsing the second would rewrite text the application
    * chose — whitespace and key order included — to mask names that field
    * never had.
+   *
+   * `userData` is set below a key the shape marks `user`, where the
+   * user-field terms apply as well as the body and query ones.
    */
   private maskValue(
     value: unknown,
@@ -464,6 +470,7 @@ export class DataMaskerService {
     walk: Walk,
     parseStrings: boolean,
     shape?: PayloadShape,
+    userData = false,
   ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
@@ -510,12 +517,15 @@ export class DataMaskerService {
       return described;
     }
 
+    // An object a watcher built inside a container says what it is.
+    const own = structureOf(value) ?? shape;
+
     walk.path.add(value);
     try {
       // A shape given for an array describes each of its items.
       return Array.isArray(value)
-        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings, shape))
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, shape);
+        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings, own, userData))
+        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData);
     } finally {
       walk.path.delete(value);
     }
@@ -725,6 +735,7 @@ export class DataMaskerService {
     depth: number,
     walk: Walk,
     shape?: PayloadShape,
+    userData = false,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
@@ -733,9 +744,10 @@ export class DataMaskerService {
       // `toString` is not one the shape defines.
       const rule =
         shape && Object.prototype.hasOwnProperty.call(shape, key) ? shape[key] : undefined;
-      const named = rule === undefined || rule === 'content';
+      const named = rule === undefined || rule === 'content' || rule === 'user';
+      const ofUser = userData || rule === 'user';
 
-      if (named && this.matchesParam(key)) {
+      if (named && (this.matchesParam(key) || (ofUser && this.matchesUserField(key)))) {
         assignKey(masked, key, this.maskReplacement);
       } else if (URL_FIELDS.has(key) && typeof value === 'string') {
         assignKey(masked, key, this.maskUrl(value));
@@ -749,7 +761,7 @@ export class DataMaskerService {
         assignKey(masked, key, value);
       } else {
         const inner = typeof rule === 'object' ? rule : undefined;
-        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, inner));
+        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, inner, ofUser));
       }
     }
 

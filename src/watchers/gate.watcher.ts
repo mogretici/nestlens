@@ -14,6 +14,19 @@ import { GateEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
+import { markStructure } from '../core/payload-structure';
+
+/**
+ * The context a check records. The subject's fields are its data; the user's
+ * are the signed-in user's, which `sensitiveUserFields` masks.
+ */
+const GATE_CONTEXT = {
+  subjectId: 'content',
+  subjectType: 'content',
+  userEmail: 'user',
+  userName: 'user',
+  userRoles: 'user',
+} as const;
 
 /**
  * Token for injecting authorization/gate service
@@ -305,7 +318,7 @@ export class GateWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
         if (u.roles) context.userRoles = u.roles;
       }
 
-      return Object.keys(context).length > 0 ? context : undefined;
+      return Object.keys(context).length > 0 ? markStructure(context, GATE_CONTEXT) : undefined;
     } catch {
       return undefined;
     }

@@ -10,6 +10,7 @@ import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
 import { createTermMatcher } from '../core/data-masker.service';
+import { markStructure, OMITTED_VALUE } from '../core/payload-structure';
 import { HttpClientWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { HttpClientEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
@@ -417,7 +418,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
 
     // Prevent stack overflow on deeply nested objects
     if (depth >= HttpClientWatcher.MAX_MASK_DEPTH) {
-      return { _truncated: true, _reason: 'max_depth_exceeded' };
+      return markStructure({ _truncated: true, _reason: 'max_depth_exceeded' }, OMITTED_VALUE);
     }
 
     if (Array.isArray(data)) {

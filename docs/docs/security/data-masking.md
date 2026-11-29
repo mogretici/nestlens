@@ -348,6 +348,12 @@ string and its credentials masked (`url`, `path`), and an object found where
 NestLens records a string is masked as data. A top-level key no entry type
 defines — one a custom integration passed to `collect()` — is treated as data.
 
+What NestLens writes inside a container is its own as well, and keeps its
+values: a failed request's `responseBody: { error, name }`, and the
+`{ _truncated, _size }` (or `_reason`) that stands in for a value too large or
+too deep to record. The same names in what your application sent are yours, and
+masked as any other.
+
 ### Default Masked Body/Query Parameters
 
 A field is masked when its name contains any of these:
@@ -375,8 +381,11 @@ A field is masked when its name contains any of these:
 
 ### Default Masked User Fields
 
-When request user context is captured, a field of the user object is masked when
-its name contains any of these:
+`sensitiveUserFields` applies to the signed-in user as NestLens records it — a
+request's and a GraphQL operation's `user`, and the `userEmail`, `userName` and
+`userRoles` a gate check puts in its `context` — at any depth, on top of the
+body and query terms. A field there is masked when its name contains any of
+these, or any term you add:
 
 - `password`
 - `passwordHash`
@@ -386,6 +395,26 @@ its name contains any of these:
 - `apiKey`
 - `api_key`
 - `secret`
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveUserFields: ['email', 'phone'],
+  },
+}
+
+// request.user, as recorded
+{ id: 7, name: 'Ada', email: '***REDACTED***' }
+```
+
+They apply to the user only: `sensitiveUserFields: ['phone']` leaves a `phone`
+in a request body alone; name it in `sensitiveParams` to mask it there.
+
+The `USER:<id>` tag on a request or an operation is made from the user's `id`
+**as stored**. A term that masks the id — `id` in `sensitiveParams` or
+`sensitiveUserFields` — therefore tags every signed-in request
+`USER:***REDACTED***`: the id is hidden from the tag as well, which is what
+the term asks for, and the tag no longer tells users apart.
 
 > **Note:** These defaults belong to the global `DataMaskerService`, which masks
 > every payload on its way to storage — model entities included. The Redis

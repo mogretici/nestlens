@@ -10,6 +10,9 @@ import { Entry, EntryType } from '../types';
  *   headers, a job's data, a mail's recipients, a client's address. Masked by
  *   name exactly as any other field, the container's own name included, so a
  *   term that used to hide all of a job's `data` still does.
+ * - `user`: the authenticated user, as NestLens recorded it. Masked as
+ *   `content`, and by `sensitiveUserFields` as well — the key and every key
+ *   under it.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
  *   describes each item, and its own name is not compared with any term.
@@ -19,7 +22,7 @@ import { Entry, EntryType } from '../types';
  * query string masked, and an object found where a string was expected is
  * masked as data.
  */
-export type FieldRule = 'owned' | 'content' | PayloadShape;
+export type FieldRule = 'owned' | 'content' | 'user' | PayloadShape;
 
 /** A payload's keys, each with what it holds. A key not listed is data. */
 export interface PayloadShape {
@@ -31,6 +34,7 @@ type Element<T> = T extends readonly (infer U)[] ? U : T;
 type RuleFor<V> =
   | 'owned'
   | 'content'
+  | 'user'
   | (NonNullable<Element<V>> extends object ? ShapeOf<NonNullable<Element<V>>> : never);
 
 /**
@@ -76,7 +80,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     controllerAction: 'owned',
     handler: 'owned',
     // Who made the request, as the application's auth layer described them.
-    user: 'content',
+    user: 'user',
     session: 'content',
     tags: 'owned',
     isGraphQL: 'owned',
@@ -278,7 +282,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     ip: 'content',
     userAgent: 'content',
     headers: 'content',
-    user: 'content',
+    user: 'user',
     tags: 'owned',
     batchIndex: 'owned',
     batchSize: 'owned',

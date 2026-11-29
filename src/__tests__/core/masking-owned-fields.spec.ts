@@ -25,6 +25,7 @@ import { Test } from '@nestjs/testing';
 import { AlertingService } from '../../core/alerting.service';
 import { CollectorService } from '../../core/collector.service';
 import { DataMaskerService } from '../../core/data-masker.service';
+import { MaskingTerms } from '../../core/masking-terms';
 import { FamilyHashService } from '../../core/family-hash.service';
 import { markSanitized } from '../../core/sanitized-payload';
 import { MemoryStorage } from '../../core/storage/memory.storage';
@@ -636,5 +637,123 @@ describe("a 503 under `sensitiveParams: ['code']`, end to end", () => {
     alerting.onModuleDestroy();
     await collector.onModuleDestroy();
     await moduleRef.close();
+  });
+});
+
+describe('sensitiveUserFields, on the user objects an entry records', () => {
+  const recordedUser = async (
+    type: 'request' | 'graphql',
+    user: Record<string, unknown>,
+    sensitiveUserFields: MaskingTerms | undefined,
+    body: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> => {
+    const saved: Entry[] = [];
+    const collector = new CollectorService(
+      {
+        save: async (entry: Entry) => entry,
+        saveBatch: async (entries: Entry[]) => {
+          saved.push(...entries);
+          return entries;
+        },
+        updateFamilyHash: async () => undefined,
+      } as never,
+      { enabled: true } as NestLensConfig,
+      new DataMaskerService({ sensitiveUserFields }),
+    );
+
+    const payload =
+      type === 'request'
+        ? { ...KEPT.request, user, body }
+        : { ...KEPT.graphql, user, variables: body };
+    await collector.collect(type, payload as never);
+    await collector.flush();
+    await collector.onModuleDestroy();
+
+    return saved[0].payload as Record<string, unknown>;
+  };
+
+  const USER = {
+    id: 7,
+    name: 'Ada',
+    email: 'ada@example.test',
+    phone: '+15550100',
+    nickname: 'ada',
+    passwordHash: 'h',
+    profile: { phone: '+15550101' },
+  };
+
+  it.each(['request', 'graphql'] as const)(
+    "masks the configured terms in a %s's user, at any depth",
+    async (type) => {
+      const masked = await recordedUser(type, USER, ['phone', 'email', 'nickname']);
+
+      expect(masked.user).toEqual({
+        id: 7,
+        name: 'Ada',
+        email: REDACTED,
+        phone: REDACTED,
+        nickname: REDACTED,
+        passwordHash: REDACTED,
+        profile: { phone: REDACTED },
+      });
+    },
+  );
+
+  it('keeps the defaults when nothing is configured', async () => {
+    const masked = await recordedUser('request', USER, undefined);
+
+    expect(masked.user).toMatchObject({ email: USER.email, passwordHash: REDACTED });
+  });
+
+  it('applies only the named terms under { replace }, and the body and query terms still', async () => {
+    const masked = await recordedUser(
+      'request',
+      { ...USER, hashedPassword: 'h2', apiKey: 'k' },
+      { replace: ['phone'] },
+    );
+
+    // `hashedPassword` and `apiKey` are default user fields, and contain the
+    // body and query terms `password` and `apikey`, which still apply.
+    expect(masked.user).toMatchObject({
+      phone: REDACTED,
+      email: USER.email,
+      hashedPassword: REDACTED,
+      apiKey: REDACTED,
+    });
+  });
+
+  it('applies the user-field terms to the user, not to the rest of the payload', async () => {
+    const masked = await recordedUser('request', USER, ['phone'], { phone: '+15550199' });
+
+    expect(masked.body).toEqual({ phone: '+15550199' });
+  });
+});
+
+describe('structure a watcher builds inside a container', () => {
+  it("keeps a dropped value's size under a `size` term", async () => {
+    const { capturePayload } = await import('../../watchers/capture-payload');
+    const value = { note: 'x'.repeat(100) };
+    const data = capturePayload(value, 10);
+    const saved: Entry[] = [];
+    const collector = new CollectorService(
+      {
+        saveBatch: async (entries: Entry[]) => {
+          saved.push(...entries);
+          return entries;
+        },
+        updateFamilyHash: async () => undefined,
+      } as never,
+      { enabled: true } as NestLensConfig,
+      new DataMaskerService({ sensitiveParams: ['size', 'truncated'] }),
+    );
+
+    await collector.collect('job', { ...KEPT.job, data, result: { size: 3 } } as never);
+    await collector.flush();
+    await collector.onModuleDestroy();
+
+    const payload = saved[0].payload as Record<string, unknown>;
+    expect(payload.data).toEqual({ _truncated: true, _size: JSON.stringify(value).length });
+    // The same names, written by the application, are its own.
+    expect(payload.result).toEqual({ size: REDACTED });
   });
 });

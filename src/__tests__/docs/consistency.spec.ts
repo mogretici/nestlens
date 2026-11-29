@@ -300,6 +300,21 @@ describe('Documentation consistency with code', () => {
       expect(text).toMatch(/query strings inside urls/i);
     });
 
+    it('lists every default user field, and says where they apply', () => {
+      const text = masking();
+      const listed = text.slice(
+        text.indexOf('### Default Masked User Fields'),
+        text.indexOf('## Custom Masking'),
+      );
+
+      for (const term of ['password', 'passwordHash', 'password_hash', 'hashedPassword']) {
+        expect(listed, term).toContain(`- \`${term}\``);
+      }
+      for (const where of ['`user`', '`userEmail`', '`userName`', '`userRoles`', 'USER:']) {
+        expect(listed, where).toContain(where);
+      }
+    });
+
     it('lists every default body and query term', () => {
       // `authorization` joined the defaults and the list stayed at nineteen.
       const text = masking();
@@ -317,7 +332,11 @@ describe('Documentation consistency with code', () => {
       // still reaches by its own name.
       const contentKeys = (shape: PayloadShape): string[] =>
         Object.entries(shape).flatMap(([key, rule]) =>
-          rule === 'content' ? [key] : typeof rule === 'object' ? contentKeys(rule) : [],
+          rule === 'content' || rule === 'user'
+            ? [key]
+            : typeof rule === 'object'
+              ? contentKeys(rule)
+              : [],
         );
       const keys = [...new Set(Object.values(ENTRY_PAYLOAD_SHAPES).flatMap(contentKeys))];
       const text = masking();

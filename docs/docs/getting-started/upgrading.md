@@ -55,6 +55,19 @@ unmasked: bodies, headers, query strings, job data, mail fields, the caller's
 address and every other container are matched by name exactly as before, their
 own names included. Entries already stored keep what they were stored with.
 
+What NestLens writes inside a container keeps its values too: a failed
+request's `responseBody.error` and `responseBody.name`, and the `_size` of a
+value too large to record.
+
+### `sensitiveUserFields` is applied
+
+`security.dataMasking.sensitiveUserFields` was read and documented, and never
+applied: `sensitiveUserFields: ['email']` stored every signed-in user's address.
+It now masks the recorded user — a request's and a GraphQL operation's `user`,
+and a gate check's `userEmail`, `userName` and `userRoles` — so entries recorded
+after the upgrade hide fields they used to show if you configured it. See
+[Default Masked User Fields](../security/data-masking.md#default-masked-user-fields).
+
 ## 0.19.x → 0.20.0
 
 Nothing to edit. A watcher that is switched on and records nothing now says so
