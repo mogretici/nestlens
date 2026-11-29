@@ -88,7 +88,13 @@ const recordedFrom = async (prisma: PrismaLike): Promise<QueryEntry['payload'][]
   return recorded;
 };
 
-describe.skipIf(installs.length === 0).each(installs)('on Prisma %s', (version, make) => {
+// With no install named there is nothing to run, and `describe.each([])`
+// declares no suite at all, which Vitest reports as a failed file.
+describe.skipIf(installs.length > 0)('a failed operation on the real Prisma', () => {
+  it.skip('needs NESTLENS_PRISMA_DIRS', () => undefined);
+});
+
+describe.runIf(installs.length > 0).each(installs)('on Prisma %s', (version, make) => {
   it('records a failed operation once, with what failed', async () => {
     const prisma = make();
     await prisma.user.deleteMany();
