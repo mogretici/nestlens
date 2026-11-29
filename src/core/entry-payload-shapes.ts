@@ -17,7 +17,8 @@ import { Entry, EntryType } from '../types';
  *   under it.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
- *   describes each item, and its own name is masked only by its exact name.
+ *   describes each item. Its exact name masks it whole; a term its name only
+ *   contains hides every key beneath that is not NestLens's own.
  *
  * Every value is walked with every masking rule whatever its label:
  * `headers.authorization` and `body.password` are masked, a URL keeps its

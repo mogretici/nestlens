@@ -483,6 +483,11 @@ export class DataMaskerService {
    *
    * `userData` is set below a key the shape marks `user`, where the
    * user-field terms apply as well as the body and query ones.
+   *
+   * `hidden` is set below a nested shape whose name a term contains without
+   * being it — `error` in `errors`, `req` in `request`. Before shapes that term
+   * masked the whole structure, and what the application put inside it went
+   * with it; it still does. Only NestLens's own fields beneath come back.
    */
   private maskValue(
     value: unknown,
@@ -491,6 +496,7 @@ export class DataMaskerService {
     parseStrings: boolean,
     shape?: PayloadShape,
     userData = false,
+    hidden = false,
   ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
@@ -544,8 +550,10 @@ export class DataMaskerService {
     try {
       // A shape given for an array describes each of its items.
       return Array.isArray(value)
-        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings, own, userData))
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData);
+        ? value.map((item) =>
+            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden),
+          )
+        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData, hidden);
     } finally {
       walk.path.delete(value);
     }
@@ -756,6 +764,7 @@ export class DataMaskerService {
     walk: Walk,
     shape?: PayloadShape,
     userData = false,
+    hidden = false,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
@@ -769,11 +778,15 @@ export class DataMaskerService {
       const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
       const nestlens = rule === 'owned' || nested !== undefined;
       const ofUser = userData || rule === 'user';
+      const contains = this.matchesParam(key) || (ofUser && this.matchesUserField(key));
       const masks = nestlens
         ? this.namesParam(key) || (ofUser && this.namesUserField(key))
-        : this.matchesParam(key) || (ofUser && this.matchesUserField(key));
+        : contains;
+      // A structure whose name a term only contains keeps NestLens's fields
+      // and hides everything else beneath it.
+      const hides = hidden || (nested !== undefined && contains);
 
-      if (masks) {
+      if (masks || (hidden && !nestlens)) {
         assignKey(masked, key, this.maskReplacement);
       } else if (URL_FIELDS.has(key) && typeof value === 'string') {
         assignKey(masked, key, this.maskUrl(value));
@@ -786,7 +799,11 @@ export class DataMaskerService {
         // qualifies, so the rest of the payload is masked as it always was.
         assignKey(masked, key, value);
       } else {
-        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, nested, ofUser));
+        assignKey(
+          masked,
+          key,
+          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides),
+        );
       }
     }
 

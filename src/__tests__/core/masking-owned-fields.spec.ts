@@ -370,7 +370,8 @@ describe('masking terms and the fields NestLens defines', () => {
         ...KEPT.exception,
         request: { method: 'POST', url: '/auth/otp', body: { code: '123456', note: 'x' } },
       },
-      ['ode', 'ethod', 'rl', 'equest'],
+      // `equest` would hide the body whole: see the structure rule below.
+      ['ode', 'ethod', 'rl'],
     );
 
     expect(masked.code).toBe('E_UPSTREAM');
@@ -415,6 +416,59 @@ describe('masking terms and the fields NestLens defines', () => {
         extensions: { code: REDACTED, otpCode: REDACTED },
       },
     ]);
+  });
+
+  describe('a term inside the name of a structure NestLens builds', () => {
+    // Before shapes, `error` masked all of `errors` and `req` all of an
+    // exception's `request`, so what a resolver or a client put beneath them
+    // was hidden. It still is; only NestLens's own fields beneath come back.
+    const errors = [
+      {
+        message: 'card 4242 declined for ada@example.test',
+        path: ['charge', 0],
+        locations: [{ line: 1, column: 2 }],
+        extensions: { code: 'DECLINED', customer: 'cus_123' },
+      },
+    ];
+
+    it("hides a GraphQL error's message and extensions under `error`, and keeps where it happened", async () => {
+      const masked = await recorded('graphql', { ...KEPT.graphql, errors }, ['error']);
+
+      expect(masked.errors).toEqual([
+        {
+          message: REDACTED,
+          path: ['charge', 0],
+          locations: [{ line: 1, column: 2 }],
+          extensions: REDACTED,
+        },
+      ]);
+    });
+
+    it("hides an exception's request body under `req`, and keeps its method and url", async () => {
+      const masked = await recorded(
+        'exception',
+        { ...KEPT.exception, request: { method: 'POST', url: '/pay', body: { card: '4242' } } },
+        ['req'],
+      );
+
+      expect(masked.request).toEqual({ method: 'POST', url: '/pay', body: REDACTED });
+    });
+
+    it('hides a key the structure does not define, too', async () => {
+      const masked = await recorded(
+        'exception',
+        { ...KEPT.exception, request: { method: 'POST', url: '/pay', headers: { a: 'b' } } },
+        ['req'],
+      );
+
+      expect(masked.request).toEqual({ method: 'POST', url: '/pay', headers: REDACTED });
+    });
+
+    it('still masks the whole structure under its exact name', async () => {
+      const masked = await recorded('graphql', { ...KEPT.graphql, errors }, ['errors']);
+
+      expect(masked.errors).toBe(REDACTED);
+    });
   });
 
   it("keeps a GraphQL operation's N+1 warnings and field traces under the words they contain", async () => {

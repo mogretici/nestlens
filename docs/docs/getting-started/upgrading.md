@@ -60,9 +60,13 @@ underscores or dashes:
 
 What a substring term no longer reaches is a NestLens field whose name merely
 contains it — `statusCode` under `code`, `operationName` under `name`,
-`queryHash` under `query`. If you relied on that to hide one, name it exactly:
-`sensitiveParams: ['statusCode']` still masks it. Every field your application
-supplied, and every NestLens field you named exactly, is masked as before.
+`queryHash` under `query`, and the NestLens fields inside a structure whose name
+contains it: under `error`, a GraphQL error's `path` and `locations` (its
+`message` and `extensions` stay masked); under `req`, an exception request's
+`method` and `url` (its `body` stays masked). If you relied on that to hide one,
+name it exactly: `sensitiveParams: ['statusCode']` still masks it, and
+`['errors']` still masks the whole list. Every field your application supplied,
+and every NestLens field you named exactly, is masked as before.
 Entries already stored keep what they were stored with.
 
 ### `sensitiveUserFields` is applied

@@ -326,6 +326,13 @@ security: {
 // a log line's message, a query's SQL and a cache key are masked whole
 ```
 
+A structure NestLens builds — an exception's `request`, a GraphQL operation's
+`errors` — is masked whole by a term that is its name. A term its name only
+contains still hides what is inside it, apart from NestLens's own fields: under
+`error`, each GraphQL error keeps its `path` and `locations` and loses its
+`message` and `extensions`; under `req`, an exception's `request` keeps its
+`method` and `url` and loses its `body`.
+
 What an entry carries on your application's behalf is matched by name as any
 other field, its own name included:
 

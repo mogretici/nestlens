@@ -328,6 +328,29 @@ describe('Documentation consistency with code', () => {
         queryHash: 'h',
       });
       expect(mask('gate', { userId: 42 }, ['id']).userId).toBe(REDACTED);
+      expect(
+        mask(
+          'graphql',
+          {
+            errors: [
+              { message: 'm', path: ['p'], locations: [{ line: 1, column: 2 }], extensions: {} },
+            ],
+          },
+          ['error'],
+        ).errors,
+      ).toEqual([
+        {
+          message: REDACTED,
+          path: ['p'],
+          locations: [{ line: 1, column: 2 }],
+          extensions: REDACTED,
+        },
+      ]);
+      expect(
+        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req']).request,
+      ).toEqual({ method: 'POST', url: '/a', body: REDACTED });
+      expect(mask('graphql', { errors: [] }, ['errors']).errors).toBe(REDACTED);
+      expect(text).toContain('A term its name only\ncontains still hides what is inside it');
     });
 
     it('lists every default user field, and says where they apply', () => {
