@@ -181,6 +181,13 @@ admin@company.com → a***@company.com
 +1234567890 → +123***7890
 ```
 
+### URL Masking
+A webhook's recipient is its `url`, kept to its origin — a webhook URL often
+carries its secret in the path or the query:
+```
+https://hooks.slack.com/services/T000/B000/XXXX → https://hooks.slack.com/***
+```
+
 ### Generic Masking
 ```
 user123 → u***

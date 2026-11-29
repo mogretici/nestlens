@@ -211,8 +211,12 @@ export class NotificationWatcher implements OnModuleInit, OnModuleDestroy, Repor
     if (typeof args[0] === 'object' && args[0] !== null) {
       const data = args[0] as Record<string, unknown>;
       return {
-        recipient: (data.to || data.recipient || data.recipients || data.email || 'unknown') as
-          string | string[],
+        recipient: (data.to ||
+          data.recipient ||
+          data.recipients ||
+          data.email ||
+          data.url ||
+          'unknown') as string | string[],
         title: (data.subject || data.title) as string | undefined,
         message: this.config.captureMessage
           ? ((data.body || data.message || data.text || data.content) as string | undefined)
@@ -268,6 +272,16 @@ export class NotificationWatcher implements OnModuleInit, OnModuleDestroy, Repor
   }
 
   private maskSingleRecipient(recipient: string): string {
+    // A URL keeps only its origin: a webhook URL often carries its secret in
+    // the path or the query.
+    if (/^https?:\/\//i.test(recipient)) {
+      try {
+        return `${new URL(recipient).origin}/***`;
+      } catch {
+        // Not a URL after all; masked like anything else below.
+      }
+    }
+
     // Email masking
     if (recipient.includes('@')) {
       const [localPart, domain] = recipient.split('@');
