@@ -142,4 +142,42 @@ describe('TypeORM queries', () => {
     expect(slow[0].slow).toBe(true);
     expect(slow[0].error).toBeUndefined();
   });
+
+  it('records a slow query once when the driver broadcasts it first, as Spanner does', async () => {
+    const booted = await boot();
+    moduleRef = booted.moduleRef;
+    const { dataSource } = booted;
+    const runner = dataSource.createQueryRunner();
+
+    for (const subscriber of dataSource.subscribers) {
+      subscriber.afterQuery?.({
+        query: 'SELECT "spanner"',
+        parameters: [],
+        success: true,
+        executionTime: 900,
+        queryRunner: runner,
+        connection: dataSource,
+        manager: dataSource.manager,
+      } as never);
+    }
+    dataSource.logger.logQuerySlow(900, 'SELECT "spanner"', [], runner);
+    await runner.release();
+
+    expect(await recorded(moduleRef, 'SELECT "spanner"')).toEqual([
+      expect.objectContaining({ duration: 900, slow: true }),
+    ]);
+  });
+
+  it('records a slow statement nothing broadcasts, as Spanner’s updateDDL', async () => {
+    const booted = await boot();
+    moduleRef = booted.moduleRef;
+    const runner = booted.dataSource.createQueryRunner();
+
+    booted.dataSource.logger.logQuerySlow(1200, 'ALTER TABLE "ddl" ADD x INT64', [], runner);
+    await runner.release();
+
+    expect(await recorded(moduleRef, 'ALTER TABLE "ddl"')).toEqual([
+      expect.objectContaining({ duration: 1200, slow: true }),
+    ]);
+  });
 });

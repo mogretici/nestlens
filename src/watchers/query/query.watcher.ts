@@ -21,7 +21,7 @@ import {
 } from './types';
 import { NestLensQuerySubscriber } from './typeorm-subscriber';
 import { NestLensTypeOrmLogger } from './typeorm-logger';
-import { OneRecordPerFailure } from './one-record-per-failure';
+import { OneRecordPerQuery } from './one-record-per-query';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
@@ -62,6 +62,37 @@ const PRISMA_ATTACHED = Symbol.for('nestlens:prisma-query-watcher-attached');
 /** What an attach failure is reported by: its message, never the object it concerned. */
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/** How much of a failed query's error is recorded. */
+const MAX_ERROR_LENGTH = 500;
+
+/**
+ * What a failed query's entry says went wrong: the first line of the error's
+ * message, at most 500 characters, and for Prisma its code first.
+ *
+ * Not the whole message. Prisma's `PrismaClientValidationError` prints the
+ * call it rejected, argument values included — a password in a `create()`
+ * among them — after its first line, and a driver's message is free text of
+ * any length. The first line is where every driver says what failed. It can
+ * still quote a value (MySQL's `Duplicate entry '<value>' for key`), as the
+ * query's `parameters` record them, unmasked.
+ */
+const errorSummary = (error: unknown, source: string | undefined): string => {
+  const firstLine =
+    messageOf(error ?? 'The query failed')
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line !== '') ?? 'The query failed';
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const summary =
+    source === 'prisma' && typeof code === 'string' && code !== ''
+      ? `${code}: ${firstLine}`
+      : firstLine;
+
+  return summary.length > MAX_ERROR_LENGTH
+    ? `${summary.slice(0, MAX_ERROR_LENGTH)}… (truncated)`
+    : summary;
+};
 
 /** A watcher of another application that found an object held, and takes it when it is let go. */
 interface Waiter {
@@ -368,7 +399,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     // Installed before the mark names this watcher, so a DataSource that
     // refuses the subscriber is not left marked as held by it.
-    const failures = new OneRecordPerFailure((data) => this.handleQuery(data));
+    const failures = new OneRecordPerQuery((data) => this.handleQuery(data));
     const subscriber = new NestLensQuerySubscriber(failures.broadcast, connectionName);
     if (Array.isArray(ds.subscribers)) {
       ds.subscribers.push(subscriber as unknown);
@@ -636,7 +667,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       slow: isSlow,
       source: data.source,
       connection: data.connection,
-      ...(data.success === false ? { error: messageOf(data.error ?? 'The query failed') } : {}),
+      ...(data.success === false ? { error: errorSummary(data.error, data.source) } : {}),
     };
 
     this.collector.collect('query', payload, data.requestId);

@@ -55,7 +55,7 @@ interface QueryEntry {
     source?: string;            // 'typeorm' or 'prisma'
     connection?: string;        // TypeORM DataSource name; Prisma has none
     stack?: string;             // Never set by the watcher; for a custom integration
-    error?: string;             // The driver's message when the query failed
+    error?: string;             // When it failed: the message's first line (≤ 500 chars)
   };
 }
 ```
@@ -70,8 +70,8 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 
 - A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
 - A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
-- A failure both report — TypeORM 1.x, and the PostgreSQL and MySQL drivers of 0.3, log it and then broadcast it — is recorded once, carrying the broadcast's execution time. A failed query's entry has `error`, the driver's message; the dashboard marks it failed and the entry is tagged `FAILED` and `ERROR`.
-- `logQuerySlow` is passed on and not recorded: a slow query is broadcast to `afterQuery` as well, and `slow` comes from `slowThreshold`, not from TypeORM's `maxQueryExecutionTime`.
+- A query both report is recorded once. TypeORM 1.x and the PostgreSQL and MySQL drivers of 0.3 log a failure and then broadcast it; every driver logs a slow query (past `maxQueryExecutionTime`) next to its broadcast, Spanner after it. TypeORM broadcasts a failure without an execution time, so a failed query's duration is 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`.
+- A failed query's entry has `error`: the first line of the error's message, cut at 500 characters, with the error's code first for Prisma. Not the rest: Prisma's validation errors print the rejected call's argument values — a password among them — after the first line. The first line can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).

@@ -283,15 +283,19 @@ describe('QueryWatcher', () => {
       );
     });
 
-    // afterQuery reports the same query with the same time; recording it here
-    // too put every slow query on the page twice.
-    it('leaves logQuerySlow to the delegate, recording nothing', () => {
+    // Paired with afterQuery by OneRecordPerQuery; on its own it is what
+    // Spanner's updateDDL reports of a slow statement.
+    it('reports logQuerySlow with its time and query runner, and delegates', () => {
       const handler = vi.fn();
       const delegate = { logQuerySlow: vi.fn() };
       const logger = new NestLensTypeOrmLogger(handler, 'default', delegate);
-      logger.logQuerySlow(450, 'SELECT * FROM big', []);
-      expect(handler).not.toHaveBeenCalled();
-      expect(delegate.logQuerySlow).toHaveBeenCalledWith(450, 'SELECT * FROM big', [], undefined);
+      const runner = {};
+      logger.logQuerySlow(450, 'SELECT * FROM big', [], runner);
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({ duration: 450, success: true, query: 'SELECT * FROM big' }),
+        runner,
+      );
+      expect(delegate.logQuerySlow).toHaveBeenCalledWith(450, 'SELECT * FROM big', [], runner);
     });
 
     it('forwards delegate-only methods without invoking the handler', () => {

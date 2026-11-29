@@ -13,7 +13,7 @@ export type QueryHandler = (data: QueryData, queryRunner?: unknown) => void;
  * raw queries, query builder, repository methods, transactions, schema
  * synchronisation). On error paths some drivers (TypeORM 0.3's better-sqlite3)
  * skip the broadcast — the wrapped Logger covers that gap, and
- * `OneRecordPerFailure` keeps a failure both report to one entry.
+ * `OneRecordPerQuery` keeps a query both report to one entry.
  */
 export class NestLensQuerySubscriber {
   constructor(
