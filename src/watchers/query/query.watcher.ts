@@ -402,7 +402,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     // Installed before the mark names this watcher, so a DataSource that
     // refuses the subscriber is not left marked as held by it.
-    const failures = new OneRecordPerQuery((data) => this.handleQuery(data));
+    const failures = new OneRecordPerQuery((data) => this.handleQuery(data), ds.options?.type);
     const subscriber = new NestLensQuerySubscriber(failures.broadcast, connectionName);
     if (Array.isArray(ds.subscribers)) {
       ds.subscribers.push(subscriber as unknown);

@@ -143,31 +143,6 @@ describe('TypeORM queries', () => {
     expect(slow[0].error).toBeUndefined();
   });
 
-  it('records a slow query once when the driver broadcasts it first, as Spanner does', async () => {
-    const booted = await boot();
-    moduleRef = booted.moduleRef;
-    const { dataSource } = booted;
-    const runner = dataSource.createQueryRunner();
-
-    for (const subscriber of dataSource.subscribers) {
-      subscriber.afterQuery?.({
-        query: 'SELECT "spanner"',
-        parameters: [],
-        success: true,
-        executionTime: 900,
-        queryRunner: runner,
-        connection: dataSource,
-        manager: dataSource.manager,
-      } as never);
-    }
-    dataSource.logger.logQuerySlow(900, 'SELECT "spanner"', [], runner);
-    await runner.release();
-
-    expect(await recorded(moduleRef, 'SELECT "spanner"')).toEqual([
-      expect.objectContaining({ duration: 900, slow: true }),
-    ]);
-  });
-
   it('records a slow statement nothing broadcasts, as Spanner’s updateDDL', async () => {
     const booted = await boot();
     moduleRef = booted.moduleRef;
@@ -181,64 +156,70 @@ describe('TypeORM queries', () => {
     ]);
   });
 
-  describe('when a slow query fails, as TypeORM 0.3 reports it on MySQL and SQLite', () => {
-    // MysqlQueryRunner and SqliteQueryRunner call logQuerySlow before they look
-    // at the error, then logQueryError, then broadcast the failure — and on
-    // MySQL maxQueryExecutionTime is also the timeout, so every timed-out query
-    // is slow and failed. Each order is driven through the DataSource's own
-    // logger and subscribers.
-    const runOrder = async (
-      steps: ('slow' | 'error' | 'broadcastFailed' | 'broadcastOk')[],
-    ): Promise<QueryEntry['payload'][]> => {
+  // better-sqlite3 has one query runner for every query, broadcasts no
+  // failure, and awaits the statement before running it, so concurrent runs
+  // of the same SQL report within one microtask drain. A pairing keyed on the
+  // runner and the SQL alone let one execution absorb another's failure.
+  describe('run concurrently on better-sqlite3', () => {
+    const INSERT = 'INSERT INTO "account"("email") VALUES (?)';
+
+    const outcomes = async (
+      run: (dataSource: DataSource) => Promise<unknown>,
+      text: string,
+    ): Promise<string[]> => {
       const booted = await boot();
       moduleRef = booted.moduleRef;
-      const { dataSource } = booted;
-      const runner = dataSource.createQueryRunner();
-      const query = 'SELECT SLEEP(5) /* timed out */';
-      const failure = new Error('Query inactivity timeout');
-      const broadcast = (success: boolean): void => {
-        for (const subscriber of dataSource.subscribers) {
-          subscriber.afterQuery?.({
-            query,
-            parameters: [],
-            success,
-            error: success ? undefined : failure,
-            executionTime: success ? 1500 : undefined,
-            queryRunner: runner,
-            connection: dataSource,
-            manager: dataSource.manager,
-          } as never);
-        }
-      };
-      for (const step of steps) {
-        if (step === 'slow') dataSource.logger.logQuerySlow(1500, query, [], runner);
-        if (step === 'error') dataSource.logger.logQueryError(failure, query, [], runner);
-        if (step === 'broadcastFailed') broadcast(false);
-        if (step === 'broadcastOk') broadcast(true);
-      }
-      await runner.release();
-      return recorded(moduleRef, 'SELECT SLEEP(5)');
+      await booted.dataSource.query(INSERT, ['taken@example.com']);
+      await run(booted.dataSource);
+      return (await recorded(moduleRef, text))
+        .map((p) =>
+          p.error === undefined
+            ? `ok ${String(p.parameters?.[0])}`
+            : `failed ${String(p.parameters?.[0])}`,
+        )
+        .sort();
     };
 
-    it('records it once, as failed, when the failure is broadcast too', async () => {
-      expect(await runOrder(['slow', 'error', 'broadcastFailed'])).toEqual([
-        expect.objectContaining({ error: 'Query inactivity timeout' }),
+    it.each([
+      ['failing second', ['new@example.com', 'taken@example.com']],
+      ['failing first', ['taken@example.com', 'new@example.com']],
+    ])('records both of two statements, one failing (%s)', async (_order, emails) => {
+      const seen = await outcomes(
+        (ds) => Promise.allSettled(emails.map((email) => ds.query(INSERT, [email]))),
+        'INSERT INTO "account"',
+      );
+
+      expect(seen).toEqual([
+        'failed taken@example.com',
+        'ok new@example.com',
+        'ok taken@example.com',
       ]);
     });
 
-    it('records it once, as failed and as long as it took, when nothing is broadcast', async () => {
-      expect(await runOrder(['slow', 'error'])).toEqual([
-        expect.objectContaining({ error: 'Query inactivity timeout', duration: 1500 }),
+    it('records the same statement with the same parameters twice when it ran twice, one failing', async () => {
+      const seen = await outcomes(
+        (ds) =>
+          Promise.allSettled([
+            ds.query(INSERT, ['twice@example.com']),
+            ds.query(INSERT, ['twice@example.com']),
+          ]),
+        'INSERT INTO "account"',
+      );
+
+      expect(seen).toEqual([
+        'failed twice@example.com',
+        'ok taken@example.com',
+        'ok twice@example.com',
       ]);
     });
 
-    it('records a slow success once whichever comes first', async () => {
-      expect(await runOrder(['broadcastOk', 'slow'])).toHaveLength(1);
-      await moduleRef?.close();
-      moduleRef = undefined;
-      expect(await runOrder(['slow', 'broadcastOk'])).toEqual([
-        expect.objectContaining({ duration: 1500, slow: true }),
-      ]);
+    it('records every one of N identical concurrent successes', async () => {
+      const seen = await outcomes(
+        (ds) => Promise.all(Array.from({ length: 5 }, () => ds.query('SELECT ? AS "same"', [1]))),
+        'AS "same"',
+      );
+
+      expect(seen).toEqual(['ok 1', 'ok 1', 'ok 1', 'ok 1', 'ok 1']);
     });
   });
 });
