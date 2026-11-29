@@ -435,10 +435,22 @@ export class AppModule {}
 Or, on a pino of your own, `pino({ hooks: nestLens.pinoHooks() })`. pino calls
 the hook for the levels it writes, so a level pino has switched off is not
 recorded. A `logMethod` of your own goes in as `pinoHooks({ logMethod })` and
-runs first; what it hands pino is what is recorded. The message is the one
-pino writes, with its `%s` and `%d` filled in; the merging object is the
-metadata, its `context` — where nestjs-pino puts the Nest context — the
-context, and its `err` the stack.
+runs first; what it hands pino is what is recorded. A `streamWrite` of your
+own goes in as `pinoHooks({ streamWrite })` the same way, and runs before
+NestLens reads the line. The message is the one pino writes, with its `%s` and
+`%d` filled in; the merging object is the metadata, its `context` — where
+nestjs-pino puts the Nest context — the context, and its `err` the stack.
+
+The fields are read from the line pino writes, after its
+[`redact`](https://getpino.io/#/docs/redaction) and `serializers`, not from the
+arguments. A path you redact is recorded as `[Redacted]`, or not at all with
+`remove: true`, and a serializer's output is what is stored. Only the merging
+object's own keys are recorded: pino's `time`, `pid` and `hostname` and a
+child logger's bindings are not. Pass the whole object `pinoHooks()` returns,
+since the line comes through its `streamWrite`. With `logMethod` alone, or for
+a line over 256 KB or one a `streamWrite` of yours turned into something other
+than JSON, the entry has its message and level and no fields. A stack is
+recorded when the error is under pino's default `errorKey`, `err`.
 
 ### Lines Logged on winston Directly
 

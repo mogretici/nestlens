@@ -167,6 +167,82 @@ describe('pinoHooks()', () => {
     ]);
   });
 
+  describe('what pino redacts and serialises', () => {
+    const pinoAs = (
+      options: LoggerOptions,
+      hooks: LoggerOptions['hooks'],
+    ): { logger: PinoLogger; lines: string[] } => {
+      const { stream, lines } = capture();
+      return { logger: pino({ level: 'trace', ...options, hooks }, stream), lines };
+    };
+
+    it('records a redacted path as pino wrote it, never its value', () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger, lines } = pinoAs(
+        { redact: ['secretField', 'user.ssn'] },
+        nestLens.pinoHooks(),
+      );
+
+      logger.info({ secretField: 'hunter2', user: { id: 7, ssn: '078-05-1120' } }, 'Signed up');
+
+      expect(lines[0]).not.toContain('hunter2');
+      expect(JSON.stringify(recorded)).not.toContain('hunter2');
+      expect(JSON.stringify(recorded)).not.toContain('078-05-1120');
+      expect(recorded[0]).toMatchObject({
+        message: 'Signed up',
+        metadata: { secretField: '[Redacted]', user: { id: 7, ssn: '[Redacted]' } },
+      });
+    });
+
+    it('leaves out a path pino removes', () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger } = pinoAs(
+        { redact: { paths: ['token'], remove: true } },
+        nestLens.pinoHooks(),
+      );
+
+      logger.warn({ token: 'tok-secret', orderId: 7 }, 'Retrying');
+
+      expect(JSON.stringify(recorded)).not.toContain('tok-secret');
+      expect(recorded[0].metadata).toEqual({ orderId: 7 });
+    });
+
+    it('records a field through its serializer', () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger } = pinoAs(
+        { serializers: { user: (user: { id: number }) => ({ id: user.id }) } },
+        nestLens.pinoHooks(),
+      );
+
+      logger.info({ user: { id: 7, password: 'pw-secret' } }, 'Logged in');
+
+      expect(JSON.stringify(recorded)).not.toContain('pw-secret');
+      expect(recorded[0].metadata).toEqual({ user: { id: 7 } });
+    });
+
+    it('keeps pino’s own fields and the child’s bindings out of the metadata', () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger } = pinoAs({}, nestLens.pinoHooks());
+
+      logger.child({ requestId: 'r-1' }).info({ orderId: 7 }, 'Placed');
+
+      expect(recorded[0].metadata).toEqual({ orderId: 7 });
+    });
+
+    it("records what the application's own streamWrite leaves", () => {
+      const { lens: nestLens, recorded } = lens();
+      const { logger, lines } = pinoAs(
+        {},
+        nestLens.pinoHooks({ streamWrite: (line) => line.replaceAll('api-key-1', 'XXX') }),
+      );
+
+      logger.info({ header: 'api-key-1' }, 'Called out');
+
+      expect(lines[0]).toContain('"header":"XXX"');
+      expect(recorded[0].metadata).toEqual({ header: 'XXX' });
+    });
+  });
+
   it('records nothing, and pino still writes, when the log watcher is off', () => {
     const { lens: nestLens, recorded } = lens(false);
     const { logger, lines } = pinoWith(nestLens.pinoHooks());
