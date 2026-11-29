@@ -97,14 +97,14 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     const status = this.hostStatus();
     if (status.state !== 'recording') return status;
 
-    const connection = connectionOf(this.redisClient);
+    const connection = connectionOf(this.redisClient, this.lost);
     if (connection.kind === 'down') {
       return {
         ...status,
         state: 'waiting',
         reason:
           `The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (${connection.said}): ` +
-          'it keeps retrying, and its commands wait until it connects.',
+          'its commands wait until it connects.',
       };
     }
     if (connection.kind === 'lazy') {
@@ -114,6 +114,41 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       };
     }
     return status;
+  }
+
+  /** What the client last said of a lost connection, until it says it is ready. */
+  private lost?: string;
+  /** The connection listeners put on the client, to take off again. */
+  private readonly connectionListeners: [string, () => void][] = [];
+
+  /**
+   * Follows the client's own connection events. Both ioredis and node-redis
+   * emit `reconnecting` when a connection has failed and `ready` when they
+   * have one again, and ioredis `close` and `end`. Its `status` alone did not
+   * tell: ioredis sits in `connecting` for connectTimeout on every attempt at
+   * a host that drops packets, and node-redis keeps `isOpen` true while it
+   * retries. No `error` listener is added: on ioredis one would silence the
+   * error it prints when the application has none, and on node-redis it
+   * would stop an unhandled error from crashing the process as it otherwise
+   * does.
+   */
+  private followConnection(): void {
+    const client = this.redisClient as
+      { on?: (event: string, listener: () => void) => unknown } | undefined;
+    if (typeof client?.on !== 'function') return;
+
+    const follow = (event: string, listener: () => void): void => {
+      client.on?.(event, listener);
+      this.connectionListeners.push([event, listener]);
+    };
+    for (const event of ['reconnecting', 'close', 'end']) {
+      follow(event, () => {
+        this.lost = event;
+      });
+    }
+    follow('ready', () => {
+      this.lost = undefined;
+    });
   }
 
   private hostStatus(): WatcherStatus {
@@ -197,6 +232,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       client[command] = this.wrapCommand(command, original.bind(client));
     }
 
+    this.followConnection();
     this.logger.log('Redis interceptors installed');
   }
 
@@ -216,6 +252,13 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     this.releaseHosts = () => undefined;
 
     const client = this.redisClient as Record<string, unknown> | undefined;
+    const off = (client?.off ?? client?.removeListener) as
+      ((event: string, listener: () => void) => unknown) | undefined;
+    for (const [event, listener] of this.connectionListeners.splice(0)) {
+      off?.call(client, event, listener);
+    }
+    this.lost = undefined;
+
     if (!client || !this.originalMethods) {
       return;
     }
@@ -335,19 +378,22 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 }
 
 /**
- * Whether a client is down, by what it says of itself.
+ * Whether a client is down, from its events and what it says of itself.
  *
- * ioredis keeps `status`. `reconnecting`, `close` and `end` are a connection
- * that failed or was closed: commands wait or fail. `wait` is `lazyConnect`
- * before its first command, which connects it. `connecting` and `connect` are
- * a first connection still being made — every client starts there, so they
- * are not a fault, and the startup report must not call them one.
- * node-redis keeps `isOpen`, false before `connect()` and after `quit()`.
- * A client that says neither is taken as connected.
+ * A `reconnecting`, `close` or `end` event since the last `ready` is a
+ * connection that failed or was closed. Without one, ioredis's `status` still
+ * says `reconnecting`, `close` or `end` for a client handed over in that
+ * state, and node-redis's `isOpen` is false for one that is closed. `wait` is
+ * ioredis's `lazyConnect` before its first command, which connects it.
+ * `connecting` and `connect` with nothing failed are a first connection still
+ * being made — every client starts there — and not a fault.
  */
 const connectionOf = (
   client: unknown,
+  lost: string | undefined,
 ): { kind: 'up' } | { kind: 'lazy' | 'down'; said: string } => {
+  if (lost) return { kind: 'down', said: lost };
+
   const { status, isOpen } = (client ?? {}) as { status?: unknown; isOpen?: unknown };
   if (typeof status === 'string') {
     if (status === 'reconnecting' || status === 'close' || status === 'end') {

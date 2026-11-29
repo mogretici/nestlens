@@ -10,7 +10,9 @@
  *
  * Following AAA (Arrange-Act-Assert).
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { EventEmitter } from 'events';
+import Redis from 'ioredis';
 import type { Mocked } from 'vitest';
 import { Test } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
@@ -18,7 +20,7 @@ import { NESTLENS_CONFIG } from '../../nestlens.config';
 import { NESTLENS_REDIS_CLIENT, RedisWatcher } from '../../watchers/redis.watcher';
 import type { WatcherStatus } from '../../watchers/watcher-status';
 
-const statusWith = async (client: Record<string, unknown>): Promise<WatcherStatus> => {
+const watcherWith = async (client: object): Promise<RedisWatcher> => {
   const moduleRef = await Test.createTestingModule({
     providers: [
       RedisWatcher,
@@ -32,8 +34,11 @@ const statusWith = async (client: Record<string, unknown>): Promise<WatcherStatu
   }).compile();
   const watcher = moduleRef.get(RedisWatcher);
   watcher.onModuleInit();
-  return watcher.watcherStatus();
+  return watcher;
 };
+
+const statusWith = async (client: Record<string, unknown>): Promise<WatcherStatus> =>
+  (await watcherWith(client)).watcherStatus();
 
 const commands = () => ({ get: vi.fn(), set: vi.fn() });
 
@@ -65,14 +70,54 @@ describe('the redis watcher', () => {
     expect(status.reason).not.toContain('nothing is recorded');
   });
 
-  it('is waiting for a node-redis client that is not open, recording one that is', async () => {
+  it('is waiting for a node-redis client that is closed', async () => {
     expect((await statusWith({ ...commands(), isOpen: false })).state).toBe('waiting');
-    expect((await statusWith({ ...commands(), isOpen: true, isReady: false })).state).toBe(
-      'recording',
-    );
+  });
+
+  // node-redis keeps isOpen true while it retries (@redis/client 6.4); what
+  // tells a client that lost its connection from one still making its first
+  // is that it has said it is reconnecting, and not yet that it is ready.
+  it('is waiting for a node-redis client that is reconnecting, recording again once ready', async () => {
+    const client = Object.assign(new EventEmitter(), commands(), { isOpen: true, isReady: false });
+    const watcher = await watcherWith(client);
+    expect(watcher.watcherStatus().state).toBe('recording');
+
+    client.emit('reconnecting');
+    expect(watcher.watcherStatus()).toMatchObject({ state: 'waiting' });
+    expect(watcher.watcherStatus().reason).toContain('reconnecting');
+
+    Object.assign(client, { isReady: true });
+    client.emit('ready');
+    expect(watcher.watcherStatus().state).toBe('recording');
   });
 
   it('is recording a client that does not say', async () => {
     expect((await statusWith(commands())).state).toBe('recording');
+  });
+
+  describe('with a real ioredis client at an address that drops packets', () => {
+    let client: Redis | undefined;
+    afterEach(() => client?.disconnect());
+
+    // Each attempt sits in `connecting` until connectTimeout; between attempts
+    // it is `reconnecting`. Read off `status` alone it looked healthy most of
+    // the time.
+    it('is waiting once its first attempt has failed, even while it is connecting again', async () => {
+      client = new Redis({
+        host: '10.255.255.1',
+        port: 6379,
+        connectTimeout: 150,
+        retryStrategy: () => 50,
+      });
+      client.on('error', () => undefined);
+      const watcher = await watcherWith(client);
+
+      await vi.waitFor(() => expect(watcher.watcherStatus().state).toBe('waiting'), {
+        timeout: 3_000,
+      });
+      await vi.waitFor(() => expect(client?.status).toBe('connecting'), { timeout: 3_000 });
+      expect(watcher.watcherStatus().state).toBe('waiting');
+      expect(watcher.watcherStatus().reason).not.toContain('10.255.255.1');
+    });
   });
 });

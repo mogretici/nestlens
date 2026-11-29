@@ -108,12 +108,16 @@ import { NESTLENS_REDIS_CLIENT } from 'nestlens';
 export class AppModule {}
 ```
 
-While the client's connection has failed — ioredis's `status` is
-`reconnecting`, `close` or `end`, or node-redis's `isOpen` is false — its
-commands wait, and the watcher reports `waiting` with the client's status. A
-first connection still being made (`connecting`) is not a fault, and neither
-is a `lazyConnect` client before its first command (`wait`): that command
-connects it and is recorded.
+While the client's connection has failed, its commands wait, and the watcher
+reports `waiting`. It follows the client's own events for that: both ioredis
+and node-redis emit `reconnecting` when a connection fails and `ready` when
+they have one again (ioredis also `close` and `end`). Its status alone does
+not tell — ioredis sits in `connecting` for `connectTimeout` on every attempt
+at a host that drops packets, and node-redis keeps `isOpen` true while it
+retries. A first connection still being made is not a fault, and neither is a
+`lazyConnect` client before its first command (`wait`): that command connects
+it and is recorded. The watcher adds no `error` listener, so how your client
+reports its errors is unchanged.
 
 ### Using Redis
 
