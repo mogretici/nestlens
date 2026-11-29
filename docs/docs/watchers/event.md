@@ -49,11 +49,20 @@ interface EventEntry {
   payload: {
     name: string;               // Event name
     payload: unknown;           // Event data (truncated to 64KB)
-    listeners: string[];        // Listener function names
+    listeners: string[];        // Listener names; an @OnEvent handler as Class.method
     duration: number;           // Time the listeners took (ms)
   };
 }
 ```
+
+## Listeners
+
+`@nestjs/event-emitter` registers each `@OnEvent` method as an anonymous
+function that calls it, so the watcher names those from the decorator's
+metadata, `OrderListener.confirm`. A listener you register yourself is named
+by its function's name, and one without a name is `anonymous`. A handler
+declared with a wildcard pattern (`order.*`) is not matched to the events it
+receives, and appears as `anonymous`.
 
 ## Duration
 

@@ -6,7 +6,7 @@ import {
   Optional,
   OnModuleDestroy,
 } from '@nestjs/common';
-import { ModuleRef } from '@nestjs/core';
+import { DiscoveryService, ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
 import { EventWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
@@ -38,6 +38,9 @@ function isEventEmitter(value: unknown): value is EventEmitterLike {
   );
 }
 
+/** Where `@nestjs/event-emitter`'s `@OnEvent` records the events a method handles. */
+const EVENT_LISTENER_METADATA = 'EVENT_LISTENER_METADATA';
+
 /** What an emission said before its listeners ran. */
 interface Emission {
   name: string;
@@ -67,6 +70,8 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     private eventEmitter?: unknown,
     @Optional()
     private readonly moduleRef?: ModuleRef,
+    @Optional()
+    private readonly discovery?: DiscoveryService,
   ) {
     const watcherConfig = nestlensConfig.watchers?.event;
     this.config = resolveWatcherConfig(watcherConfig);
@@ -83,7 +88,14 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       token: NESTLENS_EVENT_EMITTER,
       logger: this.logger,
       watcher: 'EventWatcher',
-      sibling: (host) => new EventWatcher(this.collector, this.nestlensConfig, host as never),
+      sibling: (host) =>
+        new EventWatcher(
+          this.collector,
+          this.nestlensConfig,
+          host as never,
+          undefined,
+          this.discovery,
+        ),
     });
     this.eventEmitter = attached.host as typeof this.eventEmitter;
     this.siblings = attached.siblings;
@@ -186,17 +198,61 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     if (!isEventEmitter(emitter)) return [];
 
     try {
-      const listeners = emitter.listeners(eventName);
-      return listeners.map((listener: unknown) => {
-        // Try to extract function/class name
-        if (typeof listener === 'function') {
-          return listener.name || 'anonymous';
-        }
-        return 'unknown';
+      const declared = [...(this.handlerNames().get(eventName) ?? [])];
+
+      return emitter.listeners(eventName).map((listener: unknown) => {
+        if (typeof listener !== 'function') return 'unknown';
+        if (listener.name) return listener.name;
+        // `@nestjs/event-emitter` registers each `@OnEvent` method as an
+        // anonymous arrow, so the method it calls is named from the metadata.
+        return declared.shift() ?? 'anonymous';
       });
     } catch {
       return [];
     }
+  }
+
+  /** Every `@OnEvent` handler, `Class.method`, by the event it listens to. */
+  private handlerNamesByEvent?: Map<string, string[]>;
+
+  /**
+   * Read from `@nestjs/event-emitter`'s `EVENT_LISTENER_METADATA` on each
+   * provider's methods — a list of `{ event }` from 2.0 on, one object before
+   * — once, at the first emission, when every handler has been registered.
+   * Event names given as a list are joined with `.`, as an emission's are.
+   */
+  private handlerNames(): Map<string, string[]> {
+    if (this.handlerNamesByEvent) return this.handlerNamesByEvent;
+
+    const byEvent = new Map<string, string[]>();
+    for (const wrapper of this.discovery?.getProviders() ?? []) {
+      const instance = wrapper.instance as object | null | undefined;
+      if (!instance || typeof instance !== 'object') continue;
+
+      const prototype = Object.getPrototypeOf(instance) as object | null;
+      if (!prototype || prototype === Object.prototype) continue;
+
+      for (const key of Object.getOwnPropertyNames(prototype)) {
+        if (key === 'constructor') continue;
+        // The descriptor, not `prototype[key]`: reading a getter runs it.
+        const method = Object.getOwnPropertyDescriptor(prototype, key)?.value as unknown;
+        if (typeof method !== 'function') continue;
+
+        const metadata = Reflect.getMetadata(EVENT_LISTENER_METADATA, method) as unknown;
+        const listeners = Array.isArray(metadata) ? metadata : metadata ? [metadata] : [];
+        for (const listener of listeners) {
+          const event = (listener as { event?: unknown } | null)?.event;
+          if (event === undefined) continue;
+          const name = Array.isArray(event) ? event.map(String).join('.') : String(event);
+          const names = byEvent.get(name) ?? [];
+          names.push(`${instance.constructor.name}.${key}`);
+          byEvent.set(name, names);
+        }
+      }
+    }
+
+    this.handlerNamesByEvent = byEvent;
+    return byEvent;
   }
 
   private collectEntry({ name, values, listeners }: Emission, duration: number): void {

@@ -1,0 +1,151 @@
+/**
+ * An event's listeners are named by the handlers that declared them.
+ *
+ * `@nestjs/event-emitter` registers each `@OnEvent` method as an arrow
+ * function that calls it, so the emitter's listeners have no names and every
+ * entry the example recorded said `listeners: ["anonymous"]`. The handlers are
+ * known from the decorator's metadata: `OrderListener.confirm` says what ran.
+ *
+ * `@nestjs/event-emitter` is not a dependency of this repository — its 12.x
+ * admits NestJS 11 and 12 only, and the compatibility rows run 9 and 10 — so
+ * this does what it does: the `EVENT_LISTENER_METADATA` array its `@OnEvent`
+ * writes on a method, and an anonymous arrow per handler registered on the
+ * emitter at bootstrap. The example application runs the real package, and
+ * its e2e spec asserts the same names.
+ *
+ * Following AAA (Arrange-Act-Assert).
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import { EventEmitter } from 'events';
+import { Injectable, Module, OnApplicationBootstrap } from '@nestjs/common';
+import { DiscoveryService, DiscoveryModule } from '@nestjs/core';
+import { Test, TestingModule } from '@nestjs/testing';
+import { NestLensModule } from '../../nestlens.module';
+import { CollectorService } from '../../core/collector.service';
+import { STORAGE } from '../../core/storage';
+import { NESTLENS_EVENT_EMITTER } from '../../watchers/event.watcher';
+import type { EventEntry } from '../../types';
+
+const EVENT_LISTENER_METADATA = 'EVENT_LISTENER_METADATA';
+
+/** @nestjs/event-emitter's `@OnEvent`: one more `{ event }` on the method's list. */
+const OnEvent =
+  (event: string): MethodDecorator =>
+  (_target, _key, descriptor) => {
+    const listeners =
+      Reflect.getMetadata(EVENT_LISTENER_METADATA, descriptor.value as object) ?? [];
+    Reflect.defineMetadata(
+      EVENT_LISTENER_METADATA,
+      [...listeners, { event, options: undefined }],
+      descriptor.value as object,
+    );
+    return descriptor;
+  };
+
+class EventEmitter2 extends EventEmitter {}
+
+/** @nestjs/event-emitter's subscriber loader: an anonymous arrow per handler. */
+@Injectable()
+class SubscribersLoader implements OnApplicationBootstrap {
+  constructor(
+    private readonly discovery: DiscoveryService,
+    private readonly emitter: EventEmitter2,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    for (const { instance } of this.discovery.getProviders()) {
+      if (!instance || typeof instance !== 'object') continue;
+      const prototype = Object.getPrototypeOf(instance) as object;
+      for (const key of Object.getOwnPropertyNames(prototype)) {
+        const method = Object.getOwnPropertyDescriptor(prototype, key)?.value as unknown;
+        if (typeof method !== 'function' || key === 'constructor') continue;
+        const listeners = Reflect.getMetadata(EVENT_LISTENER_METADATA, method) as
+          { event: string }[] | undefined;
+        for (const { event } of listeners ?? []) {
+          this.emitter.on(event, (...args: unknown[]) =>
+            (method as (...a: unknown[]) => unknown).apply(instance, args),
+          );
+        }
+      }
+    }
+  }
+}
+
+@Injectable()
+class OrderListener {
+  @OnEvent('order.created')
+  confirm(): void {}
+
+  @OnEvent('order.shipped')
+  @OnEvent('order.cancelled')
+  notify(): void {}
+}
+
+@Injectable()
+class InventoryListener {
+  @OnEvent('order.created')
+  reserve(): void {}
+}
+
+@Module({
+  imports: [NestLensModule.forRoot({ watchers: { event: true } }), DiscoveryModule],
+  providers: [
+    EventEmitter2,
+    SubscribersLoader,
+    OrderListener,
+    InventoryListener,
+    { provide: NESTLENS_EVENT_EMITTER, useExisting: EventEmitter2 },
+  ],
+})
+class AppModule {}
+
+let moduleRef: TestingModule | undefined;
+
+afterEach(async () => {
+  await moduleRef?.close();
+  moduleRef = undefined;
+});
+
+const listenersOf = async (emit: (emitter: EventEmitter2) => void): Promise<string[][]> => {
+  moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  await moduleRef.init();
+  const emitter = moduleRef.get(EventEmitter2);
+
+  emit(emitter);
+
+  await (moduleRef.get(CollectorService) as unknown as { flush: () => Promise<void> }).flush();
+  const storage = moduleRef.get(STORAGE) as {
+    find: (filter: { type: string; limit: number }) => Promise<EventEntry[]>;
+  };
+  return (await storage.find({ type: 'event', limit: 10 })).map((e) => e.payload.listeners);
+};
+
+describe('the listeners of an event', () => {
+  it('are the @OnEvent handlers, as class and method', async () => {
+    const [listeners] = await listenersOf((emitter) => emitter.emit('order.created', {}));
+
+    expect([...listeners].sort()).toEqual(['InventoryListener.reserve', 'OrderListener.confirm']);
+  });
+
+  it('name a handler under each event it listens to', async () => {
+    const recorded = await listenersOf((emitter) => {
+      emitter.emit('order.shipped', {});
+      emitter.emit('order.cancelled', {});
+    });
+
+    expect(recorded).toEqual([['OrderListener.notify'], ['OrderListener.notify']]);
+  });
+
+  it('keep the name of a listener registered by hand', async () => {
+    const [listeners] = await listenersOf((emitter) => {
+      emitter.on('order.created', function audit(): void {});
+      emitter.emit('order.created', {});
+    });
+
+    expect([...listeners].sort()).toEqual([
+      'InventoryListener.reserve',
+      'OrderListener.confirm',
+      'audit',
+    ]);
+  });
+});
