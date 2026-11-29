@@ -67,6 +67,9 @@ beforeAll(async () => {
       res.end(BIG);
       return;
     }
+    if (url.startsWith('/slow')) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
     if (url.startsWith('/binary')) {
       res.setHeader('content-type', 'application/octet-stream');
       res.end(Buffer.from([0, 1, 2, 3, 255]));
@@ -350,16 +353,18 @@ describe('HttpClientWatcher through diagnostics channels', () => {
       const instance = axios.create();
       const { collect } = watch({}, instance);
 
-      await Promise.all([
-        instance.get(`${base}/json?same=1`),
-        fetch(`${base}/json?same=1`).then((r) => r.text()),
-      ]);
+      // The axios call is sent, and is still waiting for its answer, when the
+      // plain one starts: the claim it made is taken, and does not take this one.
+      const viaAxios = instance.get(`${base}/slow?same=1`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const plain = fetch(`${base}/slow?same=1`).then((r) => r.text());
+      await Promise.all([viaAxios, plain]);
 
       await vi.waitFor(() => {
-        expect(payloads(collect).filter((p) => p.path === '/json?same=1')).toHaveLength(2);
+        expect(payloads(collect).filter((p) => p.path === '/slow?same=1')).toHaveLength(2);
       });
       await settle();
-      expect(payloads(collect).filter((p) => p.path === '/json?same=1')).toHaveLength(2);
+      expect(payloads(collect).filter((p) => p.path === '/slow?same=1')).toHaveLength(2);
     });
 
     it('records an instance nobody handed over through the channel', async () => {

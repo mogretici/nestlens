@@ -90,6 +90,11 @@ describe('the HTTP client watcher with nothing handed over', () => {
   const stored = async (type: Entry['type']): Promise<Entry[]> =>
     (await storage.find({ type, limit: 1000 })) as Entry[];
 
+  const modelCalls = async (): Promise<number> =>
+    ((await stored('http-client')) as HttpClientEntry[]).filter((entry) =>
+      entry.payload.path?.startsWith('/v1/models'),
+    ).length;
+
   it('records a fetch call, masked, on the request that made it', async () => {
     await request(appUrl).get('/demo/call-out').expect(200);
 
@@ -115,7 +120,12 @@ describe('the HTTP client watcher with nothing handed over', () => {
     await request(appUrl).get('/demo/explode').expect(500);
     await vi.waitFor(() => expect(deliveries.length).toBeGreaterThan(0));
     await request(appUrl).get('/nestlens/__nestlens__/api/entries').expect(200);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // A call that is recorded, made after both: once it is in storage, so is
+    // anything recorded before it — the collector flushes in order.
+    const before = await modelCalls();
+    await request(appUrl).get('/demo/call-out').expect(200);
+    await vi.waitFor(async () => expect(await modelCalls()).toBe(before + 1));
 
     const paths = ((await stored('http-client')) as HttpClientEntry[]).map(
       (entry) => entry.payload.path ?? '',
