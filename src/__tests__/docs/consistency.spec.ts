@@ -12,7 +12,8 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { DEFAULT_CONFIG } from '../../nestlens.config';
 import { GRAPHQL_DEFAULTS } from '../../watchers/graphql/types';
-import { DataMaskerService } from '../../core/data-masker.service';
+import { DataMaskerService, resolveSensitiveParams } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES, PayloadShape } from '../../core/entry-payload-shapes';
 import { compatibility } from '../support/ci-matrix';
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
@@ -297,6 +298,38 @@ describe('Documentation consistency with code', () => {
 
       expect(text).toContain('connectionString');
       expect(text).toMatch(/query strings inside urls/i);
+    });
+
+    it('lists every default body and query term', () => {
+      // `authorization` joined the defaults and the list stayed at nineteen.
+      const text = masking();
+      const listed = text.slice(text.indexOf('### Default Masked Body/Query Parameters'));
+
+      for (const term of resolveSensitiveParams()) {
+        expect(listed, term).toContain(`- \`${term}\``);
+      }
+    });
+
+    it('names every container a term is matched against, as the collector classifies them', () => {
+      // The collector compares terms with the application's names and never
+      // with NestLens's own. Which keys are which is ENTRY_PAYLOAD_SHAPES; a
+      // container missing from the page is one a reader cannot know a term
+      // still reaches by its own name.
+      const contentKeys = (shape: PayloadShape): string[] =>
+        Object.entries(shape).flatMap(([key, rule]) =>
+          rule === 'content' ? [key] : typeof rule === 'object' ? contentKeys(rule) : [],
+        );
+      const keys = [...new Set(Object.values(ENTRY_PAYLOAD_SHAPES).flatMap(contentKeys))];
+      const text = masking();
+      const section = text.slice(
+        text.indexOf('### What a Term Is Compared With'),
+        text.indexOf('### Default Masked Body/Query Parameters'),
+      );
+
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(section, key).toContain(`\`${key}\``);
+      }
     });
   });
 

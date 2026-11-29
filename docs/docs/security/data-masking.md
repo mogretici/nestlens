@@ -288,6 +288,66 @@ goes as well. That is the safer direction for something recording production
 traffic; narrow the configured list if a particular field needs to stay
 readable.
 
+### What a Term Is Compared With
+
+A term is compared with the names **your application** chose — the fields of a
+body, a query string, headers, route parameters, a session, the authenticated
+user, a job's data and result, an event's payload, a cached value, a model's
+data and `where`, a command's payload, a log line's metadata, a gate's context,
+a view's locals, a notification's metadata, GraphQL variables, responses and
+error `extensions` — at any depth.
+
+It is never compared with the fields **NestLens** defines to describe an entry:
+`statusCode`, `duration`, `method`, `path`, `url`, `name`, `status`, `type`,
+`level`, a cache entry's `key`, an exception's `code`, and the rest of what
+each entry type records about the thing it watched. Those keep their values
+whatever the list says, so the dashboard, tags, stats, filters and alerting go
+on reading them:
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveParams: ['code'],   // to hide one-time passwords
+  },
+}
+
+// POST /auth/otp  { "phone": "+15550100", "code": "123456" }  ->  503
+{
+  statusCode: 503,                                       // NestLens's field: kept
+  body: { phone: '+15550100', code: '***REDACTED***' },  // yours: masked
+}
+```
+
+What an entry carries on your application's behalf is matched by name as any
+other field, its own name included:
+
+| Entry | Containers |
+| --- | --- |
+| Request | `query`, `params`, `headers`, `body`, `ip`, `userAgent`, `responseBody`, `responseHeaders`, `user`, `session` |
+| HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody` |
+| GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `extensions` |
+| Query | `parameters` |
+| Exception | the `body` of its `request` |
+| Log | `metadata` |
+| Cache | `value` |
+| Event | `payload` |
+| Job | `data`, `result` |
+| Mail | `to`, `cc`, `bcc`, `from`, `subject`, `text`, `html` |
+| Redis | `args`, `result` |
+| Model | `data`, `where` |
+| Notification | `recipient`, `title`, `message`, `metadata` |
+| View | `locals` |
+| Command | `payload`, `result`, `metadata` |
+| Gate | `context` |
+
+So a term such as `data` still masks a job's data whole, and
+`headers.authorization` and `body.password` are masked as before.
+
+Two rules apply to NestLens's fields all the same: a URL still has its query
+string and its credentials masked (`url`, `path`), and an object found where
+NestLens records a string is masked as data. A top-level key no entry type
+defines — one a custom integration passed to `collect()` — is treated as data.
+
 ### Default Masked Body/Query Parameters
 
 A field is masked when its name contains any of these:
@@ -296,6 +356,7 @@ A field is masked when its name contains any of these:
 - `passwd`
 - `secret`
 - `token`
+- `authorization`
 - `api_key`
 - `apikey`
 - `api-key`

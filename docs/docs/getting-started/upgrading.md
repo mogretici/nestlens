@@ -29,6 +29,32 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.x → 0.20.3
+
+Nothing to edit. A masking term no longer reaches the fields NestLens defines
+for an entry.
+
+### Masking terms apply to your data, not to NestLens's fields
+
+A term in `security.dataMasking.sensitiveParams` matches any field name that
+contains it, and it used to be compared with every name in an entry —
+NestLens's own included. A deployment that added `code` to hide one-time
+passwords had every request stored with `statusCode: '***REDACTED***'`, so its
+`events: 'failures'` webhook never fired for a 5xx and the dashboard's status,
+ERROR and SUCCESS tags, stats and filters had nothing to read. `id`, `key`,
+`status`, `name`, `type` and `time` did the same to other entry types.
+
+Terms are now compared only with the names your application chose and with
+the containers that hold its data, as described in
+[What a Term Is Compared With](../security/data-masking.md#what-a-term-is-compared-with).
+Entries recorded after the upgrade show the fields NestLens defines to describe
+an entry — `statusCode`, `duration`, `method`, `path`, a cache entry's `key`,
+an exception's `code`, and the rest — where a term used to put the mask, and
+are tagged and announced by them. Nothing your application supplied is newly
+unmasked: bodies, headers, query strings, job data, mail fields, the caller's
+address and every other container are matched by name exactly as before, their
+own names included. Entries already stored keep what they were stored with.
+
 ## 0.19.x → 0.20.0
 
 Nothing to edit. A watcher that is switched on and records nothing now says so

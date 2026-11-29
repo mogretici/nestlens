@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { isSanitized } from './sanitized-payload';
 import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
+import { PayloadShape } from './entry-payload-shapes';
 
 /**
  * Configuration for data masking behavior.
@@ -431,6 +432,20 @@ export class DataMaskerService {
   }
 
   /**
+   * Masks an entry's payload, matching terms only against the application's names.
+   *
+   * A key `shape` marks as NestLens's own is never compared with a term:
+   * `sensitiveParams: ['code']` is about the application's `code`, and matched
+   * `statusCode` too when the whole payload was walked as a body. Its value is
+   * still masked with every rule — a URL still has its query string masked, an
+   * exception's `request.body` is still walked. A key marked `content`, or not
+   * listed at all, is masked as data, its own name included.
+   */
+  maskPayload(payload: unknown, shape: PayloadShape): unknown {
+    return this.maskValue(payload, 0, newWalk(), true, shape);
+  }
+
+  /**
    * Masks one value, wherever it sits in a payload.
    *
    * `path` holds the objects between the payload's root and this value, so a
@@ -443,7 +458,13 @@ export class DataMaskerService {
    * chose — whitespace and key order included — to mask names that field
    * never had.
    */
-  private maskValue(value: unknown, depth: number, walk: Walk, parseStrings: boolean): unknown {
+  private maskValue(
+    value: unknown,
+    depth: number,
+    walk: Walk,
+    parseStrings: boolean,
+    shape?: PayloadShape,
+  ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
     }
@@ -491,9 +512,10 @@ export class DataMaskerService {
 
     walk.path.add(value);
     try {
+      // A shape given for an array describes each of its items.
       return Array.isArray(value)
-        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings))
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk);
+        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings, shape))
+        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, shape);
     } finally {
       walk.path.delete(value);
     }
@@ -692,16 +714,28 @@ export class DataMaskerService {
     return this.maskObjectAt(obj, 0, newWalk());
   }
 
-  /** {@link maskObject}, keeping the depth and the path to the root. */
+  /**
+   * {@link maskObject}, keeping the depth and the path to the root.
+   *
+   * `shape` names the keys NestLens defined at this level; see
+   * {@link maskPayload}.
+   */
   private maskObjectAt(
     obj: Record<string, unknown>,
     depth: number,
     walk: Walk,
+    shape?: PayloadShape,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(obj)) {
-      if (this.matchesParam(key)) {
+      // Own properties only: a payload key called `constructor` or
+      // `toString` is not one the shape defines.
+      const rule =
+        shape && Object.prototype.hasOwnProperty.call(shape, key) ? shape[key] : undefined;
+      const named = rule === undefined || rule === 'content';
+
+      if (named && this.matchesParam(key)) {
         assignKey(masked, key, this.maskReplacement);
       } else if (URL_FIELDS.has(key) && typeof value === 'string') {
         assignKey(masked, key, this.maskUrl(value));
@@ -714,7 +748,8 @@ export class DataMaskerService {
         // qualifies, so the rest of the payload is masked as it always was.
         assignKey(masked, key, value);
       } else {
-        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false));
+        const inner = typeof rule === 'object' ? rule : undefined;
+        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false, inner));
       }
     }
 
