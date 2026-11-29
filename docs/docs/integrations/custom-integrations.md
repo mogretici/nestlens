@@ -69,7 +69,7 @@ async collect<T extends EntryType>(
 **Example:**
 ```typescript
 await this.collector.collect('log', {
-  // 'debug' | 'log' | 'warn' | 'error' | 'verbose'. There is no 'info'.
+  // 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal'. There is no 'info'.
   level: 'log',
   message: 'User logged in',
   context: 'AuthService',
@@ -614,7 +614,7 @@ Leverage TypeScript for compile-time safety:
 import { LogEntry } from 'nestlens';
 
 const logPayload: LogEntry['payload'] = {
-  // 'debug' | 'log' | 'warn' | 'error' | 'verbose' — this is what the type
+  // 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal' — this is what the type
   // buys you: 'info' does not compile.
   level: 'log',
   message: 'Custom log',

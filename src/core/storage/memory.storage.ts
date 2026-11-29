@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import {
   Entry,
   StoredEntry,
@@ -15,6 +15,7 @@ import { matchesEntryFilters } from './entry-filter';
 import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { MemoryStorageConfig } from '../../nestlens.config';
+import { InternalLogger } from '../internal-logger';
 
 /**
  * In-memory storage implementation for NestLens.
@@ -23,7 +24,7 @@ import { MemoryStorageConfig } from '../../nestlens.config';
  */
 @Injectable()
 export class MemoryStorage implements StorageInterface, OnModuleDestroy {
-  private readonly logger = new Logger(MemoryStorage.name);
+  private readonly logger = new InternalLogger(MemoryStorage.name);
 
   // Main storage
   private entries: Map<number, StoredEntry> = new Map();

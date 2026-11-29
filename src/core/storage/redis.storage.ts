@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import {
   Entry,
@@ -19,6 +19,7 @@ import { normalizeTag } from './tag-normalization';
 import { RedisStorageConfig } from '../../nestlens.config';
 import { serializePayload } from './serialize-payload';
 import { withDatabase } from './redis-url';
+import { InternalLogger } from '../internal-logger';
 
 /**
  * Redis storage implementation for NestLens.
@@ -100,7 +101,7 @@ const inChunks = <T>(items: T[], size = PIPELINE_CHUNK): T[][] => {
 
 @Injectable()
 export class RedisStorage implements StorageInterface, OnModuleDestroy {
-  private readonly logger = new Logger(RedisStorage.name);
+  private readonly logger = new InternalLogger(RedisStorage.name);
   private client: Redis | null = null;
   /** Set by `close()`, and never unset: a closed storage stays closed. */
   private closed = false;

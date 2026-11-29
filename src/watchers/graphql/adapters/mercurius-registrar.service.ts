@@ -10,10 +10,11 @@
  * @see https://mercurius.dev/#/docs/hooks
  */
 
-import { Injectable, OnApplicationBootstrap, Logger, Optional } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { GraphQLWatcher } from '../graphql.watcher';
 import { WatcherStatusService } from '../../watcher-status.service';
+import { InternalLogger } from '../../../core/internal-logger';
 
 /**
  * Mercurius hook types that can be registered.
@@ -63,7 +64,7 @@ interface FastifyWithGraphQL {
  */
 @Injectable()
 export class MercuriusAutoRegistrar implements OnApplicationBootstrap {
-  private readonly logger = new Logger(MercuriusAutoRegistrar.name);
+  private readonly logger = new InternalLogger(MercuriusAutoRegistrar.name);
   /** The GraphQL watcher's status depends on this registration, so the startup report waits. */
   private readonly releaseStartupReport: () => void;
 

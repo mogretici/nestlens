@@ -411,8 +411,9 @@ Not directly, but you can:
 ### Entries not appearing in dashboard
 
 **First, ask NestLens.** A watcher that is switched on and has nothing to
-observe — no Redis client handed over, no queue registered, `NestLensLogger`
-never installed — records nothing, and its tab looks like a quiet system.
+observe — no Redis client handed over, no queue registered, Nest's own
+console logger without `NestLensLogger` — records nothing, and its tab looks
+like a quiet system.
 Every such watcher is named in a warning at startup, and
 `GET /nestlens/__nestlens__/api/watchers` reports each one as `off`,
 `recording`, `waiting` or `manual`, with the reason and the page that shows the
@@ -601,7 +602,7 @@ collector.collect('event', {
 
 // Use 'log' type for custom logs
 collector.collect('log', {
-  // 'debug' | 'log' | 'warn' | 'error' | 'verbose' — the levels Nest's own
+  // 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal' — the levels Nest's own
   // logger uses. There is no 'info'; 'log' is its equivalent.
   level: 'log',
   message: 'Custom metric',

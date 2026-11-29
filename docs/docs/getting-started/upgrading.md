@@ -111,6 +111,40 @@ POST of `{ password }` was stored as the string `'{"password":"…"}'`, past
 that arrives as a string is now read into its fields and masked; other text is
 kept as it came. Entries already stored are not rewritten.
 
+### The application's own logger is recorded, and keeps printing
+
+`watchers.log` is on by default, and until now it recorded only through
+`NestLensLogger`, which would have replaced pino, winston or any logger the
+application installed. NestLens now wraps the logger installed with
+`app.useLogger()` or the `logger` option when the application initialises:
+every line still reaches it unchanged, and is recorded too. An application on
+such a logger that saw `watchers.log` in the startup warning starts recording
+its logs after upgrading; `watchers: { log: false }` keeps the old behaviour.
+`wrap()` covers a logger installed after the application initialised — a
+standalone application context's — and `pinoHooks()` and `winstonTransport()`
+the lines logged on pino or winston directly; see
+[Keep Your Own Logger](../watchers/log.md#keep-your-own-logger).
+
+Nest's own console logger, `@nestjs/testing`'s and `logger: false` are not
+wrapped, so an application on them, and every test suite, records as before.
+
+### `fatal` is a level of its own
+
+NestJS 10 added `Logger.fatal()`. `NestLensLogger` printed it and recorded
+nothing; it is now recorded as `level: 'fatal'`, as are pino's `fatal` and
+winston's `crit` and above. It counts as a failure for `alerting` and carries
+the `ERROR` tag, as `error` does. A `filter` callback or a query that reads
+`payload.level` may now see `'fatal'`, and `minLevel` accepts it.
+
+### `NestLensLogger` records what it prints
+
+A level switched off with `app.useLogger(['warn', 'error'])`, the `logger`
+option or `setLogLevels` was not printed, and was recorded anyway. It is
+recorded only when it is printed now; `minLevel` still narrows that.
+NestLens's own lines — the pruning service starting, a storage write failing —
+were recorded through `NestLensLogger` when their context did not name
+NestLens. They are printed and not recorded.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry

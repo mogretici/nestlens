@@ -10,6 +10,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { CollectorService } from '../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../nestlens.config';
 import { NestLensLogger } from '../../watchers/log.watcher';
+import { itWithFatal } from '../support/nest-major';
 
 describe('NestLensLogger', () => {
   let logger: NestLensLogger;
@@ -288,6 +289,32 @@ describe('NestLensLogger', () => {
 
       // Assert - 4 logs collected (debug, log, warn, error), verbose filtered
       expect(mockCollector.collect).toHaveBeenCalledTimes(4);
+    });
+
+    itWithFatal('records a fatal line, the level Nest 10 added', async () => {
+      logger = await createLogger(mockConfig);
+
+      logger.fatal('Out of memory', 'Main');
+
+      expect(mockCollector.collect).toHaveBeenCalledWith(
+        'log',
+        expect.objectContaining({ level: 'fatal', message: 'Out of memory', context: 'Main' }),
+      );
+    });
+
+    it('records nothing at a level the application switched off, as nothing was printed', async () => {
+      // `app.useLogger(['warn', 'error'])` sets these on the installed logger.
+      logger = await createLogger(mockConfig);
+      logger.setLogLevels(['warn', 'error']);
+
+      logger.log('Hidden');
+      logger.warn('Shown');
+
+      expect(mockCollector.collect).toHaveBeenCalledTimes(1);
+      expect(mockCollector.collect).toHaveBeenCalledWith(
+        'log',
+        expect.objectContaining({ level: 'warn', message: 'Shown' }),
+      );
     });
   });
 

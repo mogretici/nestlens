@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { InternalLogger } from '../../core/internal-logger';
 
 /**
  * Recording work that runs inside the host's own GraphQL pipeline.
@@ -21,7 +21,7 @@ import { Logger } from '@nestjs/common';
  * breaks it on every request, and a debugging tool that floods the log it is
  * meant to help read has replaced one problem with another.
  */
-const logger = new Logger('NestLens');
+const logger = new InternalLogger('NestLens');
 const reported = new Set<string>();
 
 function report(what: string, error: unknown): void {

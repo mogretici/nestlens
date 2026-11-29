@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import Database, { Database as DatabaseType } from 'better-sqlite3';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -18,6 +18,7 @@ import { StorageInterface } from './storage.interface';
 import { normalizeTag } from './tag-normalization';
 import { serializePayload } from './serialize-payload';
 import { N_PLUS_ONE_TAG } from '../n-plus-one-tag';
+import { InternalLogger } from '../internal-logger';
 
 /**
  * Database row type for nestlens_entries table
@@ -117,7 +118,7 @@ const escapeLike = (value: string): string =>
 
 @Injectable()
 export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(SqliteStorage.name);
+  private readonly logger = new InternalLogger(SqliteStorage.name);
   private db: DatabaseType;
 
   /**

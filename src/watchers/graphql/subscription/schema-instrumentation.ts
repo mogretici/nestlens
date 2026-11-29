@@ -21,13 +21,14 @@
  * same client, and when the last of them ends that client is done. Keyed
  * weakly, so nothing is held open by being remembered.
  */
-import { Logger } from '@nestjs/common';
+
 import { v4 as uuidv4 } from 'uuid';
 import { resolveClientIp, AddressableRequest } from '../../../core/client-ip';
 import { SubscriptionTracker } from './subscription.tracker';
 import { isThenable } from '../../../core/thenable';
+import { InternalLogger } from '../../../core/internal-logger';
 
-const logger = new Logger('GraphQLSubscriptions');
+const logger = new InternalLogger('GraphQLSubscriptions');
 
 /** The shape of a schema, structurally, so `graphql` need not be imported. */
 interface SubscriptionSchema {

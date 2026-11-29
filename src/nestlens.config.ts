@@ -207,7 +207,7 @@ export interface ExceptionWatcherConfig {
 
 export interface LogWatcherConfig {
   enabled?: boolean;
-  minLevel?: 'verbose' | 'debug' | 'log' | 'warn' | 'error';
+  minLevel?: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
 }
 
 export interface CacheWatcherConfig {

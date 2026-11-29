@@ -1,8 +1,8 @@
-import { Logger } from '@nestjs/common';
 import { StorageConfig, StorageDriver } from '../../nestlens.config';
 import { StorageInterface } from './storage.interface';
+import { InternalLogger } from '../internal-logger';
 
-const logger = new Logger('StorageFactory');
+const logger = new InternalLogger('StorageFactory');
 
 /**
  * Resolves the storage driver from configuration.

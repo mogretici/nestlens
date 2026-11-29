@@ -1,16 +1,10 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnApplicationBootstrap,
-  OnModuleDestroy,
-  Type,
-} from '@nestjs/common';
+import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy, Type } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ENTRY_TYPES, EntryType } from '../types';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { waitingWatchersWarning } from '../startup-summary';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
+import { InternalLogger } from '../core/internal-logger';
 
 /** A key of `watchers` in the configuration. */
 export type WatcherOption = keyof NonNullable<NestLensConfig['watchers']>;
@@ -61,7 +55,7 @@ export interface WatcherStatusReport extends WatcherStatus {
  */
 @Injectable()
 export class WatcherStatusService implements OnApplicationBootstrap, OnModuleDestroy {
-  private readonly logger = new Logger('NestLens');
+  private readonly logger = new InternalLogger('NestLens');
   /** This service's own hold is the first. */
   private holds = 1;
   private reported = false;

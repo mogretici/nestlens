@@ -113,9 +113,10 @@ Full signature: [`CollectorService`](../api-reference/classes/CollectorService.m
 
 ### NestLensLogger
 
-The application's logger, recording every line it prints. It is built by
-NestLens's module — its constructor takes the collector and the configuration —
-so it is fetched from the application rather than constructed:
+The application's logger, recording every line it prints, for an application
+that prints with Nest's own console logger. It is built by NestLens's module —
+its constructor takes the collector and the configuration — so it is fetched
+from the application rather than constructed:
 
 ```typescript title="main.ts"
 import { NestLensLogger } from 'nestlens';
@@ -144,14 +145,26 @@ export class MyService {
 }
 ```
 
-Those five are the whole set — the levels Nest's own logger uses. There is no
-`info`; `log` is its equivalent.
+Those five, and `fatal` from NestJS 10, are the whole set — the levels Nest's
+own logger uses. There is no `info`; `log` is its equivalent.
 
 It records only once it is the application logger, or once something calls it:
 without the `useLogger` line the log watcher reports itself `waiting` and the
-startup warning names it. `useLogger` replaces the logger the application had,
-so it does not run beside winston or pino — see
-[Integration with External Loggers](/docs/watchers/log#integration-with-external-loggers).
+startup warning names it. `useLogger` replaces the logger the application had.
+
+An application with a logger of its own — pino, winston — keeps it: NestLens
+wraps the logger installed with `useLogger()` or the `logger` option when the
+application initialises. Three methods do it by hand, or reach past Nest's
+`Logger`:
+
+| Method | Returns | Records |
+| --- | --- | --- |
+| `wrap(logger)` | `logger`, recording every call | What reaches the application logger, for one installed after the application initialised |
+| `pinoHooks(hooks?)` | pino's `hooks` option | Every line pino writes, `PinoLogger` and `req.log` included |
+| `winstonTransport(options?)` | A winston transport | Every line winston emits |
+
+A line reaching more than one of them is recorded once. See
+[Keep Your Own Logger](/docs/watchers/log#keep-your-own-logger).
 
 ### StorageInterface
 

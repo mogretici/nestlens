@@ -1,7 +1,6 @@
 import {
   Inject,
   Injectable,
-  Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
   Optional,
@@ -34,6 +33,7 @@ import { currentRequestId } from '../../core/request-context';
 import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
+import { InternalLogger } from '../../core/internal-logger';
 
 export interface QueryData {
   query: string;
@@ -175,7 +175,7 @@ type PrismaAttached =
 
 @Injectable()
 export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(QueryWatcher.name);
+  private readonly logger = new InternalLogger(QueryWatcher.name);
   private readonly config: QueryWatcherConfig;
   /** What `onApplicationBootstrap` attached to, which is what the status reports. */
   private readonly attached = {

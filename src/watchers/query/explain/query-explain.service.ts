@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataMaskerService } from '../../../core/data-masker.service';
+import { InternalLogger } from '../../../core/internal-logger';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../../nestlens.config';
 import { Entry } from '../../../types';
 import { resolveWatcherConfig } from '../../watcher-config';
@@ -241,7 +242,7 @@ interface PlanRequest {
  */
 @Injectable()
 export class QueryExplainService {
-  private readonly logger = new Logger(QueryExplainService.name);
+  private readonly logger = new InternalLogger(QueryExplainService.name);
   readonly enabled: boolean;
   private readonly dataSources = new Map<string, ExplainDataSource>();
   private readonly prismaClients = new Set<ExplainPrismaClient>();

@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Inject,
   Injectable,
-  Logger,
   OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
@@ -15,6 +14,7 @@ import type { Request } from 'express';
 import { AddressableRequest, resolveClientIp } from '../core/client-ip';
 import { AuthUser, AuthorizationConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from '../core/thenable';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * Extended Request type with NestLens auth user
@@ -61,7 +61,7 @@ const DEFAULT_RATE_LIMIT = {
 
 @Injectable()
 export class NestLensGuard implements CanActivate, OnModuleDestroy {
-  private readonly logger = new Logger(NestLensGuard.name);
+  private readonly logger = new InternalLogger(NestLensGuard.name);
 
   /**
    * In-memory rate limit store

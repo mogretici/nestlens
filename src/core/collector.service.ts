@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Observable, Subject } from 'rxjs';
 import { Entry, EntryType } from '../types';
 import { DataMaskerService } from './data-masker.service';
@@ -10,6 +10,7 @@ import { TagService } from './tag.service';
 import { FamilyHashService } from './family-hash.service';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from './thenable';
+import { InternalLogger } from './internal-logger';
 
 /**
  * How long the final flush may take before shutdown proceeds without it.
@@ -24,7 +25,7 @@ const messageOf = (error: unknown): string =>
 
 @Injectable()
 export class CollectorService implements OnModuleDestroy {
-  private readonly logger = new Logger(CollectorService.name);
+  private readonly logger = new InternalLogger(CollectorService.name);
   private buffer: Entry[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
   private readonly BUFFER_SIZE = 100;

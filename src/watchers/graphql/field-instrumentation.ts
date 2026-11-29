@@ -21,9 +21,9 @@
  * otherwise a scalar read would be invisible here and counted on Apollo, and
  * the two servers would disagree about how many resolvers an operation ran.
  */
-import { Logger } from '@nestjs/common';
+import { InternalLogger } from '../../core/internal-logger';
 
-const logger = new Logger('GraphQLFields');
+const logger = new InternalLogger('GraphQLFields');
 
 /** The shape of a schema, structurally, so `graphql` need not be imported. */
 interface FieldSchema {

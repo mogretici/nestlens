@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { N_PLUS_ONE_TAG } from '../../core/n-plus-one-tag';
+import { InternalLogger } from '../../core/internal-logger';
 import { TagService } from '../../core/tag.service';
 import { NESTLENS_CONFIG, NestLensConfig, QueryNPlusOneConfig } from '../../nestlens.config';
 import { NPlusOneFinding } from '../../types';
@@ -74,7 +75,7 @@ const finite = (value: unknown, fallback: number): number =>
  */
 @Injectable()
 export class NPlusOneDetector {
-  private readonly logger = new Logger(NPlusOneDetector.name);
+  private readonly logger = new InternalLogger(NPlusOneDetector.name);
   readonly enabled: boolean;
   private readonly minRepeats: number;
   private readonly minTotalDuration: number;

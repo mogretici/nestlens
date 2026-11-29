@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -14,6 +7,7 @@ import { CommandEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 /** The @nestjs/cqrs CommandBus surface this watcher touches. */
 interface CommandBusLike {
@@ -33,7 +27,7 @@ export const NESTLENS_COMMAND_BUS = Symbol('NESTLENS_COMMAND_BUS');
  */
 @Injectable()
 export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(CommandWatcher.name);
+  private readonly logger = new InternalLogger(CommandWatcher.name);
   private readonly config: CommandWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: CommandWatcher[] = [];

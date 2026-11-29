@@ -106,7 +106,7 @@ const documentedCalls = (): DocumentedCall[] => {
   return calls;
 };
 
-const LEVELS = ['debug', 'log', 'warn', 'error', 'verbose'];
+const LEVELS = ['verbose', 'debug', 'log', 'warn', 'error', 'fatal'];
 
 describe('the payloads the documentation shows', () => {
   const payloads = declaredPayloads();

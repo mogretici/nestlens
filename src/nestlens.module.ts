@@ -4,7 +4,6 @@ import {
   NestModule,
   DynamicModule,
   Global,
-  Logger,
   Module,
   OnModuleInit,
   Optional,
@@ -72,6 +71,7 @@ import {
 } from './watchers/graphql/adapters';
 import { WATCHER_STATUS_SOURCES, WatcherStatusService } from './watchers/watcher-status.service';
 import { WATCHER_STATUS_REGISTRY } from './watchers/watcher-status.registry';
+import { InternalLogger } from './core/internal-logger';
 
 /**
  * Internal module for core services
@@ -319,7 +319,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
     consumer.apply(RequestContextMiddleware).forRoutes('*');
   }
 
-  private static readonly logger = new Logger('NestLens');
+  private static readonly logger = new InternalLogger('NestLens');
 
   /** Where a previous `forRoot` put the dashboard, if there was one. */
   private static mountedAt?: string;
