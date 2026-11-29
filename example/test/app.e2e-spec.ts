@@ -5,7 +5,9 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { NestLensLogger } from 'nestlens';
 import { AppModule } from './../src/app.module';
+import Redis from 'ioredis';
 import { redisUrl } from './../src/redis/redis-url';
+import { QUEUE_PREFIX } from './../src/redis/redis-features.module';
 
 const API = '/nestlens/__nestlens__/api';
 const ADMIN = '1';
@@ -100,6 +102,28 @@ describe('the example application', () => {
 
   afterAll(async () => {
     await app?.close();
+
+    // The run's queue and cache keys, so a local Redis is left as it was found;
+    // `KEY_PREFIX` starts with `QUEUE_PREFIX`, which covers both.
+    const url = redisUrl();
+    if (!url) return;
+    const redis = new Redis(url);
+    try {
+      for (let cursor = '0'; ; ) {
+        const [next, keys] = await redis.scan(
+          cursor,
+          'MATCH',
+          `${QUEUE_PREFIX}*`,
+          'COUNT',
+          500,
+        );
+        if (keys.length > 0) await redis.del(...keys);
+        cursor = next;
+        if (cursor === '0') break;
+      }
+    } finally {
+      redis.disconnect();
+    }
   });
 
   /** What `test-requests.sh` does, cut to one of each kind. */
@@ -346,24 +370,28 @@ describe('the example application', () => {
     });
 
     it('records the invoice jobs, a retry and a failure for good', async () => {
-      const jobs = await eventually<{ name: string; status: string }>(
-        'job',
-        (e) =>
-          e.payload.name === 'sync-to-erp' && e.payload.status === 'failed',
-      );
-      const seen = jobs.map(
-        ({ payload }) => `${payload.name} ${payload.status}`,
-      );
+      const expected = [
+        'send-invoice completed',
+        'sync-to-erp delayed',
+        'sync-to-erp completed',
+        'sync-to-erp failed',
+        'payment-reminder delayed',
+      ];
+      const label = ({ payload }: Entry<{ name: string; status: string }>) =>
+        `${payload.name} ${payload.status}`;
 
-      expect(seen).toEqual(
-        expect.arrayContaining([
-          'send-invoice completed',
-          'sync-to-erp delayed',
-          'sync-to-erp completed',
-          'sync-to-erp failed',
-          'payment-reminder delayed',
-        ]),
-      );
+      // Each outcome on its own: the retried sync completes after its backoff,
+      // which can come after the guest order's sync has already failed for
+      // good, so waiting for one of them said nothing about the other.
+      let jobs: Entry<{ name: string; status: string }>[] = [];
+      for (const outcome of expected) {
+        jobs = await eventually<{ name: string; status: string }>(
+          'job',
+          (e) => label(e) === outcome,
+        );
+      }
+
+      expect(jobs.map(label)).toEqual(expect.arrayContaining(expected));
     });
   });
 });
