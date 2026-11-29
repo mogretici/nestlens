@@ -29,6 +29,43 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.x → 0.21.0
+
+Nothing to edit. With `watchers.httpClient` on, the HTTP client tab records
+every outgoing `fetch`, `http.request` and `https.request` call, with no client
+handed over.
+
+### Calls the tab did not show before
+
+The watcher subscribes to Node's diagnostics channels, so the calls an SDK
+makes — openai-node through `fetch`, firebase-admin through `node:http`,
+google-auth-library through gaxios — are recorded, each on the page of the
+request that made it. It reports `recording` as soon as it is on; the startup
+warning no longer names it for a missing `NESTLENS_HTTP_CLIENT`.
+
+An axios instance you handed over is recorded as before, once, through its
+interceptors. A call made in the same process to your own application — a
+test client, a service calling a route of its own — is an outgoing call too,
+and is now listed; leave a host out with `ignoreHosts`. To record only the
+instance you hand over, as before, set `diagnosticsChannels: false`:
+
+```typescript
+watchers: {
+  httpClient: { enabled: true, diagnosticsChannels: false },
+}
+```
+
+What is captured on each Node version, and why bodies need Node 24 for
+`fetch`, is on [the watcher's page](../watchers/http-client.md#zero-config-capture-through-diagnostics-channels).
+
+### An axios body sent as JSON is masked
+
+axios hands its interceptors the request body already serialised, so an axios
+POST of `{ password }` was stored as the string `'{"password":"…"}'`, past
+`sensitiveRequestParams` and past `security.dataMasking`. A JSON or form body
+that arrives as a string is now read into its fields and masked; other text is
+kept as it came. Entries already stored are not rewritten.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry

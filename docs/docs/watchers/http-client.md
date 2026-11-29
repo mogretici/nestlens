@@ -6,6 +6,14 @@ sidebar_position: 11
 
 The HTTP Client Watcher monitors outgoing HTTP requests made by your NestJS application, tracking external API calls, performance, and failures.
 
+With `watchers.httpClient` on, it records every call the process makes with
+the global `fetch`, `http.request` or `https.request` — nothing to hand over.
+That is where most SDKs send from: openai-node calls `fetch`, firebase-admin
+calls `node:http`, google-auth-library reaches `node:http` through gaxios. An
+axios instance or `HttpService` you [hand over](#provide-an-http-client-to-nestlens)
+is recorded through its interceptors as well, which is how its bodies are seen
+on every Node version.
+
 ## What Gets Captured
 
 - HTTP method (GET, POST, etc.)
@@ -15,7 +23,87 @@ The HTTP Client Watcher monitors outgoing HTTP requests made by your NestJS appl
 - Response headers and body
 - Request duration
 - Error messages
+- The request that made the call, so it is listed on that request's page
 - Sensitive data masking
+
+What each path sees:
+
+| Made with | Recorded through | Method, URL, status, headers, duration, error | Bodies |
+| --- | --- | --- | --- |
+| global `fetch`, undici | Node's diagnostics channels | Yes | Node 24 and later |
+| `http.request`, `https.request` | Node's diagnostics channels | Yes | No |
+| axios handed over under `NESTLENS_HTTP_CLIENT` | its interceptors | Yes | Yes |
+| axios not handed over | Node's diagnostics channels (axios sends through `node:http`) | Yes | No |
+
+## Zero-config capture through diagnostics channels
+
+Node publishes what its HTTP clients do on
+[diagnostics channels](https://nodejs.org/api/diagnostics_channel.html), and
+the watcher subscribes to them when it starts. Nothing is patched — not
+`fetch`, not `http.request` — and unsubscribing when the module closes is the
+whole of giving it back.
+
+- **`fetch` (undici):** `undici:request:create`, `undici:request:headers`,
+  `undici:request:trailers` and `undici:request:error`. Bodies arrive on
+  `undici:request:bodyChunkSent` and `undici:request:bodyChunkReceived`, which
+  undici 7 added: Node 24 and later. Node 22 ships undici 6, which publishes
+  neither, so there a `fetch` call is recorded without its bodies.
+- **`node:http` and `node:https`:** `http.client.request.start`,
+  `http.client.response.finish` and `http.client.request.error`. They carry no
+  body on any Node version.
+
+Both families are marked **Stability: 1 – Experimental** in Node's
+documentation, so a Node release may change them. A channel nothing publishes
+on is simply silent: where one is missing, that part is absent from the entry
+and the rest is recorded. A fault while recording is caught where it happens —
+it costs the entry, never the call — and logged once.
+
+A call is written when its response has been read to the end, or when it
+fails. A body is kept up to `maxBodySize` bytes as it goes by; one that is
+longer is recorded as `{ _truncated: true, _size }`, and nothing past the
+limit is held in memory. A body sent compressed (`gzip`, `deflate`, `br`) is
+decompressed before it is masked; one that is not text is recorded as
+`{ _truncated: true, _size, _reason: 'binary' }`. A JSON or form body is read
+into its fields, so `sensitiveRequestParams` and `sensitiveResponseParams`
+mask it.
+
+Each hop of a redirect `fetch` follows is its own request, and its own entry.
+
+### One entry per axios call
+
+axios on Node sends through `node:http` — or undici, with its `fetch` adapter
+— so the calls of an instance you handed over are seen twice: by its
+interceptors and by the channels. The interceptors' entry is the one kept: it
+has the bodies, and it is what the tab showed before the channels. The watcher
+marks each such call from a `transformRequest` step, which axios runs after
+every request interceptor, with its method and final URL; the channels leave
+the first call that matches alone, and any hop axios follows from it. A plain
+call to the same URL made at the same moment is still recorded.
+
+### What is left out
+
+- NestLens's own calls: [alerting webhooks](../configuration/alerting) are
+  delivered in a scope the watcher does not record.
+- Calls to a NestLens API — a path with a `__nestlens__` segment — such as the
+  [MCP server's](../integrations/mcp.md) when it runs in the same process.
+- Hosts in `ignoreHosts`.
+
+### Turning it off
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    httpClient: {
+      enabled: true,
+      diagnosticsChannels: false, // record only an axios instance handed over
+    },
+  },
+})
+```
+
+With the channels off the watcher is what it was before: it records the axios
+instance handed over under `NESTLENS_HTTP_CLIENT`, and reports `waiting` until
+there is one.
 
 ## Configuration
 
@@ -48,6 +136,7 @@ NestLensModule.forRoot({
 | `sensitiveHeaders` | string[] | `[]` | Additional headers to mask |
 | `sensitiveRequestParams` | string[] | `[]` | Request params to mask |
 | `sensitiveResponseParams` | string[] | `[]` | Response params to mask |
+| `diagnosticsChannels` | boolean | `true` | Record `fetch`, `http.request` and `https.request` calls through Node's diagnostics channels. `false` records only an axios instance handed over |
 
 ## Payload Structure
 
@@ -84,6 +173,10 @@ export class AppModule {}
 ```
 
 ### Provide an HTTP client to NestLens
+
+Optional: without it, the instance's calls are still recorded through the
+diagnostics channels, without their bodies. Handed over, they are recorded
+through its interceptors, bodies included, and once.
 
 Provide an instance via the `NESTLENS_HTTP_CLIENT` token. You can pass **either** a NestJS `HttpService` **or** a raw axios instance — the watcher detects an `HttpService` and unwraps its underlying `axiosRef` automatically, so both forms work.
 

@@ -98,6 +98,12 @@ NestLensModule.forRoot({
 })
 ```
 
+A body it records — from an axios instance handed over, or from a `fetch`
+call on Node 24 and later — is read into its fields when it is JSON or a form,
+even when it arrives as a string, so a term reaches the fields inside it.
+Calls recorded through Node's diagnostics channels have their headers and URL
+masked the same way; see the [HTTP Client watcher](../watchers/http-client.md#zero-config-capture-through-diagnostics-channels).
+
 ## Redis Data Masking
 
 Redis keys containing sensitive patterns are automatically masked.
