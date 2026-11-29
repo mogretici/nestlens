@@ -38,21 +38,38 @@ const statusWith = async (client: Record<string, unknown>): Promise<WatcherStatu
 const commands = () => ({ get: vi.fn(), set: vi.fn() });
 
 describe('the redis watcher', () => {
-  it('is waiting, and says so, while an ioredis client is reconnecting', async () => {
-    const status = await statusWith({ ...commands(), status: 'reconnecting' });
+  it.each(['reconnecting', 'close', 'end'])(
+    'is waiting, and says so, while an ioredis client is %s',
+    async (state) => {
+      const status = await statusWith({ ...commands(), status: state });
 
-    expect(status.state).toBe('waiting');
-    expect(status.reason).toContain('not connected');
-    expect(status.reason).toContain('reconnecting');
+      expect(status.state).toBe('waiting');
+      expect(status.reason).toContain(`not connected (status: ${state})`);
+    },
+  );
+
+  // Every client starts by connecting; the startup report must not call that
+  // a fault.
+  it.each(['connecting', 'connect', 'ready'])(
+    'is recording an ioredis client that is %s',
+    async (state) => {
+      expect((await statusWith({ ...commands(), status: state })).state).toBe('recording');
+    },
+  );
+
+  it('is recording a lazyConnect client, whose first command connects it', async () => {
+    const status = await statusWith({ ...commands(), status: 'wait' });
+
+    expect(status.state).toBe('recording');
+    expect(status.reason).toContain('its first command connects it');
+    expect(status.reason).not.toContain('nothing is recorded');
   });
 
-  it('is recording once an ioredis client is ready', async () => {
-    expect((await statusWith({ ...commands(), status: 'ready' })).state).toBe('recording');
-  });
-
-  it('is waiting while a node-redis client is not ready', async () => {
-    expect((await statusWith({ ...commands(), isReady: false })).state).toBe('waiting');
-    expect((await statusWith({ ...commands(), isReady: true })).state).toBe('recording');
+  it('is waiting for a node-redis client that is not open, recording one that is', async () => {
+    expect((await statusWith({ ...commands(), isOpen: false })).state).toBe('waiting');
+    expect((await statusWith({ ...commands(), isOpen: true, isReady: false })).state).toBe(
+      'recording',
+    );
   });
 
   it('is recording a client that does not say', async () => {

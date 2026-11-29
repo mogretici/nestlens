@@ -95,16 +95,25 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
   watcherStatus(): WatcherStatus {
     const status = this.hostStatus();
-    const unconnected = status.state === 'recording' ? notConnected(this.redisClient) : undefined;
-    if (unconnected === undefined) return status;
+    if (status.state !== 'recording') return status;
 
-    return {
-      ...status,
-      state: 'waiting',
-      reason:
-        `The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (${unconnected}), ` +
-        'so its commands wait and nothing is recorded until it is.',
-    };
+    const connection = connectionOf(this.redisClient);
+    if (connection.kind === 'down') {
+      return {
+        ...status,
+        state: 'waiting',
+        reason:
+          `The Redis client provided under NESTLENS_REDIS_CLIENT is not connected (${connection.said}): ` +
+          'it keeps retrying, and its commands wait until it connects.',
+      };
+    }
+    if (connection.kind === 'lazy') {
+      return {
+        ...status,
+        reason: `${status.reason} It is not connected yet (${connection.said}); its first command connects it.`,
+      };
+    }
+    return status;
   }
 
   private hostStatus(): WatcherStatus {
@@ -326,13 +335,27 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 }
 
 /**
- * Where a client stands when it says it is not connected, else `undefined`.
- * ioredis keeps `status`, `ready` once connected; node-redis keeps `isReady`.
- * A client that says neither is taken at its word: it is recorded.
+ * Whether a client is down, by what it says of itself.
+ *
+ * ioredis keeps `status`. `reconnecting`, `close` and `end` are a connection
+ * that failed or was closed: commands wait or fail. `wait` is `lazyConnect`
+ * before its first command, which connects it. `connecting` and `connect` are
+ * a first connection still being made — every client starts there, so they
+ * are not a fault, and the startup report must not call them one.
+ * node-redis keeps `isOpen`, false before `connect()` and after `quit()`.
+ * A client that says neither is taken as connected.
  */
-const notConnected = (client: unknown): string | undefined => {
-  const { status, isReady } = (client ?? {}) as { status?: unknown; isReady?: unknown };
-  if (typeof status === 'string') return status === 'ready' ? undefined : `status: ${status}`;
-  if (isReady === false) return 'isReady: false';
-  return undefined;
+const connectionOf = (
+  client: unknown,
+): { kind: 'up' } | { kind: 'lazy' | 'down'; said: string } => {
+  const { status, isOpen } = (client ?? {}) as { status?: unknown; isOpen?: unknown };
+  if (typeof status === 'string') {
+    if (status === 'reconnecting' || status === 'close' || status === 'end') {
+      return { kind: 'down', said: `status: ${status}` };
+    }
+    if (status === 'wait') return { kind: 'lazy', said: 'status: wait' };
+    return { kind: 'up' };
+  }
+  if (isOpen === false) return { kind: 'down', said: 'isOpen: false' };
+  return { kind: 'up' };
 };
