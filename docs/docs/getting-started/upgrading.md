@@ -31,7 +31,51 @@ sections below.
 
 ## 0.20.3 → 0.21.0
 
-Nothing to edit.
+Most applications need nothing. Check these, in this order:
+
+1. **The dashboard answers `403` under a name that is not a loopback name**, on
+   a loopback connection: an `/etc/hosts` name, or a reverse proxy on the same
+   machine that forwards the public `Host`. List it in
+   `authorization.allowedHosts`.
+2. `watchers.graphql.sensitiveHeaders: { replace: [...] }` is a TypeScript
+   error: narrow headers with `security.dataMasking.sensitiveHeaders` instead.
+3. A masking term you relied on to hide a name it was only inside —
+   `keyPattern` under `key`, or a word cut short such as `req` — now leaves it
+   readable: name it, or end the term with `*`.
+4. A search, alert or script looking for `***`, `********` or `***MASKED***`
+   finds only older entries: a masked value now reads `***REDACTED***`, or your
+   `maskReplacement`.
+5. Two NestLens applications in one process both record every outgoing call:
+   set `diagnosticsChannels: false` in all but one.
+
+### A loopback connection is answered only under a loopback host name
+
+A web page can rebind its own domain to `127.0.0.1` and then talk to a
+developer's NestLens as its own origin: same-origin to the browser, and a
+loopback client to `allowedIps`. Over a connection that arrived on a loopback
+address, NestLens now answers only a `Host` of `localhost`, any `*.localhost`,
+`127.x.x.x` or `[::1]`, or a name listed in the new
+`authorization.allowedHosts`. Any other name gets
+`403 Access denied under this host name`, on every NestLens route — the API,
+the live stream and the dashboard — mounted on your application or on a
+listener of its own, on Express and on Fastify.
+
+A connection on any other address, such as a server reached by its real
+hostname, is not checked, so a deployed dashboard is answered as before. What
+needs a line is a name served over loopback: one `/etc/hosts` maps to
+`127.0.0.1`, or a reverse proxy on the same machine that forwards the public
+`Host`:
+
+```typescript
+NestLensModule.forRoot({
+  authorization: {
+    allowedHosts: ['dev.myapp.test', 'monitoring.example.com'],
+  },
+});
+```
+
+Names are compared without case or port, exactly, with no wildcards. See
+[DNS Rebinding](../security/access-control.md#dns-rebinding).
 
 ### N+1 queries
 
@@ -120,6 +164,14 @@ cache, gate, batch, dump, notification, Redis, and mail and
 view where the call returns or throws rather than calling back — record such a
 call as a failure too.
 
+### The Commands status filter offers what is recorded
+
+A command is recorded once, when it settles, so its status is `completed` or
+`failed`; the filter offers those two. `executing`, `cancelled`, `timeout` and
+`running` are gone from it: the first was written only before 0.21.0, the
+others never. An `executing` entry from before the upgrade is still listed, and
+its badge still links.
+
 ### Entries carry the OpenTelemetry trace
 
 If `@opentelemetry/api` is installed, an entry recorded inside a span now has
@@ -162,6 +214,25 @@ watchers: {
 What is captured on each Node version, and why bodies need Node 24 for
 `fetch`, is on [the watcher's page](../watchers/http-client.md#zero-config-capture-through-diagnostics-channels).
 
+### An outgoing call over a kept-alive connection carries its caller's trace
+
+`fetch` reuses a pooled connection, and undici publishes the end of a response
+from the async context of the call that opened it. So a later call on the same
+connection was recorded under that first call's trace, span and request. The
+context is now taken when a call starts: each call carries its own caller's
+trace id, span id and request id. Entries already stored keep what they were
+stored with.
+
+### OpenTelemetry's own exports leave the HTTP client tab
+
+With `@opentelemetry/api` installed and `openTelemetry` left on, a call made
+while tracing is suppressed in the context is not recorded. That is how the
+SDK exports, so the OTLP/HTTP exporter sending its spans and metrics no longer
+fills the tab. To record those calls anyway, set `openTelemetry: false`. An
+agent that sends over `fetch` or `node:http` from outside the SDK is recorded
+like any call: list its host in `ignoreHosts`. See
+[An exporter's own calls](../integrations/opentelemetry.md#an-exporters-own-calls).
+
 ### An axios body sent as JSON is masked
 
 axios hands its interceptors the request body already serialised, so an axios
@@ -187,6 +258,33 @@ the lines logged on pino or winston directly; see
 Nest's own console logger, `@nestjs/testing`'s and `logger: false` are not
 wrapped, so an application on them, and every test suite, records as before.
 
+### pino's fields are recorded as pino wrote them
+
+`pinoHooks()` recorded a line's merging object as it was logged, before pino's
+`redact` and `serializers` ran, so a path your application redacts was stored
+in full. It now also returns a `streamWrite`, and records the fields from the
+line pino wrote: a redacted path reads `[Redacted]`, or is absent with
+`remove: true`, and a serializer's output is what is stored. Pass the whole
+object `pinoHooks()` returns. A `streamWrite` of your own goes in as
+`pinoHooks({ streamWrite })`. A stack is recorded from pino's default
+`errorKey`, `err`. See
+[Lines Logged on pino Directly](../watchers/log.md#lines-logged-on-pino-directly).
+
+### A log line is recorded whatever its context is called
+
+Lines whose context contained `NestLens` or `Collector` were dropped, so an
+application's own `MetricsCollector` or `CollectorService` lines were lost.
+They are recorded now. NestLens's own lines are still left out, by the call
+they come through rather than by name. To leave out a context of yours, return
+`false` for it from the top-level `filter`:
+
+```typescript
+NestLensModule.forRoot({
+  filter: (entry) =>
+    !(entry.type === 'log' && entry.payload.context === 'MetricsCollector'),
+});
+```
+
 ### `fatal` is a level of its own
 
 NestJS 10 added `Logger.fatal()`. `NestLensLogger` printed it and recorded
@@ -194,6 +292,12 @@ nothing; it is now recorded as `level: 'fatal'`, as are pino's `fatal` and
 winston's `crit` and above. It counts as a failure for `alerting` and carries
 the `ERROR` tag, as `error` does. A `filter` callback or a query that reads
 `payload.level` may now see `'fatal'`, and `minLevel` accepts it.
+
+### `NestLensLogger.fatal()` works on NestJS 9
+
+NestJS 9's console logger has no `fatal`, so calling `NestLensLogger.fatal()`
+directly threw a `TypeError` there. It now prints the line as an error, shown
+or hidden by the `error` level, and records it as `fatal`.
 
 ### `NestLensLogger` records what it prints
 
@@ -203,6 +307,18 @@ recorded only when it is printed now; `minLevel` still narrows that.
 NestLens's own lines — the pruning service starting, a storage write failing —
 were recorded through `NestLensLogger` when their context did not name
 NestLens. They are printed and not recorded.
+
+### Two NestLens applications in one process
+
+Nest's `Logger` is process-wide, and the first NestLens to start wraps it. A
+second used to leave it alone and record nothing once the first closed. It now
+reports its log watcher `waiting` while the first holds the logger, and takes
+it over when the first closes and hands it back.
+
+Node's diagnostics channels are process-wide too, so each of the two records
+every outgoing call made in the process, its own and the other's. Set
+`watchers.httpClient.diagnosticsChannels: false` in all but one of them. See
+[Two applications in one process](../watchers/http-client.md#two-applications-in-one-process).
 
 ### Microservice messages and WebSocket gateways
 
@@ -330,6 +446,24 @@ for every entry with `security.dataMasking.sensitiveHeaders: { replace: [...] }`
 That now replaces the list everywhere; it used to leave the request watcher's
 five masked regardless.
 
+### A credential in a URL's path is masked
+
+Masking reads field names, and a path segment has none, so a Telegram bot
+token (`/bot<id>:<token>/…`), a Slack webhook secret
+(`/services/T…/B…/<secret>`) and a Discord webhook token
+(`/api/webhooks/<id>/<token>`) were stored in every outgoing call's `url` and
+`path`. They are masked now wherever a URL is masked. Add an API of your own
+with `security.dataMasking.sensitiveUrlPaths`: each capture group of a pattern
+is masked. Entries already stored are not rewritten.
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
+  },
+}
+```
+
 ### A masked value reads the same in every tab
 
 The collector recorded a masked value as `***REDACTED***`, or your
@@ -419,6 +553,14 @@ What you will see once it is on:
 A replay is handed to the application's HTTP server in process, so it never
 leaves the process and needs a plain HTTP server; an application serving
 HTTPS or HTTP/2 itself answers `503 ERR_REPLAY_UNAVAILABLE`.
+
+### NestLens's own paths are recognised in any letter case
+
+Express matches routes without case by default, so `/NESTLENS/__nestlens__/…`
+reached NestLens's API while the replay's check compared case and let it
+through. NestLens's mount and API paths are now compared without case, decoded:
+a replay to one of them is refused, and a request to one is treated as
+NestLens's own traffic rather than recorded.
 
 ### Changing something takes a same-origin request
 
