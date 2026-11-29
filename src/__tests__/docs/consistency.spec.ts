@@ -215,8 +215,8 @@ describe('Documentation consistency with code', () => {
   describe('the narrowed GraphQL variable masking is documented', () => {
     const graphql = () => readDoc('watchers/graphql.md');
 
-    it('says a term matches whole words', () => {
-      expect(graphql()).toMatch(/matches whole words/i);
+    it('says a term masks unless its tail only describes the value', () => {
+      expect(graphql()).toMatch(/unless what follows the term only\s+describes the value/);
     });
 
     it('keeps the example of a name that no longer masks', () => {
@@ -316,7 +316,7 @@ describe('Documentation consistency with code', () => {
     it("states the rule for NestLens's own fields, and the code keeps to it", () => {
       const text = masking();
       expect(text).toContain(
-        "a term masks your application's fields by the\nwords it ends, and a field NestLens defines only when the term is its name.",
+        "a term masks your application's fields by what\nthey contain, and a field NestLens defines only when the term is its name.",
       );
 
       // The examples the page and the upgrade note give.
@@ -335,9 +335,7 @@ describe('Documentation consistency with code', () => {
       expect(mask('log', { message: 'm', level: 'log' }, ['message']).message).toBe(REDACTED);
       expect(mask('query', { query: 'SELECT 1', duration: 1 }, ['query']).query).toBe(REDACTED);
       expect(mask('cache', { key: 'session:1', duration: 1 }, ['key']).key).toBe(REDACTED);
-      // A pattern of keys is not a key: since 0.21.0 it takes its own name.
-      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe('session:*');
-      expect(mask('redis', { keyPattern: 'session:*' }, ['keyPattern']).keyPattern).toBe(REDACTED);
+      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe(REDACTED);
       expect(mask('graphql', { operationName: 'Op', queryHash: 'h' }, ['name', 'query'])).toEqual({
         operationName: 'Op',
         queryHash: 'h',

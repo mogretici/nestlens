@@ -3,63 +3,66 @@
  * uses for it, wherever it masks by name — the collector, the HTTP client
  * watcher's bodies and the GraphQL watcher's variables and responses.
  *
- * Two rules used to answer this. The collector compared normalised names by
- * substring, so the default `token` masked Typesense's `token_separators` and
- * any `tokenizer`, `tokenCount` or `tokenBudget` — values that describe or
- * count, which a reader then could not see — while the GraphQL watcher matched
- * whole words and left them readable. The same term gave a different answer
- * depending on which tab the field was recorded in.
+ * Substring matching masked the default `token` in Typesense's
+ * `token_separators` and in every `tokenizer` and `tokenCount`, values that
+ * describe or count and that a reader then could not see. A first fix masked a
+ * term only when a known derivative (`hash`, `key`, `number`) followed it, and
+ * that leaked every credential whose tail it did not know: `privateKeyPem`,
+ * `tokenString`, `secretB64`, `apiKeyHeader`, `ssnLast4`, `x-api-key-id`.
  *
- * A term covers a field when it ends where a word ends and nothing but a
- * derivative follows it:
+ * So the rule is the other way round. A term masks a name it is found in,
+ * unless what follows it is a tail on {@link DESCRIPTIVE_TAILS} — a short list
+ * of words that say something *about* the value and never hold it:
  *
- * | Term       | Masks                                                  | Leaves                          |
- * | ---------- | ------------------------------------------------------ | ------------------------------- |
- * | `token`    | `token`, `accessToken`, `x-auth-token`, `apiTokens`,   | `tokenCount`, `token_separators`, |
- * |            | `token_2`, `accesstoken`                               | `tokenizer`                     |
- * | `password` | `confirmPassword`, `passwordHash`, `newpassword`       | `passwordless`, `passwordPolicy` |
- * | `secret`   | `clientSecret`, `stripeSecretKey`                      | `secretary`                     |
+ * | Term       | Masks                                                      | Leaves                                    |
+ * | ---------- | ---------------------------------------------------------- | ----------------------------------------- |
+ * | `token`    | `accessToken`, `x-auth-token`, `tokenString`, `token_2`    | `tokenCount`, `token_separators`, `tokenizer` |
+ * | `password` | `passwordSalt`, `passwordNew`, `newpassword`               | `passwordPolicy`, `passwordless`          |
+ * | `secret`   | `clientSecret`, `secretB64`, `mysecretkey`, `secretary`    |                                           |
  *
- * The start is free: `newpassword` and `accesstoken` are written as one word,
- * and leaving them readable would trade a few over-masked fields for leaked
- * credentials. The end is not: what follows the term says whether the field
- * holds the secret (`passwordHash`, `secretKey`) or something about it
- * (`tokenCount`).
+ * Where it is found: a term of four letters or more anywhere in the name, as
+ * the substring rule found it; a shorter one — `pin`, `ssn`, `cvv` — only where
+ * it ends a word (`pinCode`, `userpin`), because three letters turn up inside
+ * unrelated words (`shipping`, `isPinned`, `className`) far more often than
+ * they mark a field. When unsure, a name is masked.
  */
 
 /**
- * Words that name something *made from* a sensitive field rather than something
- * that merely counts or describes it.
- *
- * `passwordHash` is as sensitive as the password, `stripeSecretKey` as the
- * secret and `creditCardNumber` as the card, so a term still masks when only
- * these follow it. `tokenCount` is a number of tokens and stays readable.
+ * What may follow a term in a name that only describes the value: a count, a
+ * length, a limit, a time it expires, its type, the policy it follows, a switch
+ * for it. Each is a word no application stores the secret itself under. A
+ * tail not on the list — `pem`, `string`, `b64`, `id`, `url`, `header`, a
+ * digit — masks.
  */
-const DERIVATIVE_SEGMENTS = new Set([
-  'hash',
-  'hashed',
-  'key',
-  'keys',
-  'value',
-  'values',
-  'code',
-  'codes',
-  'number',
-  'numbers',
-  'num',
-  'no',
-  'confirm',
-  'confirmation',
-  'plain',
-  'raw',
-  'encrypted',
-  'digest',
+const DESCRIPTIVE_TAILS = new Set([
+  'separator',
+  'separators',
+  'izer',
+  'izers',
+  'count',
+  'counts',
+  'length',
+  'minlength',
+  'maxlength',
+  'limit',
+  'limits',
+  'threshold',
+  'type',
+  'types',
+  'expires',
+  'expiresat',
+  'expiresin',
+  'expiry',
+  'ttl',
+  'policy',
+  'less',
+  'required',
+  'enabled',
+  'strength',
 ]);
 
-const DIGITS = /^\d+$/;
-
-/** A version marker: the `v` of `apiKeyV2`, which the digit split leaves alone. */
-const VERSION = /^v$/;
+/** Terms shorter than this are only found where they end a word. */
+const ANYWHERE_FROM = 4;
 
 /**
  * How many distinct field names one matcher will remember.
@@ -106,30 +109,6 @@ function pluralForms(term: string): string[] {
   return [term, `${term}s`];
 }
 
-const isDerivative = (word: string): boolean =>
-  DIGITS.test(word) || VERSION.test(word) || DERIVATIVE_SEGMENTS.has(word);
-
-/** Whether everything after `end` in the joined name is derivative. */
-function tailIsDerivative(
-  segments: readonly string[],
-  ends: readonly number[],
-  end: number,
-): boolean {
-  let index = ends.findIndex((segmentEnd) => segmentEnd >= end);
-  if (index === -1) return true;
-
-  if (ends[index] > end) {
-    const start = index === 0 ? 0 : ends[index - 1];
-    if (!isDerivative(segments[index].slice(end - start))) return false;
-  }
-
-  for (index += 1; index < segments.length; index += 1) {
-    if (!isDerivative(segments[index])) return false;
-  }
-
-  return true;
-}
-
 function covers(name: string, terms: readonly string[], prefixes: readonly string[]): boolean {
   const segments = splitSegments(name);
   if (segments.length === 0) return false;
@@ -137,17 +116,30 @@ function covers(name: string, terms: readonly string[], prefixes: readonly strin
   const joined = segments.join('');
   if (prefixes.some((prefix) => joined.startsWith(prefix))) return true;
 
-  const ends: number[] = [];
+  const bounds = new Set<number>([0]);
   let length = 0;
   for (const segment of segments) {
     length += segment.length;
-    ends.push(length);
+    bounds.add(length);
   }
 
-  for (const term of terms) {
-    for (let at = joined.indexOf(term); at !== -1; at = joined.indexOf(term, at + 1)) {
-      if (tailIsDerivative(segments, ends, at + term.length)) return true;
+  for (let at = 0; at < joined.length; at += 1) {
+    // Every term found here, singular and plural: `tokens_count` is `tokens`
+    // and `count`, `token_separators` is `token` and `separators`. The place
+    // masks unless one of them leaves a descriptive tail.
+    let masks = false;
+    for (const term of terms) {
+      if (!joined.startsWith(term, at)) continue;
+
+      const end = at + term.length;
+      if (term.length < ANYWHERE_FROM && !bounds.has(end)) continue;
+      if (DESCRIPTIVE_TAILS.has(joined.slice(end))) {
+        masks = false;
+        break;
+      }
+      masks = true;
     }
+    if (masks) return true;
   }
 
   return false;

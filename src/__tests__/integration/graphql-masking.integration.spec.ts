@@ -120,7 +120,8 @@ describe('GraphQL entries from watcher to storage', () => {
     expect(feed.spinner).toBe(false);
     expect(feed.isPinned).toBe(true);
     expect(feed.topping).toBeNull();
-    expect(feed.secretary).toBeNull();
+    // `secret` with a tail that says nothing about the value: masked.
+    expect(feed.secretary).toBe('***REDACTED***');
   });
 
   it('still masks the credentials in the same response', async () => {

@@ -39,9 +39,8 @@ Most applications need nothing. Check these, in this order:
    `authorization.allowedHosts`.
 2. `watchers.graphql.sensitiveHeaders: { replace: [...] }` is a TypeScript
    error: narrow headers with `security.dataMasking.sensitiveHeaders` instead.
-3. A masking term you relied on to hide a name it was only inside —
-   `keyPattern` under `key`, or a word cut short such as `req` — now leaves it
-   readable: name it, or end the term with `*`.
+3. A masking term no longer hides a name whose tail only describes the value
+   (`tokenCount`, `passwordPolicy`); if you relied on it, write the name out.
 4. A search, alert or script looking for `***`, `********` or `***MASKED***`
    finds only older entries: a masked value now reads `***REDACTED***`, or your
    `maskReplacement`.
@@ -380,39 +379,40 @@ A GraphQL subscription that failed after it started was always recorded with
 nothing, so `failures-only` and the failures webhook no longer count a refusal
 as a server failure.
 
-### A masking term covers the words a name ends with, everywhere
+### A masking term leaves a name readable when its tail only describes the value
 
 A term in `security.dataMasking`, in the HTTP client watcher's
 `sensitiveRequestParams` and `sensitiveResponseParams`, and in the GraphQL
-watcher's `sensitiveVariables` now answers by one rule: it covers a name when
-it ends a word of it and only a derivative (`hash`, `key`, `number`, a digit, …)
-follows. See
+watcher's `sensitiveVariables` now answers by one rule: it masks a name that
+contains it, unless what follows the term is one of a short list of tails that
+describe the value — a count, a length, a limit, a threshold, an expiry, a
+type, a policy, separators. A term under four letters counts only where it
+ends a word. See
 [How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched).
 
-The collector and the HTTP client watcher used to match by substring, so the
-default `token` masked Typesense's `token_separators` in every search an
-application sent and every response that echoed it back.
+The collector and the HTTP client watcher matched by substring, so the default
+`token` masked Typesense's `token_separators` in every search an application
+sent and every response that echoed it back.
 
-**Stop being masked**, in the collector and the HTTP client tab, are names a
-term was only inside:
+**Stop being masked**, in the collector and the HTTP client tab — and nothing
+else:
 
 | Term | Now readable |
 | --- | --- |
-| `token` (default) | `token_separators`, `tokenizer`, `tokenCount`, `token_count`, `drop_tokens_threshold` |
-| `password` (default) | `passwordless`, `passwordPolicy` |
-| `secret` (default) | `secretary`, `secretariat` |
-| `key` | `keyPattern` on a Redis entry, `keyCount` |
-| a word cut short — `nam`, `req`, `siz` | `name`, `request`, `size`; it covers a name it ends (`ame` covers `userName`) |
+| `token` (default) | `token_separators`, `tokenizer`, `tokenCount`, `token_count`, `tokens_count`, `drop_tokens_threshold`, `tokenExpiresAt`, `token_ttl` |
+| `password` (default) | `passwordless`, `passwordPolicy`, `password_min_length`, `passwordStrength` |
+| `ssn` (default), and any term under four letters | a name it is inside without ending a word: `className` |
 
-Everything still masked is a name the old rule masked too: `accessToken`,
-`x-auth-token`, `refresh_token`, `apiTokens`, `passwordHash`, `newpassword`,
-`stripeSecretKey`, `creditCardNumber`. To mask a name the rule now leaves,
-write it out (`sensitiveParams: ['keyPattern']`), or end a term with `*` to
-match every name that starts with it (`req*`).
+Every other name the substring rule masked is still masked: `accessToken`,
+`tokenString`, `privateKeyPem`, `passwordSalt`, `secretB64`, `secretary`,
+`newpassword`, `apiKeyHeader`, `ssnLast4`. A term you wrote yourself follows
+the same rule; to mask a name it now leaves, write the name out.
 
-**Start being masked**, in the GraphQL tab only, are names written as one word
-that end in a term: `newpassword`, `accesstoken`, `clientsecret`. GraphQL
-matched whole words before, and left them readable.
+**Start being masked**, in the GraphQL tab only, are names the GraphQL watcher's
+whole-word rule left readable: a term followed by a word that is not a
+descriptive tail (`tokenString`, `tokenBudget`, `privateKeyPem`,
+`apiKeyHeader`), or written inside one word (`newpassword`, `mysecretkey`,
+`secretary`).
 
 Entries already stored keep what they were stored with.
 

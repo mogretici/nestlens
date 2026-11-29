@@ -316,29 +316,32 @@ is not a number returns the default page of 50.
 
 ### How a Field Name Is Matched
 
-A field is masked when one of the terms below **ends a word** of its name and
-nothing but a derivative follows it. Case, underscores and dashes are ignored,
-so `access_token`, `access-token` and `accessToken` are the same name, and a
-name is read as the words it is written in:
+A field is masked when its name **contains** one of the terms below, unless
+what follows the term only describes the value. Case, underscores and dashes
+are ignored, so `access_token`, `access-token` and `accessToken` are the same
+name:
 
 | Term | Masks | Leaves readable |
 | --- | --- | --- |
-| `token` | `token`, `accessToken`, `x-auth-token`, `apiTokens`, `token_2`, `accesstoken` | `tokenCount`, `token_separators`, `tokenizer` |
-| `password` | `confirmPassword`, `passwordHash`, `passwordConfirmation`, `newpassword` | `passwordless`, `passwordPolicy` |
-| `secret` | `clientSecret`, `stripeSecretKey` | `secretary` |
-| `credit_card` | `creditCard`, `creditCardNumber` | |
+| `token` | `token`, `accessToken`, `x-auth-token`, `apiTokens`, `token_2`, `accesstoken`, `tokenString`, `tokenJwt` | `tokenCount`, `token_separators`, `tokenizer`, `tokenExpiresAt` |
+| `password` | `confirmPassword`, `passwordHash`, `passwordSalt`, `newpassword` | `passwordless`, `passwordPolicy`, `password_min_length` |
+| `secret` | `clientSecret`, `stripeSecretKey`, `secretB64`, `secretary` | |
+| `private_key` | `privateKey`, `privateKeyPem` | |
 
-The derivatives are the words that name something made from the secret rather
-than something about it: `hash`, `hashed`, `key`, `value`, `code`, `number`,
-`num`, `no`, `confirm`, `confirmation`, `plain`, `raw`, `encrypted`, `digest`,
-their plurals, a number (`token_2`) and a version (`apiKeyV2`). A term also
-covers its plural, so `token` masks `tokens` and `apiKey` masks `apiKeys`.
+What may follow a term in a name left readable is one of these, and nothing
+else: `separator(s)`, `izer(s)`, `count(s)`, `length`, `minlength`,
+`maxlength`, `limit(s)`, `threshold`, `type(s)`, `expires`, `expiresat`,
+`expiresin`, `expiry`, `ttl`, `policy`, `less`, `required`, `enabled`,
+`strength`. Each says something about the value — how many, how long, when it
+expires, what rule it follows — and no application stores the secret itself
+under it. Anything else after the term masks, a word NestLens does not know
+included: when unsure, a name is masked. A term also covers its plural, so
+`token` masks `tokens` and `tokens_count` is left readable.
 
-The start of a word is free, because a name written as one word —
-`newpassword`, `accesstoken`, `clientsecret` — holds the credential as surely as
-its camel-case spelling. The end is not: `tokenCount` counts tokens and
-`token_separators` configures a search engine, and masking them hid values a
-reader needed while protecting nothing.
+A term of four letters or more is found anywhere in a name. A shorter one —
+`pin`, `ssn`, `cvv`, `cvc` — only where it ends a word (`pinCode`, `userpin`):
+three letters turn up inside unrelated words, `shipping`, `isPinned` and
+`className`, far more often than they mark a field.
 
 A term ending in `*` matches every name that starts with it — `internal*`
 masks `internalNotes` and `internal_ref` — for when breadth is what you want.
@@ -349,8 +352,8 @@ the GraphQL watcher's `sensitiveVariables`.
 
 ### What a Term Is Compared With
 
-The rule, in one line: **a term masks your application's fields by the
-words it ends, and a field NestLens defines only when the term is its name.**
+The rule, in one line: **a term masks your application's fields by what
+they contain, and a field NestLens defines only when the term is its name.**
 
 Your application's fields — those of a body, a query string, headers, route
 parameters, a session, the signed-in user, a job's data and result, an event's

@@ -61,8 +61,9 @@ describe('GraphQL variable sanitizer', () => {
     /**
      * Every one of these was masked before word-boundary matching, because
      * `shipping`, `shopping`, `spinner`, `topping` and `isPinned` all contain
-     * the letters of `pin`, `secretary` contains `secret`, and `tokenCount`
-     * contains `token`.
+     * the letters of `pin` and `tokenCount` contains `token`. (`secretary`
+     * contains `secret` with a tail that says nothing about the value, and is
+     * masked again since 0.21.0: when unsure, a name is masked.)
      *
      * On a fashion payload that made the dashboard claim the API returned
      * `shippingAddress: '***'` when it had returned an address — which is worse
@@ -77,7 +78,6 @@ describe('GraphQL variable sanitizer', () => {
       'tokenCount',
       'shoppingCart',
       'topping',
-      'secretary',
       'passport',
       'keyboard',
       'monospaced',

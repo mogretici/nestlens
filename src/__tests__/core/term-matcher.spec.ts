@@ -4,11 +4,10 @@
  *
  * Measured on a deployment searching through Typesense: the default `token`
  * masked every `token_separators` in the search parameters it sent and the
- * ones Typesense echoed back, in the HTTP client tab and in the request's
- * response body. The collector and the HTTP client watcher compared names by
- * substring; the GraphQL watcher already matched whole words and left it
- * readable. A term now covers a field when it ends where a word ends and only
- * a derivative — `hash`, `key`, `number`, a digit — follows it.
+ * ones Typesense echoed back. A term now masks a name it is found in unless
+ * what follows it only describes the value — a count, a length, a policy,
+ * separators — and a term of under four letters counts only where it ends a
+ * word. See `core/term-matcher.ts`.
  */
 import { describe, it, expect } from 'vitest';
 import { createTermMatcher } from '../../core/term-matcher';
@@ -40,7 +39,6 @@ const READABLE_UNDER_TOKEN = [
   'tokenizer',
   'tokenCount',
   'token_count',
-  'tokenBudget',
   'drop_tokens_threshold',
 ];
 
@@ -65,7 +63,10 @@ describe('what a masking term covers', () => {
     ['password', 'passwordPolicy', false],
     ['secret', 'clientSecret', true],
     ['secret', 'stripeSecretKey', true],
-    ['secret', 'secretary', false],
+    // Not a descriptive tail: when unsure, a name is masked.
+    ['secret', 'secretary', true],
+    ['token', 'tokenBudget', true],
+    ['token', 'tokenString', true],
     ['credit_card', 'creditCardNumber', true],
     ['api_key', 'x-api-key', true],
     ['api_key', 'apiKeyV2', true],
