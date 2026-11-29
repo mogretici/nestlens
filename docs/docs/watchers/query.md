@@ -210,6 +210,10 @@ placeholder style (`$1`, `?`, `:name`, `@p0`) become `?`; an `IN` list or a
 comments go, sqlcommenter's included; whitespace is collapsed and the text
 lowercased. Quoted identifiers and `NULL` stay. Transaction statements
 (`BEGIN`, `COMMIT`, `SAVEPOINT`, …) and failed operations are not counted.
+A MongoDB command is counted by the shape it is recorded as, which has no
+values in it already — `products.find({ sku: ? })` — leaving out a cursor's
+`getMore` and a transaction's commit and abort; see
+[MongoDB: N+1 detection](../integrations/mongodb.md#n1-detection).
 Runs side by side count as well as runs one after another: `Promise.all` over
 the rows sends the database the same number of statements, and so does a
 GraphQL resolver per list item.

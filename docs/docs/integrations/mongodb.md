@@ -178,6 +178,18 @@ from whichever operation's callback is running, and 397 of 400 saw another
 request's context. A command recorded there is tied to no request, never to
 the wrong one; upgrading to Mongoose 8 or the 6.x driver ties them.
 
+### N+1 detection
+
+A command tied to a request is counted by
+[N+1 detection](../watchers/query.md#n1-detection) like a SQL statement, by its
+recorded shape: a `findOne` per order line is `products.find({ sku: ? })` each
+time, and eight of them in one request make the request list it under
+`nPlusOne` and tag each run `N+1`, with the same `minRepeats` and
+`minTotalDuration`. A cursor's `getMore` round trips belong to one query and
+are not counted, nor are `commitTransaction` and `abortTransaction`. On driver 4
+and 5, where a command belongs to no request, nothing is counted. Measured
+through the native driver 6 and Mongoose 9 against MongoDB 7.
+
 ## What is left out
 
 | Commands | Why |

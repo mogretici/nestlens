@@ -76,6 +76,13 @@ const PRISMA_ATTACHED = Symbol.for('nestlens:prisma-query-watcher-attached');
  */
 const TRANSACTION_CONTROL = /^(begin|commit|rollback|savepoint|release|start transaction|end)\b/;
 
+/**
+ * MongoDB commands that are part of another: a cursor's `getMore` round trips
+ * read one query's result, and a transaction's commit or abort closes the
+ * writes it holds.
+ */
+const NOT_A_MONGODB_QUERY = /(^|\.)(getMore|commitTransaction|abortTransaction)(\(|$)/i;
+
 /** What an attach failure is reported by: its message, never the object it concerned. */
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -828,8 +835,17 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const requestId = data.requestId ?? currentRequestId();
     if (!requestId) return undefined;
 
-    const fingerprint = sqlFingerprint(data.query);
-    if (TRANSACTION_CONTROL.test(fingerprint)) return undefined;
+    // A MongoDB command is recorded as its shape, values already taken out:
+    // that shape is its fingerprint, and the SQL reading would misread a
+    // field name such as `a--b` as a comment.
+    const fingerprint = data.source === 'mongodb' ? data.query : sqlFingerprint(data.query);
+    if (
+      data.source === 'mongodb'
+        ? NOT_A_MONGODB_QUERY.test(fingerprint)
+        : TRANSACTION_CONTROL.test(fingerprint)
+    ) {
+      return undefined;
+    }
 
     return this.nPlusOne.observe(requestId, fingerprint, data.duration);
   }

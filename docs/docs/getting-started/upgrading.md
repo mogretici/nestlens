@@ -47,6 +47,8 @@ What you will see:
   now keeps these requests and queries from pruning as well.
 - `nPlusOne` on `GET requests`, `GET queries` and `GET entries/cursor`, and an
   **N+1 Only** switch on the Requests and Queries pages.
+- MongoDB commands counted the same way, by their recorded shape, on drivers
+  that tie a command to its request (6 and 7).
 - On Prisma 6's Rust query engine, a warning at startup: its queries arrive
   outside the request that ran them, which is why a request's page never listed
   them, and N+1 detection cannot count them. Prisma 7, or Prisma 6 with
