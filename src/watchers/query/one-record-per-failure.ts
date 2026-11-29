@@ -14,7 +14,9 @@ const NO_RUNNER = Symbol('no query runner');
  * calls only the logger. So a logged failure waits one microtask: a broadcast
  * of the same query from the same query runner in that time replaces it, and
  * it is recorded on its own only when none comes. The broadcast is the one
- * kept, as it carries the execution time.
+ * kept, as it is the record every successful query has; for a failure,
+ * TypeORM 1.x broadcasts no execution time, so the entry's duration is 0, as
+ * the logger's would be.
  */
 export class OneRecordPerFailure {
   private readonly pending = new Map<unknown, Map<string, { superseded: boolean }>>();
