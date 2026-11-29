@@ -28,6 +28,29 @@ interface ViewEngineLike {
   render?: RenderMethod;
 }
 
+/** Nest's `HttpAdapterHost`, whose adapter is attached after providers are built. */
+interface AdapterHostLike {
+  httpAdapter?: { getInstance?: () => unknown };
+}
+
+/**
+ * What to record for a provided host: the HTTP framework's instance for an
+ * `HttpAdapterHost`, the host itself for anything else.
+ *
+ * Read when the watcher attaches, in `onModuleInit`, rather than by a factory
+ * that runs when the module's providers are built: `NestFactory.create()` has
+ * attached the HTTP adapter by then, but `@nestjs/testing` attaches it in
+ * `createNestApplication()`, after `compile()`, and the documented
+ * `host.httpAdapter.getInstance()` factory crashed a test's `compile()`.
+ */
+const renderingTarget = (host: unknown): unknown => {
+  const adapter = (host as AdapterHostLike | undefined)?.httpAdapter;
+  if (adapter && typeof adapter === 'object' && typeof adapter.getInstance === 'function') {
+    return adapter.getInstance();
+  }
+  return host;
+};
+
 /**
  * Token for injecting view engine
  */
@@ -73,6 +96,7 @@ export class ViewWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
       logger: this.logger,
       watcher: 'ViewWatcher',
       sibling: (host) => new ViewWatcher(this.collector, this.nestlensConfig, host as never),
+      identify: renderingTarget,
     });
     this.viewEngine = attached.host as typeof this.viewEngine;
     this.siblings = attached.siblings;
@@ -110,6 +134,8 @@ export class ViewWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
   }
 
   private setupInterceptors(): void {
+    if (!this.viewEngine) return;
+    this.viewEngine = renderingTarget(this.viewEngine) as ViewEngineLike | undefined;
     if (!this.viewEngine) return;
 
     if (typeof this.viewEngine.render !== 'function') {
