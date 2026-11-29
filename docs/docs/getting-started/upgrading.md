@@ -33,7 +33,7 @@ sections below.
 
 Nothing to change in the code. What it records and what it sends differ:
 
-### A failed HTTP request pages once, and a 4xx does not page
+### A failed request pages once, and a 4xx does not page
 
 On 0.21.0 a `'failures'` webhook sent two alerts for one HTTP 5xx — the
 request entry and the exception entry — and sent one for a
@@ -54,6 +54,16 @@ into a 422, though both are still recorded. A list of types is unchanged:
 
 An HTTP exception the request watcher saw is now written once the answer is
 out, rather than as the filter is handed it, so that it carries that status.
+
+A GraphQL resolver's exception carries `status` too: what its error stands
+for, read the way 0.21.0 reads a failed subscription's — `extensions.http.status`,
+an `HttpException`'s status, Apollo's `extensions.code`, else 500. Under
+`'failures'` an `UnauthorizedException`, `ForbiddenException`,
+`NotFoundException` or `BAD_USER_INPUT` in a resolver no longer pages, and a
+`TypeError` still does. One request pages once however many of its resolvers
+fail; on 0.21.0 each distinct error paged, so an operation two of whose fields
+failed paged twice. A `filter` that dropped 4xx resolver exceptions to keep
+them off the pager can go; the Exceptions page still lists them.
 
 ### A rate beside `failures-only` keeps what it picks
 
