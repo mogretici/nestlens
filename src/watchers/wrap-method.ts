@@ -26,6 +26,7 @@
  * its own reasons.
  */
 import { InternalLogger } from '../core/internal-logger';
+import { describeThrown } from './thrown-value';
 
 const logger = new InternalLogger('NestLensWatcher');
 
@@ -40,6 +41,20 @@ export interface MethodOutcome<C = undefined> {
 }
 
 type AnyMethod = (...args: any[]) => unknown;
+
+/**
+ * What a failure is reported as. A function may throw `undefined`, `null`,
+ * `0`, `''` or `false`, and a promise reject with them; reported as they are,
+ * every watcher — which reads a failure as an `error` that is there — took the
+ * call for a success. Such a value is reported as an `Error` describing it,
+ * named `NonErrorThrow` as the exception watcher names it. The caller still
+ * gets exactly what was thrown.
+ */
+const asFailure = (thrown: unknown): unknown => {
+  if (thrown) return thrown;
+  const described = describeThrown(thrown);
+  return Object.assign(new Error(described.message), { name: described.name });
+};
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   typeof (value as { then?: unknown })?.then === 'function';
@@ -79,7 +94,7 @@ export const wrapMethodPreservingShape = <T extends AnyMethod, C = undefined>(
     try {
       result = original.apply(this, args);
     } catch (error) {
-      report({ args, error, durationMs: Date.now() - started, context });
+      report({ args, error: asFailure(error), durationMs: Date.now() - started, context });
       throw error;
     }
 
@@ -109,7 +124,7 @@ export const wrapMethodPreservingShape = <T extends AnyMethod, C = undefined>(
           report({ args, result: value, durationMs: Date.now() - started, context });
         },
         (error: unknown) => {
-          report({ args, error, durationMs: Date.now() - started, context });
+          report({ args, error: asFailure(error), durationMs: Date.now() - started, context });
         },
       );
     } catch (error) {
