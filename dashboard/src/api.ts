@@ -8,6 +8,9 @@ import {
   StorageStats,
   CheckNewResponse,
   WatcherStatusReport,
+  ReplayDraft,
+  ReplayResult,
+  ReplayStatus,
 } from './types';
 import { nestlensUrl } from './basePath';
 
@@ -401,4 +404,54 @@ export async function getRecordingStatus(): Promise<ApiResponse<RecordingStatus>
 
 export async function getWatcherStatus(): Promise<ApiResponse<WatcherStatusReport[]>> {
   return fetchApi('/watchers');
+}
+
+// ==================== Request replay ====================
+
+/**
+ * A replay the API refused or could not complete, with its own sentence.
+ *
+ * The refusals here are the reader's to act on — a masked value still in the
+ * draft, a path that is not one of this application's, replay switched off —
+ * so the message the API wrote is kept rather than reduced to a status.
+ */
+export class ReplayRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ReplayRefusedError';
+  }
+}
+
+export async function getReplayStatus(): Promise<ApiResponse<ReplayStatus>> {
+  return fetchApi('/replay/status');
+}
+
+/**
+ * Sends a replay. JSON, always: the endpoint refuses any other content type,
+ * which is what keeps a page on another site from sending one.
+ */
+export async function replayRequest(draft: ReplayDraft): Promise<ReplayResult> {
+  const response = await fetch(`${API_BASE}/replay`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(draft),
+  });
+
+  const body = (await response.json().catch(() => undefined)) as
+    | { data?: ReplayResult | null; error?: { code?: string; message?: string } }
+    | undefined;
+
+  if (!response.ok || !body?.data) {
+    throw new ReplayRefusedError(
+      response.status,
+      body?.error?.code,
+      body?.error?.message ?? `API error: ${response.status}`,
+    );
+  }
+
+  return body.data;
 }
