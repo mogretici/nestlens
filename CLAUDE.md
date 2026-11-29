@@ -326,8 +326,11 @@ it is no longer required for Apollo or Mercurius.
   `tsconfig.json` sets `"types": ["node"]` so an installed `@types/*` package
   that declares test globals is not pulled in automatically and cannot make a
   missing import compile
-- Test setup in `src/__tests__/setup.ts`: reflect-metadata and the loopback
-  listen guard
+- Test setup in `src/__tests__/setup.ts`: reflect-metadata, the loopback
+  listen guard and the Redis database guard. `src/__tests__/global-setup.ts`
+  loads better-sqlite3 once before any test and stops the run with one line
+  when its addon was built for another Node — a shell whose default Node is
+  not the one `npm ci` ran under used to fail 242 tests one by one
 - Vitest clears every mock's calls before each test, ahead of its `beforeEach`
   hooks (`clearMocks`, on by default since Vitest 5). A call made in `beforeAll`
   or at module scope is gone by the time a test reads it: assert on it inside

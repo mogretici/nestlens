@@ -20,6 +20,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/__tests__/**/*.{spec,test}.ts'],
     setupFiles: ['src/__tests__/setup.ts'],
+    // Stops the run, with one line, when better-sqlite3 was built for another
+    // Node than the one running it — not 242 failures with the reason inside.
+    globalSetup: ['src/__tests__/global-setup.ts'],
     testTimeout: 10_000,
     hookTimeout: 10_000,
     // Child processes rather than worker threads: suites mutate process.env,
