@@ -259,6 +259,22 @@ export interface ViewWatcherConfig {
   captureData?: boolean; // default: false - capture template locals/data
 }
 
+export interface MessageWatcherConfig {
+  enabled?: boolean;
+  captureData?: boolean; // default: true - the message's data
+  captureResponse?: boolean; // default: true - what a @MessagePattern handler answered
+  maxPayloadSize?: number; // bytes of data and of response, each; default: 64KB; 0 captures none
+  ignorePatterns?: string[]; // patterns not to record, as the entry writes them (an object pattern as JSON)
+}
+
+export interface WebSocketWatcherConfig {
+  enabled?: boolean;
+  captureData?: boolean; // default: true - the message's data
+  captureResponse?: boolean; // default: true - what the handler returned
+  maxPayloadSize?: number; // bytes of data and of response, each; default: 64KB; 0 captures none
+  ignoreEvents?: string[]; // @SubscribeMessage event names not to record
+}
+
 /**
  * GraphQL subscription tracking configuration
  */
@@ -740,6 +756,8 @@ export interface NestLensConfig {
     batch?: boolean | BatchWatcherConfig;
     dump?: boolean | DumpWatcherConfig;
     graphql?: boolean | GraphQLWatcherConfig;
+    message?: boolean | MessageWatcherConfig;
+    websocket?: boolean | WebSocketWatcherConfig;
   };
 }
 
@@ -829,6 +847,8 @@ export const DEFAULT_CONFIG: Required<
     batch: false,
     dump: false,
     graphql: false, // Disabled by default - requires GraphQL server integration
+    message: false, // Disabled by default - requires @nestjs/microservices handlers
+    websocket: false, // Disabled by default - requires @nestjs/websockets gateways
   },
 };
 

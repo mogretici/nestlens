@@ -37,6 +37,8 @@ export {
   GraphQLWatcherConfig,
   GraphQLSubscriptionConfig,
   GraphQLOperationContext,
+  MessageWatcherConfig,
+  WebSocketWatcherConfig,
   // Security and masking
   SecurityConfig,
   // Alerting
@@ -100,6 +102,8 @@ export { RequestWatcher } from './watchers/request.watcher';
 export { ScheduleWatcher } from './watchers/schedule.watcher';
 export { ViewWatcher } from './watchers/view.watcher';
 export { GraphQLWatcher, GRAPHQL_WATCHER } from './watchers/graphql';
+export { MessageWatcher } from './watchers/message.watcher';
+export { WebSocketWatcher } from './watchers/websocket.watcher';
 
 // Watcher tokens (for dependency injection)
 export { NESTLENS_EVENT_EMITTER } from './watchers/event.watcher';

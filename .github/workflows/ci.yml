@@ -316,6 +316,10 @@ jobs:
             @nestjs/platform-express@${{ matrix.nestjs }} \
             @nestjs/platform-fastify@${{ matrix.nestjs }} \
             @nestjs/testing@${{ matrix.nestjs }} \
+            @nestjs/microservices@${{ matrix.nestjs }} \
+            @nestjs/websockets@${{ matrix.nestjs }} \
+            @nestjs/platform-socket.io@${{ matrix.nestjs }} \
+            @nestjs/platform-ws@${{ matrix.nestjs }} \
             @nestjs/schedule@${{ matrix.schedule }} \
             @nestjs/graphql@${{ matrix.graphql }} \
             @nestjs/apollo@${{ matrix.graphql }} \
@@ -341,6 +345,10 @@ jobs:
             "@nestjs/platform-express": "${{ matrix.nestjs }}",
             "@nestjs/platform-fastify": "${{ matrix.nestjs }}",
             "@nestjs/testing": "${{ matrix.nestjs }}",
+            "@nestjs/microservices": "${{ matrix.nestjs }}",
+            "@nestjs/websockets": "${{ matrix.nestjs }}",
+            "@nestjs/platform-socket.io": "${{ matrix.nestjs }}",
+            "@nestjs/platform-ws": "${{ matrix.nestjs }}",
             "@nestjs/schedule": "${{ matrix.schedule }}",
             "@nestjs/graphql": "${{ matrix.graphql }}",
             "@nestjs/apollo": "${{ matrix.graphql }}",

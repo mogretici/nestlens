@@ -190,6 +190,24 @@ const KEPT: Record<EntryType, Record<string, unknown>> = {
     messageCount: 4,
     subscriptionDuration: 900,
   },
+  message: {
+    transport: 'kafka',
+    pattern: 'otp.requested',
+    kind: 'event',
+    handler: 'OtpController.onRequested',
+    status: 'completed',
+    duration: 4,
+  },
+  websocket: {
+    event: 'otp:verify',
+    gateway: 'OtpGateway',
+    handler: 'OtpGateway.verify',
+    adapter: 'socket.io',
+    namespace: '/otp',
+    clientId: 'Zx81Ab',
+    status: 'failed',
+    duration: 3,
+  },
 };
 
 /**
@@ -229,6 +247,8 @@ const CONTAINERS: Record<EntryType, string[]> = {
   batch: ['errors'],
   dump: ['source', 'destination', 'error'],
   graphql: ['variables', 'responseData', 'ip', 'userAgent', 'headers', 'user'],
+  message: ['data', 'response', 'error'],
+  websocket: ['ip', 'data', 'response', 'error'],
 };
 
 /** A field name as terms are compared with it. */

@@ -31,6 +31,8 @@ export const ENTRY_TYPES = [
   'batch',
   'dump',
   'graphql',
+  'message',
+  'websocket',
 ] as const;
 
 export type EntryType = (typeof ENTRY_TYPES)[number];
@@ -126,6 +128,15 @@ export interface ExceptionEntry extends BaseEntry {
       method: string;
       url: string;
       body?: unknown;
+    };
+    /** The microservice message or WebSocket event being handled, for an exception outside HTTP. */
+    origin?: {
+      type: 'message' | 'websocket';
+      /** The message pattern, or the WebSocket event name. */
+      pattern: string;
+      /** The microservice transport; absent for a WebSocket event. */
+      transport?: string;
+      data?: unknown;
     };
   };
 }
@@ -342,6 +353,83 @@ export interface DumpEntry extends BaseEntry {
   };
 }
 
+/**
+ * What a transport tells a handler about the message it delivered, beyond the
+ * data. Each transport sets the fields it has: Kafka a topic, partition, offset
+ * and key, NATS a subject, Redis a channel, RabbitMQ an exchange and routing
+ * key, MQTT a topic, gRPC a service and method, TCP the peer's address.
+ */
+export interface MessageTransportContext {
+  topic?: string;
+  partition?: number;
+  offset?: string;
+  /** Kafka's message key: chosen by the producer, often an id. */
+  key?: string;
+  subject?: string;
+  channel?: string;
+  exchange?: string;
+  routingKey?: string;
+  redelivered?: boolean;
+  qos?: number;
+  retain?: boolean;
+  service?: string;
+  method?: string;
+  /** Kafka and NATS headers, RabbitMQ's message headers, gRPC metadata, MQTT 5 user properties. */
+  headers?: Record<string, string>;
+  /** The TCP peer. */
+  remoteAddress?: string;
+}
+
+/** A message a microservice handler (`@MessagePattern`, `@EventPattern`) received. */
+export interface MessageEntry extends BaseEntry {
+  type: 'message';
+  payload: {
+    /** `tcp`, `redis`, `nats`, `mqtt`, `rmq`, `kafka`, `grpc`, or a custom strategy's name. */
+    transport: string;
+    /** The pattern the handler matched, as text: an object pattern is written as JSON. */
+    pattern: string;
+    /** `request` for `@MessagePattern`, which answers; `event` for `@EventPattern`, which does not. */
+    kind: 'request' | 'event';
+    /** `Controller.method`. */
+    handler?: string;
+    data?: unknown;
+    /** What a request handler answered; an event handler answers nothing. */
+    response?: unknown;
+    status: 'completed' | 'failed';
+    /** The thrown value's message, when the handler failed. */
+    error?: string;
+    duration: number;
+    context?: MessageTransportContext;
+  };
+}
+
+/** A message a WebSocket gateway's `@SubscribeMessage` handler received. */
+export interface WebSocketEntry extends BaseEntry {
+  type: 'websocket';
+  payload: {
+    /** The event name `@SubscribeMessage` was given. */
+    event: string;
+    /** The gateway's class name. */
+    gateway: string;
+    /** `Gateway.method`. */
+    handler?: string;
+    /** `socket.io` or `ws`, read from the client; absent for an adapter NestLens does not know. */
+    adapter?: string;
+    /** The Socket.IO namespace. */
+    namespace?: string;
+    /** The Socket.IO socket id. */
+    clientId?: string;
+    /** The client's address, from the handshake. */
+    ip?: string;
+    data?: unknown;
+    /** What the handler returned: the acknowledgement, or the event it sends back. */
+    response?: unknown;
+    status: 'completed' | 'failed';
+    error?: string;
+    duration: number;
+  };
+}
+
 export type Entry =
   | RequestEntry
   | QueryEntry
@@ -361,7 +449,9 @@ export type Entry =
   | GateEntry
   | BatchEntry
   | DumpEntry
-  | GraphQLEntry;
+  | GraphQLEntry
+  | MessageEntry
+  | WebSocketEntry;
 
 /**
  * An entry that has been through storage.
@@ -485,6 +575,14 @@ export interface CursorPaginationParams {
     operationNames?: string[];
     hasErrors?: boolean;
     hasN1?: boolean;
+    // Message
+    messageStatuses?: string[];
+    messageTransports?: string[];
+    messagePatterns?: string[];
+    // WebSocket
+    websocketStatuses?: string[];
+    websocketEvents?: string[];
+    gateways?: string[];
     // Common
     tags?: string[];
     search?: string;

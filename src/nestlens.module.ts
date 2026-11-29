@@ -62,6 +62,8 @@ import {
   BatchWatcher,
   DumpWatcher,
   GraphQLWatcher,
+  MessageWatcher,
+  WebSocketWatcher,
 } from './watchers';
 import {
   NestLensApolloPlugin,
@@ -399,6 +401,17 @@ export class NestLensModule implements NestModule, OnModuleInit {
         provide: APP_FILTER,
         useClass: ExceptionWatcher,
       });
+    }
+
+    // Bound to the handlers they record while they are constructed, which is
+    // before any `connectMicroservice()`; see `bindInterceptor`. Here rather
+    // than in a module of their own so they can take the exception watcher.
+    if (mergedConfig.watchers?.message) {
+      providers.push(MessageWatcher);
+    }
+
+    if (mergedConfig.watchers?.websocket) {
+      providers.push(WebSocketWatcher);
     }
 
     // Add Log Watcher

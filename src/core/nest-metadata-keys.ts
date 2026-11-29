@@ -17,3 +17,23 @@ export const VERSION_METADATA_KEY = '__version__';
 
 /** The exception types a filter handles, written by `@Catch()`. */
 export const FILTER_CATCH_EXCEPTIONS_KEY = '__filterCatchExceptions__';
+
+/** The interceptors bound to a class or a method, written by `@UseInterceptors()`. */
+export const INTERCEPTORS_METADATA_KEY = '__interceptors__';
+
+/**
+ * Set on a method by `@MessagePattern()` (1) and `@EventPattern()` (2), in
+ * `@nestjs/microservices`; the patterns are under the next key.
+ */
+export const PATTERN_HANDLER_METADATA_KEY = 'microservices:handler_type';
+export const PATTERN_METADATA_KEY = 'microservices:pattern';
+
+/** `@nestjs/microservices`' `PatternHandler.EVENT`: an `@EventPattern()` handler. */
+export const EVENT_PATTERN_HANDLER = 2;
+
+/** Set on a class by `@WebSocketGateway()`, in `@nestjs/websockets`. */
+export const GATEWAY_METADATA_KEY = 'websockets:is_gateway';
+
+/** Set on a method by `@SubscribeMessage()`; the event name is under the next key. */
+export const MESSAGE_MAPPING_METADATA_KEY = 'websockets:message_mapping';
+export const MESSAGE_METADATA_KEY = 'message';

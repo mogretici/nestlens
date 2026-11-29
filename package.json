@@ -110,6 +110,8 @@
     "@nestjs/core": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
     "@nestjs/graphql": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
     "@nestjs/mercurius": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0 || ^13.0.0 || ^14.0.0",
+    "@nestjs/microservices": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
+    "@nestjs/websockets": "^9.4.3 || ^10.0.0 || ^11.0.0 || ^12.0.0",
     "better-sqlite3": "^12.0.0",
     "bullmq": "^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0",
     "graphql": "^15.0.0 || ^16.0.0 || ^17.0.0",
@@ -135,6 +137,12 @@
       "optional": true
     },
     "@nestjs/mercurius": {
+      "optional": true
+    },
+    "@nestjs/microservices": {
+      "optional": true
+    },
+    "@nestjs/websockets": {
       "optional": true
     },
     "better-sqlite3": {
@@ -172,11 +180,15 @@
     "@nestjs/core": "^12.0.0",
     "@nestjs/graphql": "^14.2.2",
     "@nestjs/mercurius": "^14.2.2",
+    "@nestjs/microservices": "^12.6.3",
     "@nestjs/platform-express": "^12.0.0",
     "@nestjs/platform-fastify": "^12.6.3",
+    "@nestjs/platform-socket.io": "^12.6.3",
+    "@nestjs/platform-ws": "^12.6.3",
     "@nestjs/schedule": "^12.0.4",
     "@nestjs/testing": "^12.0.0",
     "@nestjs/typeorm": "^12.0.3",
+    "@nestjs/websockets": "^12.6.3",
     "@playwright/test": "^1.57.0",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/commit-analyzer": "^13.0.1",
@@ -190,6 +202,7 @@
     "@types/node": "^22.10.2",
     "@types/supertest": "^6.0.3",
     "@types/uuid": "^10.0.0",
+    "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^8.18.0",
     "@typescript-eslint/parser": "^8.18.0",
     "@vitest/coverage-v8": "^5.1.2",
@@ -213,6 +226,7 @@
     "rimraf": "^6.0.1",
     "rxjs": "^7.8.1",
     "semantic-release": "^25.0.2",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.2.2",
     "tsc-alias": "^1.8.16",
     "typeorm": "^0.3.20",
@@ -220,6 +234,7 @@
     "unplugin-swc": "^2.0.0",
     "vite": "^8.4.0",
     "vitest": "^5.1.2",
+    "ws": "^8.23.1",
     "yaml": "^2.9.1"
   },
   "overrides": {

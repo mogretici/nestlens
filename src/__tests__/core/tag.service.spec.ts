@@ -1200,6 +1200,62 @@ describe('TagService', () => {
       });
     });
 
+    describe('Message Tags', () => {
+      const message = (overrides: Record<string, unknown>): Entry =>
+        ({
+          id: 1,
+          type: 'message' as const,
+          payload: {
+            transport: 'kafka',
+            pattern: 'orders',
+            kind: 'event',
+            status: 'completed',
+            duration: 5,
+            ...overrides,
+          },
+        }) as Entry;
+
+      it('tags the transport and the kind', async () => {
+        expect(await service.autoTag(message({}))).toEqual(['KAFKA', 'EVENT']);
+      });
+
+      it('tags a failed and a slow message', async () => {
+        expect(await service.autoTag(message({ status: 'failed', duration: 1500 }))).toEqual([
+          'KAFKA',
+          'EVENT',
+          'ERROR',
+          'SLOW',
+        ]);
+      });
+    });
+
+    describe('WebSocket Tags', () => {
+      const event = (overrides: Record<string, unknown>): Entry =>
+        ({
+          id: 1,
+          type: 'websocket' as const,
+          payload: {
+            event: 'chat',
+            gateway: 'ChatGateway',
+            status: 'completed',
+            duration: 5,
+            ...overrides,
+          },
+        }) as Entry;
+
+      it('tags the adapter when the client said which', async () => {
+        expect(await service.autoTag(event({ adapter: 'socket.io' }))).toEqual(['SOCKET.IO']);
+        expect(await service.autoTag(event({}))).toEqual([]);
+      });
+
+      it('tags a failed and a slow message', async () => {
+        expect(await service.autoTag(event({ status: 'failed', duration: 1500 }))).toEqual([
+          'ERROR',
+          'SLOW',
+        ]);
+      });
+    });
+
     describe('Entry without ID', () => {
       it('should not call storage.addTags when entry has no id', async () => {
         // Arrange

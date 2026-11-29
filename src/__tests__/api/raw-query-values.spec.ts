@@ -94,6 +94,12 @@ const RAW: Record<string, string> = {
   dumpFormats: LIST,
   operationTypes: LIST,
   operationNames: LIST,
+  messageStatuses: LIST,
+  messageTransports: LIST,
+  messagePatterns: LIST,
+  websocketStatuses: LIST,
+  websocketEvents: LIST,
+  gateways: LIST,
 };
 
 /** The largest raw value each bounded property allows, which must pass too. */

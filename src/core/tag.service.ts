@@ -79,6 +79,12 @@ export class TagService {
       case 'graphql':
         this.addGraphQLTags(entry, tags);
         break;
+      case 'message':
+        this.addMessageTags(entry, tags);
+        break;
+      case 'websocket':
+        this.addWebSocketTags(entry, tags);
+        break;
     }
 
     // Bounded here rather than at each of the thirty pushes above: every one
@@ -585,6 +591,40 @@ export class TagService {
     // ERROR if failedItems > 0
     if (payload.failedItems > 0) {
       tags.push('ERROR');
+    }
+  }
+
+  private addMessageTags(entry: Entry, tags: string[]): void {
+    if (entry.type !== 'message') return;
+    const payload = entry.payload;
+
+    // Tag by transport (TCP, KAFKA, NATS, ...) and by kind (REQUEST, EVENT)
+    tags.push(payload.transport.toUpperCase(), payload.kind.toUpperCase());
+
+    if (payload.status === 'failed') {
+      tags.push('ERROR');
+    }
+
+    if (payload.duration > 1000) {
+      tags.push('SLOW');
+    }
+  }
+
+  private addWebSocketTags(entry: Entry, tags: string[]): void {
+    if (entry.type !== 'websocket') return;
+    const payload = entry.payload;
+
+    // Tag by adapter (SOCKET.IO, WS), when the client said which
+    if (payload.adapter) {
+      tags.push(payload.adapter.toUpperCase());
+    }
+
+    if (payload.status === 'failed') {
+      tags.push('ERROR');
+    }
+
+    if (payload.duration > 1000) {
+      tags.push('SLOW');
     }
   }
 

@@ -340,6 +340,30 @@ export const matchesEntryFilters = (
     if (hasN1 !== filters.hasN1) return false;
   }
 
+  // Message filters
+  if (filters.messageStatuses?.length && entry.type === 'message') {
+    if (!filters.messageStatuses.includes(payload.status as string)) return false;
+  }
+  if (filters.messageTransports?.length && entry.type === 'message') {
+    if (!filters.messageTransports.includes(payload.transport as string)) return false;
+  }
+  if (filters.messagePatterns?.length && entry.type === 'message') {
+    const pattern = payload.pattern as string;
+    if (!filters.messagePatterns.some((p) => containsIgnoringCase(pattern, p))) return false;
+  }
+
+  // WebSocket filters
+  if (filters.websocketStatuses?.length && entry.type === 'websocket') {
+    if (!filters.websocketStatuses.includes(payload.status as string)) return false;
+  }
+  if (filters.websocketEvents?.length && entry.type === 'websocket') {
+    const event = payload.event as string;
+    if (!filters.websocketEvents.some((e) => containsIgnoringCase(event, e))) return false;
+  }
+  if (filters.gateways?.length && entry.type === 'websocket') {
+    if (!filters.gateways.includes(payload.gateway as string)) return false;
+  }
+
   // Tag filter (case-insensitive)
   if (filters.tags?.length) {
     // Normalize both sides to uppercase for case-insensitive matching

@@ -1142,6 +1142,52 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
       }
     }
 
+    // Message: messageStatuses filter (completed, failed)
+    if (filters.messageStatuses && filters.messageStatuses.length > 0) {
+      const placeholders = filters.messageStatuses.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.status') IN (${placeholders})`);
+      params.push(...filters.messageStatuses);
+    }
+
+    // Message: messageTransports filter (tcp, kafka, nats, ...)
+    if (filters.messageTransports && filters.messageTransports.length > 0) {
+      const placeholders = filters.messageTransports.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.transport') IN (${placeholders})`);
+      params.push(...filters.messageTransports);
+    }
+
+    // Message: messagePatterns filter (contains)
+    if (filters.messagePatterns && filters.messagePatterns.length > 0) {
+      const patternConditions = filters.messagePatterns
+        .map(() => `json_extract(e.payload, '$.pattern') LIKE ? ESCAPE '\\'`)
+        .join(' OR ');
+      conditions.push(`(${patternConditions})`);
+      params.push(...filters.messagePatterns.map((n) => `%${escapeLike(n)}%`));
+    }
+
+    // WebSocket: websocketStatuses filter (completed, failed)
+    if (filters.websocketStatuses && filters.websocketStatuses.length > 0) {
+      const placeholders = filters.websocketStatuses.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.status') IN (${placeholders})`);
+      params.push(...filters.websocketStatuses);
+    }
+
+    // WebSocket: websocketEvents filter (contains)
+    if (filters.websocketEvents && filters.websocketEvents.length > 0) {
+      const eventConditions = filters.websocketEvents
+        .map(() => `json_extract(e.payload, '$.event') LIKE ? ESCAPE '\\'`)
+        .join(' OR ');
+      conditions.push(`(${eventConditions})`);
+      params.push(...filters.websocketEvents.map((n) => `%${escapeLike(n)}%`));
+    }
+
+    // WebSocket: gateways filter
+    if (filters.gateways && filters.gateways.length > 0) {
+      const placeholders = filters.gateways.map(() => '?').join(', ');
+      conditions.push(`json_extract(e.payload, '$.gateway') IN (${placeholders})`);
+      params.push(...filters.gateways);
+    }
+
     // Tags filter (OR logic, case-insensitive) - handled separately since it requires JOIN
     if (filters.tags && filters.tags.length > 0) {
       // Normalize filter tags to uppercase for case-insensitive matching
