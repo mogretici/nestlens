@@ -116,8 +116,8 @@ Redis keys containing sensitive patterns are automatically masked.
 ### Auto-Masked Key Patterns
 
 A key containing one of these, ignoring case, keeps the key and has every other
-argument and the result replaced with `***MASKED***` — a fixed string of the
-Redis watcher's own, not `maskReplacement`:
+argument and the result replaced with `maskReplacement` — `***REDACTED***`
+unless configured:
 
 - `password`
 - `token`
@@ -135,8 +135,8 @@ Redis watcher's own, not `maskReplacement`:
 // Stored as:
 {
   command: 'set',
-  args: ['user:token:abc', '***MASKED***'],
-  result: '***MASKED***'
+  args: ['user:token:abc', '***REDACTED***'],
+  result: '***REDACTED***'
 }
 
 // Command: redis.get('user:name')
@@ -860,7 +860,7 @@ curl -H "Authorization: Bearer secret-token" \
      http://localhost:3000/api/users
 
 // Check dashboard
-// Authorization header should show: ********
+// Authorization header should show: ***REDACTED***
 ```
 
 ## Best Practices

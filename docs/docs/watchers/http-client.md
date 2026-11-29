@@ -338,7 +338,7 @@ NestLensModule.forRoot({
   },
 })
 
-// Masked values appear as: ********
+// Masked values appear as: ***REDACTED***
 ```
 
 ## Filtering Requests

@@ -18,7 +18,7 @@ import { GraphQLWatcherConfig } from '../../../nestlens.config';
 import { GRAPHQL_DEFAULTS, resolveGraphQLConfig } from '../../../watchers/graphql/types';
 import { sanitizeVariables } from '../../../watchers/graphql/utils/variable-sanitizer';
 
-const MASKED = '***';
+const MASKED = '***REDACTED***';
 
 /**
  * The list the watcher would really use, resolved the way it resolves it.

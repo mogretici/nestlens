@@ -18,6 +18,7 @@ import { CollectorService } from '../../core/collector.service';
 import { NestLensConfig, NESTLENS_CONFIG } from '../../nestlens.config';
 import { ResolvedGraphQLConfig, resolveGraphQLConfig } from './types';
 import { resolveSensitiveParams } from '../../core/data-masker.service';
+import { maskReplacementOf } from '../../core/mask-replacement';
 import { BaseGraphQLAdapter, isPackageAvailable } from './adapters/base.adapter';
 import { createApolloAdapter } from './adapters/apollo.adapter';
 import { createMercuriusAdapter } from './adapters/mercurius.adapter';
@@ -88,6 +89,7 @@ export class GraphQLWatcher
       watcherConfig,
       resolveSensitiveParams(nestlensConfig.security?.dataMasking?.sensitiveParams),
       nestlensConfig.trustProxy,
+      maskReplacementOf(nestlensConfig.security?.dataMasking?.maskReplacement),
     );
   }
 

@@ -211,7 +211,7 @@ When `captureData: true`, sensitive fields are automatically masked:
 // With captureData: true
 const user = await userRepository.save({
   email: 'user@example.com',
-  password: 'secret123', // Shown as: '***MASKED***'
+  password: 'secret123', // Shown as: '***REDACTED***'
   name: 'John Doe',      // Shown normally
 });
 ```

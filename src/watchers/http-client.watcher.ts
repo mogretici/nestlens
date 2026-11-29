@@ -3,6 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
 import { createTermMatcher } from '../core/term-matcher';
+import { maskReplacementOf } from '../core/mask-replacement';
 import { markStructure, OMITTED_VALUE, structureOf } from '../core/payload-structure';
 import {
   HttpClientWatcherConfig,
@@ -175,6 +176,8 @@ export const NESTLENS_HTTP_CLIENT = Symbol('NESTLENS_HTTP_CLIENT');
 export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
   private readonly logger = new InternalLogger(HttpClientWatcher.name);
   private readonly config: HttpClientWatcherConfig;
+  /** What a value this watcher masks is recorded as, as the collector records one. */
+  private readonly maskReplacement: string;
   /** A watcher for each further host provided under the same token. */
   private siblings: HttpClientWatcher[] = [];
   /** Gives back the hosts this watcher took; nothing, if it took none. */
@@ -208,6 +211,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   ) {
     const watcherConfig = nestlensConfig.watchers?.httpClient;
     this.config = resolveWatcherConfig(watcherConfig);
+    this.maskReplacement = maskReplacementOf(nestlensConfig.security?.dataMasking?.maskReplacement);
     this.maxBodySize = this.config.maxBodySize ?? 64 * 1024; // 64KB default; 0 captures nothing
     this.tracingSuppressed = this.config.enabled
       ? resolveTracingSuppressed(nestlensConfig.openTelemetry)
@@ -616,7 +620,7 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
 
     for (const [key, value] of Object.entries(headers)) {
       if (matchesHeader(key)) {
-        result[key] = '********';
+        result[key] = this.maskReplacement;
       } else if (typeof value === 'string') {
         result[key] = value;
       } else if (typeof value === 'number' || typeof value === 'boolean') {
@@ -650,7 +654,6 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
   private maskSensitiveData(
     data: unknown,
     matches: (fieldName: string) => boolean,
-    replacement = '********',
     depth = 0,
   ): unknown {
     if (data === null || data === undefined) return data;
@@ -662,16 +665,16 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
     }
 
     if (Array.isArray(data)) {
-      return data.map((item) => this.maskSensitiveData(item, matches, replacement, depth + 1));
+      return data.map((item) => this.maskSensitiveData(item, matches, depth + 1));
     }
 
     const masked: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
       if (matches(key)) {
-        masked[key] = replacement;
+        masked[key] = this.maskReplacement;
       } else if (typeof value === 'object' && value !== null) {
-        masked[key] = this.maskSensitiveData(value, matches, replacement, depth + 1);
+        masked[key] = this.maskSensitiveData(value, matches, depth + 1);
       } else {
         masked[key] = value;
       }

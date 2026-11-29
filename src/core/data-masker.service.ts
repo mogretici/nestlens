@@ -5,6 +5,7 @@ import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
 import { PayloadShape } from './entry-payload-shapes';
 import { structureOf } from './payload-structure';
 import { createTermMatcher } from './term-matcher';
+import { maskReplacementOf } from './mask-replacement';
 
 /**
  * Configuration for data masking behavior.
@@ -109,8 +110,6 @@ const DEFAULT_SENSITIVE_USER_FIELDS = [
 ];
 
 export type StackTraceSanitization = 'none' | 'partial' | 'full';
-
-const DEFAULT_MASK = '***REDACTED***';
 
 /**
  * Payload fields that hold a URL, and therefore may hold a query string.
@@ -366,7 +365,7 @@ export class DataMaskerService {
     this.matchesUserField = createTermMatcher(userFields);
     this.namesParam = createExactTermMatcher(params);
     this.namesUserField = createExactTermMatcher(userFields);
-    this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
+    this.maskReplacement = maskReplacementOf(config?.maskReplacement);
     this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
       compilePathPattern,
     );

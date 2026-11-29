@@ -7,7 +7,7 @@ import { SECONDARY_BUTTON } from './buttonStyles';
 
 const METHODS: readonly ReplayMethod[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-/** The request watcher hides a few headers itself, with this. */
+/** What the request watcher stored for a few headers before 0.21.0, when it masked them itself. */
 const WATCHER_MASK = '***';
 
 interface Draft {

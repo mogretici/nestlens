@@ -330,6 +330,25 @@ for every entry with `security.dataMasking.sensitiveHeaders: { replace: [...] }`
 That now replaces the list everywhere; it used to leave the request watcher's
 five masked regardless.
 
+### A masked value reads the same in every tab
+
+The collector recorded a masked value as `***REDACTED***`, or your
+`security.dataMasking.maskReplacement`. The watchers that mask before it each
+wrote their own string, and none of them read `maskReplacement`:
+
+| Where | Before | Now |
+| --- | --- | --- |
+| GraphQL variables, responses and headers | `***` | `***REDACTED***` |
+| HTTP client bodies and headers | `********` | `***REDACTED***` |
+| Redis arguments and results under a sensitive key | `***MASKED***` | `***REDACTED***` |
+| a request's masked headers | `***` | `***REDACTED***` |
+
+Each reads your `maskReplacement` when you set one. A search, an alert or a
+script that looks for one of the old strings finds only entries recorded before
+the upgrade. A notification's recipient is still shortened to its first
+character (`a***@example.com`), which shows whom it went to rather than hiding
+a value.
+
 ### Request replay, off unless you switch it on
 
 A recorded request's page can send it through the application again, edited:

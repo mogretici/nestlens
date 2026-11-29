@@ -279,6 +279,7 @@ export class ReplayService {
 
   private describe(): Omit<ReplayStatus, 'enabled' | 'reason'> {
     return {
+      // `***` is what the request watcher stored for a header before 0.21.0.
       placeholders: [this.masker.getMaskReplacement(), '***'],
       limits: {
         pathLength: REPLAY_LIMITS.pathLength,

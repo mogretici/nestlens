@@ -211,15 +211,13 @@ Every filter and what it matches: [Filtering](../dashboard/filtering.md#request-
 
 ## Sensitive Data Handling
 
-The Request Watcher automatically masks sensitive headers:
-
-- `authorization`
-- `cookie`
-- `set-cookie`
-- `x-api-key`
-- `x-auth-token`
-
-Sensitive values are replaced with `***` in the captured data.
+A request's headers and its response's are masked by
+`security.dataMasking.sensitiveHeaders` and its defaults — `authorization`,
+`cookie`, `set-cookie`, `x-api-key`, `x-auth-token`, `x-access-token`,
+`x-refresh-token`, `x-csrf-token` and `proxy-authorization` — as every entry's
+headers are, and by the body and query terms. A masked value is recorded as
+`***REDACTED***`, or your `maskReplacement`. See
+[Data Masking](../security/data-masking.md#masked-header-patterns).
 
 ## Request Correlation
 

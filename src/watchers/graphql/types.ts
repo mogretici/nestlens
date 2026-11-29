@@ -1,6 +1,7 @@
 import { GraphQLWatcherConfig } from '../../nestlens.config';
 import { MaskingTerms, replacesDefaults, resolveMaskingTerms } from '../../core/masking-terms';
 import { GraphQLFieldTrace, GraphQLPayload } from '../../types';
+import { DEFAULT_MASK_REPLACEMENT } from '../../core/mask-replacement';
 
 /**
  * Resolved GraphQL watcher configuration with defaults applied
@@ -34,6 +35,11 @@ export interface ResolvedGraphQLConfig {
    * answer that the same way the guard authorizes with. See `resolveClientIp`.
    */
   trustProxy?: boolean;
+  /**
+   * What a masked value is recorded as: `security.dataMasking.maskReplacement`,
+   * carried here because this watcher masks before the collector sees it.
+   */
+  maskReplacement: string;
 }
 
 /**
@@ -159,12 +165,14 @@ export function resolveGraphQLConfig(
   config?: boolean | GraphQLWatcherConfig,
   collectorTerms: string[] = [],
   trustProxy?: boolean,
+  maskReplacement: string = DEFAULT_MASK_REPLACEMENT,
 ): ResolvedGraphQLConfig {
   if (config === false) {
     return {
       ...GRAPHQL_DEFAULTS,
       enabled: false,
       trustProxy,
+      maskReplacement,
       sensitiveVariables: mergeSensitiveVariables(collectorTerms),
       subscriptions: { ...GRAPHQL_DEFAULTS.subscriptions },
     };
@@ -175,6 +183,7 @@ export function resolveGraphQLConfig(
       ...GRAPHQL_DEFAULTS,
       enabled: true,
       trustProxy,
+      maskReplacement,
       sensitiveVariables: mergeSensitiveVariables(collectorTerms),
       subscriptions: { ...GRAPHQL_DEFAULTS.subscriptions },
     };
@@ -185,6 +194,7 @@ export function resolveGraphQLConfig(
   return {
     enabled: config.enabled !== false,
     trustProxy,
+    maskReplacement,
     server: config.server ?? GRAPHQL_DEFAULTS.server,
     maxQuerySize: config.maxQuerySize ?? GRAPHQL_DEFAULTS.maxQuerySize,
     maxVariablesSize: config.maxVariablesSize ?? GRAPHQL_DEFAULTS.maxVariablesSize,

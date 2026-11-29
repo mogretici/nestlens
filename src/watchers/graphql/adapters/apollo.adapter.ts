@@ -369,7 +369,11 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
       // stored whole, on every request that carried one.
       const sanitizedVariables = adapter.config.captureVariables
         ? (capturePayload(
-            sanitizeVariables(request.variables, adapter.config.sensitiveVariables),
+            sanitizeVariables(
+              request.variables,
+              adapter.config.sensitiveVariables,
+              adapter.config.maskReplacement,
+            ),
             adapter.config.maxVariablesSize,
           ) as Record<string, unknown> | undefined)
         : undefined;
@@ -381,6 +385,7 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
               ctx.response.body.singleResult.data,
               adapter.config.sensitiveVariables,
               adapter.config.maxResponseSize,
+              adapter.config.maskReplacement,
             )
           : undefined;
 

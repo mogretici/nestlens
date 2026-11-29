@@ -71,7 +71,7 @@ describe('GraphQL header masking', () => {
     it('masks additional user-configured headers', () => {
       const adapter = makeAdapter(resolveGraphQLConfig({ sensitiveHeaders: ['x-csrf-token'] }));
       const masked = adapter.publicMask({ 'x-csrf-token': 'tok', accept: 'application/json' });
-      expect(masked['x-csrf-token']).toBe('***');
+      expect(masked['x-csrf-token']).toBe('***REDACTED***');
       expect(masked.accept).toBe('application/json');
     });
 

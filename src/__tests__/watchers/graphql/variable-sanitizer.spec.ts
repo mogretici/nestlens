@@ -14,7 +14,7 @@ import {
 } from '../../../watchers/graphql/utils/variable-sanitizer';
 
 const PATTERNS = GRAPHQL_DEFAULTS.sensitiveVariables;
-const MASKED = '***';
+const MASKED = '***REDACTED***';
 
 /** Runs one key through the matcher and reports whether it was masked. */
 const isMasked = (key: string, patterns: string[] = PATTERNS): boolean =>

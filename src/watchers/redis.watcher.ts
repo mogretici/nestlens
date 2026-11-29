@@ -7,6 +7,7 @@ import { RedisWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens
 import { RedisEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
+import { maskReplacementOf } from '../core/mask-replacement';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { InternalLogger } from '../core/internal-logger';
 
@@ -38,6 +39,8 @@ const SENSITIVE_KEY_PATTERNS = [
 export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
   private readonly logger = new InternalLogger(RedisWatcher.name);
   private readonly config: RedisWatcherConfig;
+  /** What a masked argument or result is recorded as, as the collector records one. */
+  private readonly maskReplacement: string;
   /** A watcher for each further host provided under the same token. */
   private siblings: RedisWatcher[] = [];
   /** Gives back the hosts this watcher took; nothing, if it took none. */
@@ -56,6 +59,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
   ) {
     const watcherConfig = nestlensConfig.watchers?.redis;
     this.config = resolveWatcherConfig(watcherConfig);
+    this.maskReplacement = maskReplacementOf(nestlensConfig.security?.dataMasking?.maskReplacement);
   }
 
   onModuleInit() {
@@ -359,7 +363,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
         if (index === 0 && typeof arg === 'string') {
           return arg; // Keep key visible
         }
-        return '***MASKED***';
+        return this.maskReplacement;
       });
     }
 
@@ -377,7 +381,7 @@ export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     if (result === undefined || result === null) return undefined;
 
     if (isSensitive) {
-      return '***MASKED***';
+      return this.maskReplacement;
     }
 
     // 1KB default; 0 captures nothing.

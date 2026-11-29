@@ -338,7 +338,11 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
         // Sanitized, then bounded; see the Apollo adapter for why.
         const sanitizedVariables = adapter.config.captureVariables
           ? (capturePayload(
-              sanitizeVariables(tracking.variables, adapter.config.sensitiveVariables),
+              sanitizeVariables(
+                tracking.variables,
+                adapter.config.sensitiveVariables,
+                adapter.config.maskReplacement,
+              ),
               adapter.config.maxVariablesSize,
             ) as Record<string, unknown> | undefined)
           : undefined;

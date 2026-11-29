@@ -546,7 +546,7 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           requestHeaders: expect.objectContaining({
-            'X-Custom-Secret': '********',
+            'X-Custom-Secret': '***REDACTED***',
             'X-Request-Id': '123',
           }),
         }),
@@ -589,7 +589,7 @@ describe('HttpClientWatcher', () => {
         expect.objectContaining({
           requestBody: expect.objectContaining({
             username: 'testuser',
-            password: '********',
+            password: '***REDACTED***',
           }),
         }),
       );
@@ -624,8 +624,8 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           responseBody: expect.objectContaining({
-            access_token: '********',
-            refresh_token: '********',
+            access_token: '***REDACTED***',
+            refresh_token: '***REDACTED***',
             expires_in: 3600,
           }),
         }),
@@ -668,7 +668,7 @@ describe('HttpClientWatcher', () => {
             user: expect.objectContaining({
               name: 'Test',
               credentials: expect.objectContaining({
-                password: '********',
+                password: '***REDACTED***',
               }),
             }),
           }),
@@ -1040,7 +1040,9 @@ describe('HttpClientWatcher', () => {
         'http-client',
         expect.objectContaining({
           requestBody: expect.objectContaining({
-            users: expect.arrayContaining([expect.objectContaining({ password: '********' })]),
+            users: expect.arrayContaining([
+              expect.objectContaining({ password: '***REDACTED***' }),
+            ]),
           }),
         }),
       );

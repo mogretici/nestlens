@@ -7,13 +7,22 @@
 import { markSanitized } from '../../../core/sanitized-payload';
 import { assignKey } from '../../../core/safe-assign';
 import { createTermMatcher } from '../../../core/term-matcher';
-
-const MASKED_VALUE = '***';
+import { DEFAULT_MASK_REPLACEMENT } from '../../../core/mask-replacement';
 
 /** A pattern list compiled once, with its answers remembered. */
 interface KeyMatcher {
   isSensitive(key: string): boolean;
 }
+
+/** A compiled pattern list and what a value it covers is recorded as. */
+interface Masking extends KeyMatcher {
+  readonly replacement: string;
+}
+
+const maskingFor = (sensitivePatterns: string[], replacement: string): Masking => ({
+  isSensitive: matcherFor(sensitivePatterns).isSensitive,
+  replacement,
+});
 
 /**
  * Compiled matchers, keyed by the identity of the pattern list they came from.
@@ -49,13 +58,16 @@ function matcherFor(sensitivePatterns: string[]): KeyMatcher {
 export function sanitizeVariables(
   variables: Record<string, unknown> | undefined,
   sensitivePatterns: string[],
+  replacement: string = DEFAULT_MASK_REPLACEMENT,
   maxDepth: number = 10,
 ): Record<string, unknown> | undefined {
   if (!variables || typeof variables !== 'object') {
     return variables;
   }
 
-  return markSanitized(sanitizeObject(variables, matcherFor(sensitivePatterns), 0, maxDepth));
+  return markSanitized(
+    sanitizeObject(variables, maskingFor(sensitivePatterns, replacement), 0, maxDepth),
+  );
 }
 
 /**
@@ -63,7 +75,7 @@ export function sanitizeVariables(
  */
 function sanitizeObject(
   obj: Record<string, unknown>,
-  matcher: KeyMatcher,
+  matcher: Masking,
   depth: number,
   maxDepth: number,
 ): Record<string, unknown> {
@@ -75,7 +87,7 @@ function sanitizeObject(
 
   for (const [key, value] of Object.entries(obj)) {
     if (matcher.isSensitive(key)) {
-      assignKey(result, key, MASKED_VALUE);
+      assignKey(result, key, matcher.replacement);
       continue;
     }
 
@@ -102,7 +114,7 @@ function sanitizeObject(
       );
     } else if (typeof value === 'string' && looksLikeSensitiveValue(value)) {
       // Mask values that look like tokens, keys, etc.
-      assignKey(result, key, MASKED_VALUE);
+      assignKey(result, key, matcher.replacement);
     } else {
       assignKey(result, key, value);
     }
@@ -116,7 +128,7 @@ function sanitizeObject(
  */
 function sanitizeArray(
   arr: unknown[],
-  matcher: KeyMatcher,
+  matcher: Masking,
   depth: number,
   maxDepth: number,
 ): unknown[] {
@@ -146,7 +158,7 @@ function sanitizeArray(
     }
 
     if (typeof item === 'string' && looksLikeSensitiveValue(item)) {
-      return MASKED_VALUE;
+      return matcher.replacement;
     }
 
     return item;
@@ -362,6 +374,7 @@ export function sanitizeResponse(
   data: unknown,
   sensitivePatterns: string[],
   maxSize: number,
+  replacement: string = DEFAULT_MASK_REPLACEMENT,
 ): unknown {
   if (data === null || data === undefined) {
     return data;
@@ -397,7 +410,7 @@ export function sanitizeResponse(
     });
   }
 
-  const matcher = matcherFor(sensitivePatterns);
+  const matcher = maskingFor(sensitivePatterns, replacement);
 
   // Sanitize the data
   if (Array.isArray(data)) {

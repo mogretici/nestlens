@@ -215,8 +215,8 @@ Keys containing these patterns are automatically masked:
 // Tracked as:
 {
   command: 'set',
-  args: ['user:token:abc', '***MASKED***'],  // Value masked
-  result: '***MASKED***',                     // Result masked
+  args: ['user:token:abc', '***REDACTED***'], // Value masked
+  result: '***REDACTED***',                    // Result masked
   keyPattern: 'user:token:abc'                // Key visible
 }
 ```

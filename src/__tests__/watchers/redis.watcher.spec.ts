@@ -604,7 +604,7 @@ describe('RedisWatcher', () => {
       expect(mockCollector.collect).toHaveBeenCalledWith(
         'redis',
         expect.objectContaining({
-          result: '***MASKED***',
+          result: '***REDACTED***',
         }),
       );
     });
@@ -624,7 +624,7 @@ describe('RedisWatcher', () => {
       expect(mockCollector.collect).toHaveBeenCalledWith(
         'redis',
         expect.objectContaining({
-          result: '***MASKED***',
+          result: '***REDACTED***',
         }),
       );
     });
@@ -644,7 +644,7 @@ describe('RedisWatcher', () => {
       expect(mockCollector.collect).toHaveBeenCalledWith(
         'redis',
         expect.objectContaining({
-          result: '***MASKED***',
+          result: '***REDACTED***',
         }),
       );
     });
@@ -664,7 +664,7 @@ describe('RedisWatcher', () => {
       expect(mockCollector.collect).toHaveBeenCalledWith(
         'redis',
         expect.objectContaining({
-          result: '***MASKED***',
+          result: '***REDACTED***',
         }),
       );
     });
@@ -682,7 +682,7 @@ describe('RedisWatcher', () => {
       expect(mockCollector.collect).toHaveBeenCalledWith(
         'redis',
         expect.objectContaining({
-          args: ['user:password', '***MASKED***', '***MASKED***', '***MASKED***'],
+          args: ['user:password', '***REDACTED***', '***REDACTED***', '***REDACTED***'],
         }),
       );
     });

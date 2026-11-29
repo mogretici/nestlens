@@ -58,8 +58,8 @@ What the editor holds when you press **Send**, and nothing else.
 
 - **Masked values are never sent as if they were real.** A recorded request's
   `Authorization`, `Cookie`, passwords and tokens are stored masked —
-  `***REDACTED***`, or `***` for the headers the request watcher hides itself
-  ([data masking](../security/data-masking.md)). Sent as they are, they would
+  `***REDACTED***`, or `***` for a header the request watcher masked itself
+  before 0.21.0 ([data masking](../security/data-masking.md)). Sent as they are, they would
   replay a request your application never received, typically an
   unauthenticated one, and the answer would read as the original's. The editor
   marks each one; type the real value or remove the header. The API refuses a

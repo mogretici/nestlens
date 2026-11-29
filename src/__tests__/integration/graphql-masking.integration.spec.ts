@@ -128,15 +128,15 @@ describe('GraphQL entries from watcher to storage', () => {
     const feed = (payload.responseData as Record<string, Record<string, unknown>>).feed;
     const author = feed.author as Record<string, unknown>;
 
-    expect(author.password).toBe('***');
-    expect(author.accessToken).toBe('***');
+    expect(author.password).toBe('***REDACTED***');
+    expect(author.accessToken).toBe('***REDACTED***');
     expect(author.id).toBe('u1');
   });
 
   it('masks the variables the watcher sanitized', async () => {
     const payload = await collectAndRead();
 
-    expect(payload.variables?.apiToken).toBe('***');
+    expect(payload.variables?.apiToken).toBe('***REDACTED***');
     expect(payload.variables?.first).toBe(20);
     expect(payload.variables?.shoppingCart).toEqual({ itemCount: 2 });
   });
@@ -178,8 +178,8 @@ describe('GraphQL entries from watcher to storage', () => {
 
     const payload = saved[0].payload as GraphQLPayload;
 
-    expect(payload.variables?.cvv).toBe('***');
-    expect(payload.variables?.iban).toBe('***');
+    expect(payload.variables?.cvv).toBe('***REDACTED***');
+    expect(payload.variables?.iban).toBe('***REDACTED***');
     expect(payload.variables?.amount).toBe(10);
   });
 

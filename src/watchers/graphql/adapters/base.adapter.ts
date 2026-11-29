@@ -229,7 +229,7 @@ export abstract class BaseGraphQLAdapter {
 
     for (const [key, value] of Object.entries(headers)) {
       if (matchesHeader(key)) {
-        assignKey(result, key, '***');
+        assignKey(result, key, this.config.maskReplacement);
       } else if (typeof value === 'string') {
         assignKey(result, key, value);
       } else if (typeof value === 'number' || typeof value === 'boolean') {

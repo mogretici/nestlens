@@ -6,6 +6,7 @@ import { NESTLENS_CONFIG, NestLensConfig, QueryExplainConfig } from '../../../ne
 import { EnvironmentGate, environmentGate } from '../../../core/environment-gate';
 import { Entry } from '../../../types';
 import { resolveWatcherConfig } from '../../watcher-config';
+import { DEFAULT_MASK_REPLACEMENT } from '../../../core/mask-replacement';
 import { ExplainDialect, Placeholders, explainableStatement } from './explainable-statement';
 
 /** How long the database is given to plan a statement, in milliseconds. */
@@ -343,7 +344,7 @@ export class QueryExplainService {
     this.gate = environmentGate(config, explain.allowedEnvironments);
     this.switchedOn = query.enabled && explain.enabled;
     this.enabled = this.switchedOn && this.gate.allowed;
-    this.maskReplacement = masker?.getMaskReplacement() ?? '***REDACTED***';
+    this.maskReplacement = masker?.getMaskReplacement() ?? DEFAULT_MASK_REPLACEMENT;
   }
 
   /**

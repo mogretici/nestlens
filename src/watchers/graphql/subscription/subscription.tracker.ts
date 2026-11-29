@@ -293,7 +293,11 @@ export class SubscriptionTracker {
       query: truncateQuery(event.query || '', this.graphqlConfig.maxQuerySize),
       queryHash: hashQuery(event.query || ''),
       variables: this.graphqlConfig.captureVariables
-        ? sanitizeVariables(event.variables, this.graphqlConfig.sensitiveVariables)
+        ? sanitizeVariables(
+            event.variables,
+            this.graphqlConfig.sensitiveVariables,
+            this.graphqlConfig.maskReplacement,
+          )
         : undefined,
       duration: 0,
       statusCode: 200,
@@ -361,6 +365,7 @@ export class SubscriptionTracker {
             event.data,
             this.graphqlConfig.sensitiveVariables,
             this.graphqlConfig.maxResponseSize,
+            this.graphqlConfig.maskReplacement,
           )
         : undefined,
       ip: connection?.ip,

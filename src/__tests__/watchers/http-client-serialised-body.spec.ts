@@ -62,7 +62,7 @@ describe('an axios body that arrives as a string', () => {
       instance.post('https://payments.test/charge', { user: 'ada', password: SECRET }),
     );
 
-    expect(payload.requestBody).toEqual({ user: 'ada', password: '********' });
+    expect(payload.requestBody).toEqual({ user: 'ada', password: '***REDACTED***' });
   });
 
   it('masks a form request body', async () => {
@@ -73,7 +73,7 @@ describe('an axios body that arrives as a string', () => {
       ),
     );
 
-    expect(payload.requestBody).toEqual({ user: 'ada', password: '********' });
+    expect(payload.requestBody).toEqual({ user: 'ada', password: '***REDACTED***' });
   });
 
   it('masks a response body axios left as text', async () => {
@@ -82,7 +82,7 @@ describe('an axios body that arrives as a string', () => {
       (instance) => instance.get('https://auth.test/token', { responseType: 'text' }),
     );
 
-    expect(payload.responseBody).toEqual({ access_token: '********', scope: 'read' });
+    expect(payload.responseBody).toEqual({ access_token: '***REDACTED***', scope: 'read' });
   });
 
   it('keeps text that is not JSON as it came', async () => {

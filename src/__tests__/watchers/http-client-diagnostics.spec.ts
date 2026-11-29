@@ -188,8 +188,8 @@ describe('HttpClientWatcher through diagnostics channels', () => {
         expect(payload.responseBody).toBeUndefined();
         return;
       }
-      expect(payload.requestBody).toEqual({ user: 'ada', password: '********' });
-      expect(payload.responseBody).toMatchObject({ token: '********', ok: true });
+      expect(payload.requestBody).toEqual({ user: 'ada', password: '***REDACTED***' });
+      expect(payload.responseBody).toMatchObject({ token: '***REDACTED***', ok: true });
       expect(JSON.stringify(payload)).not.toContain('request-secret');
       expect(JSON.stringify(payload)).not.toContain('response-secret');
     });
@@ -201,7 +201,7 @@ describe('HttpClientWatcher through diagnostics channels', () => {
 
       const payload = await recordedFor(collect, '/gzip');
       if (!FETCH_BODIES) return;
-      expect(payload.responseBody).toEqual({ compressed: true, access_token: '********' });
+      expect(payload.responseBody).toEqual({ compressed: true, access_token: '***REDACTED***' });
     });
 
     it('records the size of a body over maxBodySize, never the body', async () => {
@@ -336,8 +336,8 @@ describe('HttpClientWatcher through diagnostics channels', () => {
 
       const payload = await recordedFor(collect, '/echo?via=axios');
       // The interceptor's entry: axios hands it the bodies node:http does not.
-      expect(payload.requestBody).toEqual({ password: '********' });
-      expect(payload.responseBody).toMatchObject({ token: '********' });
+      expect(payload.requestBody).toEqual({ password: '***REDACTED***' });
+      expect(payload.responseBody).toMatchObject({ token: '***REDACTED***' });
     });
 
     it('records a handed-over instance once when it fails', async () => {

@@ -157,7 +157,7 @@ describe('the HTTP client watcher, before the collector', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(entries[0]?.responseBody).toEqual({
-      results: [{ request_params: TYPESENSE_PARAMS, access_token: '********' }],
+      results: [{ request_params: TYPESENSE_PARAMS, access_token: '***REDACTED***' }],
     });
   });
 });
@@ -169,6 +169,6 @@ describe('the GraphQL watcher', () => {
         'token',
         'password',
       ]),
-    ).toEqual({ token_separators: ['-'], newpassword: '***', tokenCount: 2 });
+    ).toEqual({ token_separators: ['-'], newpassword: '***REDACTED***', tokenCount: 2 });
   });
 });
