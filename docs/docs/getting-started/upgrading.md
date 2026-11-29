@@ -301,8 +301,9 @@ body sent as anything but `application/json` is refused with `415`.
 
 ## 0.20.x → 0.20.3
 
-Nothing to edit. A masking term reaches a field NestLens defines for an entry
-only when the term is that field's name, and `sensitiveUserFields` is applied.
+Nothing to edit, unless your code called `DataMaskerService.maskUserInfo`: it
+is gone. A masking term reaches a field NestLens defines for an entry only when
+the term is that field's name, and `sensitiveUserFields` is applied.
 
 ### A term reaches NestLens's own fields only by their exact name
 
@@ -347,6 +348,31 @@ It now masks the recorded user — a request's and a GraphQL operation's `user`,
 and a gate check's `userEmail`, `userName` and `userRoles` — so entries recorded
 after the upgrade hide fields they used to show if you configured it. See
 [Default Masked User Fields](../security/data-masking.md#default-masked-user-fields).
+
+### `DataMaskerService.maskUserInfo` is removed
+
+`maskUserInfo(user)` was a public method of `DataMaskerService`, and 0.20.3
+removed it, in a patch release, when it made NestLens mask the recorded user
+itself. It should have been listed here then. NestLens never called it, which
+is why `sensitiveUserFields` was never applied. The class was never exported
+from `nestlens` and its files are outside the package's `exports`, so no
+supported import reached it. Code that found its way to the method anyway no
+longer compiles on 0.20.3, and in JavaScript the call throws a `TypeError`.
+
+There is no method that replaces it, and nothing to call: list the fields in
+`security.dataMasking.sensitiveUserFields` and NestLens masks them in every
+user it records.
+
+```typescript
+NestLensModule.forRoot({
+  security: {
+    dataMasking: { sensitiveUserFields: ['email', 'phone'] },
+  },
+});
+```
+
+If you masked a user object of your own with it, for a log line or a response,
+that is application code, and NestLens no longer offers a helper for it.
 
 ## 0.19.x → 0.20.0
 
