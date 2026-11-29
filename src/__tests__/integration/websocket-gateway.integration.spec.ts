@@ -29,6 +29,7 @@ import { NestLensModule } from '../../nestlens.module';
 import { ExceptionEntry, LogEntry, WebSocketEntry } from '../../types';
 import { NestLensLogger } from '../../watchers/log.watcher';
 import { WatcherStatusService } from '../../watchers/watcher-status.service';
+import { nestMajor } from '../support/nest-major';
 
 @WebSocketGateway()
 class ChatGateway {
@@ -72,16 +73,29 @@ const boot = async (adapter: Adapter, withNestLens: boolean): Promise<INestAppli
   return app;
 };
 
-/** One client, which sends an event and collects what comes back for a moment. */
+/** One client, which sends an event and collects what comes back. */
 interface Client {
-  /** Sends and resolves with every message received in the next 300ms, ack included. */
-  send(event: string, data: unknown): Promise<unknown[]>;
+  /**
+   * Sends and resolves with what was received, ack included, once `expected`
+   * messages have arrived. With none expected there is nothing to wait on, so
+   * it waits a moment for one that should not come.
+   */
+  send(event: string, data: unknown, expected: number): Promise<unknown[]>;
   close(): void;
 }
 
+const received = async (messages: unknown[], expected: number): Promise<void> => {
+  if (expected === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return;
+  }
+  await vi.waitFor(() => expect(messages.length).toBeGreaterThanOrEqual(expected), {
+    timeout: 10_000,
+  });
+};
+
 const connect = async (app: INestApplication, adapter: Adapter): Promise<Client> => {
   const url = await app.getUrl();
-  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 300));
 
   if (adapter === 'socket.io') {
     const socket: Socket = io(url, { transports: ['websocket'], forceNew: true });
@@ -91,16 +105,16 @@ const connect = async (app: INestApplication, adapter: Adapter): Promise<Client>
     });
 
     return {
-      send: async (event, data) => {
-        const received: unknown[] = [];
+      send: async (event, data, expected) => {
+        const messages: unknown[] = [];
         const listener = (name: string, payload: unknown): void => {
-          received.push({ event: name, data: payload });
+          messages.push({ event: name, data: payload });
         };
         socket.onAny(listener);
-        socket.emit(event, data, (ack: unknown) => received.push({ ack }));
-        await settle();
+        socket.emit(event, data, (ack: unknown) => messages.push({ ack }));
+        await received(messages, expected);
         socket.offAny(listener);
-        return received;
+        return messages;
       },
       close: () => socket.close(),
     };
@@ -113,16 +127,16 @@ const connect = async (app: INestApplication, adapter: Adapter): Promise<Client>
   });
 
   return {
-    send: async (event, data) => {
-      const received: unknown[] = [];
+    send: async (event, data, expected) => {
+      const messages: unknown[] = [];
       const listener = (raw: WebSocket.RawData): void => {
-        received.push(JSON.parse(raw.toString()));
+        messages.push(JSON.parse(raw.toString()));
       };
       socket.on('message', listener);
       socket.send(JSON.stringify({ event, data }));
-      await settle();
+      await received(messages, expected);
       socket.off('message', listener);
-      return received;
+      return messages;
     },
     close: () => socket.close(),
   };
@@ -157,10 +171,11 @@ describe.each(['socket.io', 'ws'] as Adapter[])('a gateway on the %s adapter', (
     ['shout', { text: 'hi' }],
   ])('answers %s as it does without NestLens, and records it', async (event, data) => {
     const without = await start(false);
-    const expected = await without.client.send(event, data);
+    // The ack on Socket.IO, the answer on `ws`: one message either way.
+    const expected = await without.client.send(event, data, 1);
     const { app, client } = await start();
 
-    expect(await client.send(event, data)).toEqual(expected);
+    expect(await client.send(event, data, 1)).toEqual(expected);
 
     const [message] = await vi.waitFor(async () => {
       const found = await entries<WebSocketEntry>(app, 'websocket');
@@ -190,7 +205,7 @@ describe.each(['socket.io', 'ws'] as Adapter[])('a gateway on the %s adapter', (
   it('attributes what the handler did to the message', async () => {
     const { app, client } = await start();
 
-    await client.send('echo', { text: 'correlated' });
+    await client.send('echo', { text: 'correlated' }, 1);
 
     const [message] = await vi.waitFor(async () => {
       const found = await entries<WebSocketEntry>(app, 'websocket');
@@ -207,15 +222,16 @@ describe.each(['socket.io', 'ws'] as Adapter[])('a gateway on the %s adapter', (
   it.each(['explode', 'crash'])(
     'answers %s as it does without NestLens, and records the exception',
     async (event) => {
-      const without = await start(false);
-      const expected = await without.client.send(event, { text: 'x' });
-      const { app, client } = await start();
-
-      expect(await client.send(event, { text: 'x' })).toEqual(expected);
       // Socket.IO always hears an answer. Nest's filter before 12 answered a
       // native `ws` client through the EventEmitter's local `emit`, so it heard
       // nothing — with NestLens or without it, which is what is compared.
-      if (adapter === 'socket.io') expect(expected).not.toEqual([]);
+      const heard = adapter === 'socket.io' || nestMajor >= 12 ? 1 : 0;
+      const without = await start(false);
+      const expected = await without.client.send(event, { text: 'x' }, heard);
+      const { app, client } = await start();
+
+      expect(await client.send(event, { text: 'x' }, heard)).toEqual(expected);
+      expect(expected).toHaveLength(heard);
 
       const [message] = await vi.waitFor(async () => {
         const found = await entries<WebSocketEntry>(app, 'websocket');
