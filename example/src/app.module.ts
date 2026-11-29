@@ -20,6 +20,7 @@ import { MailModule } from './mail/mail.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
 import { PostsModule } from './posts/posts.module';
+import { PricingModule } from './pricing/pricing.module';
 import { ProductsModule } from './products/products.module';
 import { PubSubModule } from './pub-sub/pub-sub.module';
 import { RedisFeaturesModule } from './redis/redis-features.module';
@@ -37,7 +38,8 @@ const REDIS_URL = redisUrl();
 /**
  * Every watcher on. Each one records through the integration its documentation
  * describes — TypeORM, the cache manager, the event emitter, `HttpService`,
- * `@nestjs/schedule`, nodemailer, CQRS, BullMQ, ioredis — and the hosts that
+ * `@nestjs/schedule`, nodemailer, CQRS, BullMQ, ioredis, a TCP microservice and
+ * a Socket.IO gateway — and the hosts that
  * need handing over are provided under NestLens's tokens in the module that
  * owns them. Job and Redis need `REDIS_URL`; without it they stay `waiting`.
  */
@@ -63,6 +65,8 @@ const nestLensModule = NestLensModule.forRoot({
     dump: true,
     command: true,
     view: true,
+    message: true,
+    websocket: true,
     graphql: {
       enabled: true,
       captureVariables: true,
@@ -103,6 +107,7 @@ const nestLensModule = NestLensModule.forRoot({
     ProductsModule,
     OrdersModule,
     WarehouseModule,
+    PricingModule,
     ReportsModule,
     MaintenanceModule,
     StatusModule,

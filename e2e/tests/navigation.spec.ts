@@ -27,6 +27,8 @@ test.describe('Navigation', () => {
     { name: 'Redis', path: '/redis' },
     { name: 'Model', path: '/model' },
     { name: 'Dumps', path: '/dumps' },
+    { name: 'Messages', path: '/messages' },
+    { name: 'WebSockets', path: '/websockets' },
   ];
 
   for (const { name, path } of entryTypes) {

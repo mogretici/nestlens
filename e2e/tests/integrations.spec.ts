@@ -9,7 +9,8 @@ import { test, expect, type APIRequestContext, type Locator, type Page } from '@
  * 0.20.0 the sidebar marked those tabs `waiting` while they showed data. Now
  * each watcher records through what its documentation tells a user to wire —
  * TypeORM, cache-manager, EventEmitter2, HttpService, @nestjs/schedule,
- * nodemailer, CQRS, BullMQ, ioredis — and this checks both halves: the API
+ * nodemailer, CQRS, BullMQ, ioredis, a TCP microservice, a Socket.IO
+ * gateway — and this checks both halves: the API
  * says the watcher is recording, and its tab holds rows from
  * `test-requests.sh` (run by the global setup).
  *
@@ -40,6 +41,8 @@ const IN_PROCESS: readonly (readonly [type: string, route: string])[] = [
   ['command', 'commands'],
   ['view', 'views'],
   ['graphql', 'graphql'],
+  ['message', 'messages'],
+  ['websocket', 'websockets'],
 ];
 
 /**

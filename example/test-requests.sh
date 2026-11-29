@@ -5,14 +5,16 @@
 # Drives the example's real endpoints, so every entry it produces is recorded by
 # the watcher a user's application would have: TypeORM queries, cache-manager
 # hits, EventEmitter2 events, HttpService calls, nodemailer mail, CQRS
-# commands, the gate, batch, dump, view and notification services, and
-# @nestjs/schedule tasks. Nothing here writes an entry itself.
+# commands, the gate, batch, dump, view and notification services,
+# @nestjs/schedule tasks, the TCP pricing microservice and the Socket.IO stock
+# gateway. Nothing here writes an entry itself.
 #
 # Jobs (BullMQ) and Redis commands need Redis: start the app with REDIS_URL set
 # and they are filled too; without it they are skipped, and the summary says so.
 #
 # Usage: ./test-requests.sh [base URL] [NestLens mount path]
-# Needs curl and python3, and the example app running.
+# Needs curl, python3 and node (for the Socket.IO client the example installs),
+# and the example app running.
 
 set -u
 
@@ -218,6 +220,34 @@ gql '{"query":"{ syntax error }"}'
 echo "  queries, mutations, two N+1 shapes and four errors sent"
 
 # ==========================================
+# Microservice and gateway: TCP messages, Socket.IO events
+# ==========================================
+echo ""
+echo -e "${CYAN}[messaging] the pricing microservice and the stock gateway${NC}"
+req GET "/pricing/1?quantity=2"
+req GET "/pricing/3?quantity=5"
+req GET "/pricing/999"
+echo "  asked for two quotes and one for a product that does not exist (TCP, with an event each)"
+# The example's own socket.io-client, resolved from this script's directory.
+if (cd "$(dirname "$0")" && BASE_URL="$BASE_URL" node -e "
+const { io } = require('socket.io-client');
+const socket = io(process.env.BASE_URL + '/stock', { transports: ['websocket'], forceNew: true });
+const done = (code) => { socket.close(); process.exit(code); };
+socket.on('connect_error', () => done(1));
+socket.on('connect', async () => {
+  await socket.emitWithAck('stock.watch', { productId: 1 });
+  await socket.emitWithAck('stock.watch', { productId: 2 });
+  socket.once('exception', () => done(0));
+  socket.emit('stock.reserve', { productId: 1, quantity: 3 });
+});
+setTimeout(() => done(1), 5000);
+"); then
+  echo "  watched stock twice and was refused a reservation (Socket.IO)"
+else
+  echo "  the stock gateway did not answer: run npm install in example/ first"
+fi
+
+# ==========================================
 # Redis: jobs and commands, when the app has it
 # ==========================================
 echo ""
@@ -261,7 +291,7 @@ Summary:
     Cache:         {by_type.get('cache', 0):>4}    Redis:         {by_type.get('redis', 0):>4}    Model:         {by_type.get('model', 0):>4}
     HTTP Client:   {by_type.get('http-client', 0):>4}    Mail:          {by_type.get('mail', 0):>4}    Notification:  {by_type.get('notification', 0):>4}
     Event:         {by_type.get('event', 0):>4}    View:          {by_type.get('view', 0):>4}    Gate:          {by_type.get('gate', 0):>4}
-    Dump:          {by_type.get('dump', 0):>4}
+    Dump:          {by_type.get('dump', 0):>4}    Message:       {by_type.get('message', 0):>4}    WebSocket:     {by_type.get('websocket', 0):>4}
 ''')
 except Exception as e:
     print(f'Could not parse stats: {e}')
