@@ -58,11 +58,16 @@ interface EventEntry {
 ## Listeners
 
 `@nestjs/event-emitter` registers each `@OnEvent` method as an anonymous
-function that calls it, so the watcher names those from the decorator's
-metadata, `OrderListener.confirm`. A listener you register yourself is named
-by its function's name, and one without a name is `anonymous`. A handler
+function that calls it, and nothing on that function leads back to the method.
+The watcher names an event's anonymous listeners after its `@OnEvent`
+handlers — `OrderListener.confirm`, a handler a base class declares included —
+when there are exactly as many of each, which is when they are the same
+listeners. Where the counts differ, an anonymous listener of your own is among
+them, and every anonymous listener is left `anonymous` rather than risk
+calling yours a handler. A listener with a function name keeps it. A handler
 declared with a wildcard pattern (`order.*`) is not matched to the events it
-receives, and appears as `anonymous`.
+receives. Handlers are read again when an event's listener count changes, so a
+lazily loaded module's are found too.
 
 ## Duration
 

@@ -55,10 +55,18 @@ class SubscribersLoader implements OnApplicationBootstrap {
   onApplicationBootstrap(): void {
     for (const { instance } of this.discovery.getProviders()) {
       if (!instance || typeof instance !== 'object') continue;
-      const prototype = Object.getPrototypeOf(instance) as object;
-      for (const key of Object.getOwnPropertyNames(prototype)) {
-        const method = Object.getOwnPropertyDescriptor(prototype, key)?.value as unknown;
-        if (typeof method !== 'function' || key === 'constructor') continue;
+      const keys = new Set<string>();
+      for (
+        let prototype = Object.getPrototypeOf(instance) as object | null;
+        prototype && prototype !== Object.prototype;
+        prototype = Object.getPrototypeOf(prototype) as object | null
+      ) {
+        for (const key of Object.getOwnPropertyNames(prototype)) keys.add(key);
+      }
+      for (const key of keys) {
+        if (key === 'constructor') continue;
+        const method = (instance as Record<string, unknown>)[key];
+        if (typeof method !== 'function') continue;
         const listeners = Reflect.getMetadata(EVENT_LISTENER_METADATA, method) as
           { event: string }[] | undefined;
         for (const { event } of listeners ?? []) {
@@ -81,6 +89,15 @@ class OrderListener {
   notify(): void {}
 }
 
+/** A handler declared on a base class, as `MetadataScanner` finds it. */
+abstract class AuditedListener {
+  @OnEvent('order.shipped')
+  audit(): void {}
+}
+
+@Injectable()
+class ShippingListener extends AuditedListener {}
+
 @Injectable()
 class InventoryListener {
   @OnEvent('order.created')
@@ -94,6 +111,7 @@ class InventoryListener {
     SubscribersLoader,
     OrderListener,
     InventoryListener,
+    ShippingListener,
     { provide: NESTLENS_EVENT_EMITTER, useExisting: EventEmitter2 },
   ],
 })
@@ -133,7 +151,13 @@ describe('the listeners of an event', () => {
       emitter.emit('order.cancelled', {});
     });
 
-    expect(recorded).toEqual([['OrderListener.notify'], ['OrderListener.notify']]);
+    expect(recorded).toHaveLength(2);
+    expect(recorded.map((names) => [...names].sort())).toEqual(
+      expect.arrayContaining([
+        ['OrderListener.notify', 'ShippingListener.audit'],
+        ['OrderListener.notify'],
+      ]),
+    );
   });
 
   it('keep the name of a listener registered by hand', async () => {
@@ -147,5 +171,16 @@ describe('the listeners of an event', () => {
       'OrderListener.confirm',
       'audit',
     ]);
+  });
+
+  // An anonymous arrow of the application's own cannot be told from the
+  // handlers' arrows, and naming by position labelled it as one of them.
+  it('are left anonymous where they cannot be told apart', async () => {
+    const [listeners] = await listenersOf((emitter) => {
+      emitter.prependListener('order.created', () => undefined);
+      emitter.emit('order.created', {});
+    });
+
+    expect(listeners).toEqual(['anonymous', 'anonymous', 'anonymous']);
   });
 });

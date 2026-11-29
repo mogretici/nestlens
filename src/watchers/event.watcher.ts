@@ -193,19 +193,33 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     return { name, values, listeners: this.getListenerNames(name) };
   }
 
+  /**
+   * The emitter's listeners for an event, by name.
+   *
+   * `@nestjs/event-emitter` registers each `@OnEvent` method as an anonymous
+   * arrow, and nothing on the arrow leads back to the method. So the event's
+   * declared handlers name its anonymous listeners only when there are exactly
+   * as many of each — then they are the same listeners, in some order. When
+   * the counts differ, an arrow of the application's own is among them (or a
+   * handler is registered some other way), and any assignment could label it
+   * as a handler it is not: they are all left `anonymous`.
+   */
   private getListenerNames(eventName: string): string[] {
     const emitter = this.eventEmitter;
     if (!isEventEmitter(emitter)) return [];
 
     try {
-      const declared = [...(this.handlerNames().get(eventName) ?? [])];
+      const listeners = emitter.listeners(eventName);
+      const anonymous = listeners.filter(
+        (listener) => typeof listener === 'function' && !listener.name,
+      ).length;
+      const declared = this.handlersOf(eventName, listeners.length);
+      const named = anonymous > 0 && declared.length === anonymous ? [...declared] : [];
 
-      return emitter.listeners(eventName).map((listener: unknown) => {
+      return listeners.map((listener: unknown) => {
         if (typeof listener !== 'function') return 'unknown';
         if (listener.name) return listener.name;
-        // `@nestjs/event-emitter` registers each `@OnEvent` method as an
-        // anonymous arrow, so the method it calls is named from the metadata.
-        return declared.shift() ?? 'anonymous';
+        return named.shift() ?? 'anonymous';
       });
     } catch {
       return [];
@@ -214,12 +228,28 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
 
   /** Every `@OnEvent` handler, `Class.method`, by the event it listens to. */
   private handlerNamesByEvent?: Map<string, string[]>;
+  /** How many listeners each event had when its handlers were last read. */
+  private readonly listenerCountAtScan = new Map<string, number>();
+
+  /**
+   * An event's declared handlers, read again when its listener count has
+   * changed since — a provider of a lazily loaded module registers its
+   * handlers after the first emission.
+   */
+  private handlersOf(eventName: string, listenerCount: number): string[] {
+    if (this.listenerCountAtScan.get(eventName) !== listenerCount) {
+      this.handlerNamesByEvent = undefined;
+      this.listenerCountAtScan.set(eventName, listenerCount);
+    }
+    return this.handlerNames().get(eventName) ?? [];
+  }
 
   /**
    * Read from `@nestjs/event-emitter`'s `EVENT_LISTENER_METADATA` on each
-   * provider's methods — a list of `{ event }` from 2.0 on, one object before
-   * — once, at the first emission, when every handler has been registered.
-   * Event names given as a list are joined with `.`, as an emission's are.
+   * provider's methods — a list of `{ event }` from 2.0 on, one object before.
+   * Inherited methods count, as they do for `MetadataScanner`, which is what
+   * `@nestjs/event-emitter` registers handlers through. Event names given as a
+   * list are joined with `.`, as an emission's are.
    */
   private handlerNames(): Map<string, string[]> {
     if (this.handlerNamesByEvent) return this.handlerNamesByEvent;
@@ -229,15 +259,7 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       const instance = wrapper.instance as object | null | undefined;
       if (!instance || typeof instance !== 'object') continue;
 
-      const prototype = Object.getPrototypeOf(instance) as object | null;
-      if (!prototype || prototype === Object.prototype) continue;
-
-      for (const key of Object.getOwnPropertyNames(prototype)) {
-        if (key === 'constructor') continue;
-        // The descriptor, not `prototype[key]`: reading a getter runs it.
-        const method = Object.getOwnPropertyDescriptor(prototype, key)?.value as unknown;
-        if (typeof method !== 'function') continue;
-
+      for (const [key, method] of methodsOf(instance)) {
         const metadata = Reflect.getMetadata(EVENT_LISTENER_METADATA, method) as unknown;
         const listeners = Array.isArray(metadata) ? metadata : metadata ? [metadata] : [];
         for (const listener of listeners) {
@@ -273,3 +295,24 @@ export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     return capturePayload(values.length === 1 ? values[0] : values, 64 * 1024);
   }
 }
+
+/**
+ * An instance's methods, its own class's and every base class's, each name
+ * once and resolved to the most derived definition. Read through property
+ * descriptors, so no getter runs.
+ */
+const methodsOf = (instance: object): [string, (...args: unknown[]) => unknown][] => {
+  const found = new Map<string, (...args: unknown[]) => unknown>();
+  for (
+    let prototype = Object.getPrototypeOf(instance) as object | null;
+    prototype && prototype !== Object.prototype;
+    prototype = Object.getPrototypeOf(prototype) as object | null
+  ) {
+    for (const key of Object.getOwnPropertyNames(prototype)) {
+      if (key === 'constructor' || found.has(key)) continue;
+      const value = Object.getOwnPropertyDescriptor(prototype, key)?.value as unknown;
+      if (typeof value === 'function') found.set(key, value as (...args: unknown[]) => unknown);
+    }
+  }
+  return [...found];
+};
