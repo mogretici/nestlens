@@ -58,6 +58,37 @@ Prisma emits the event outside the request that ran the query, so on Prisma 6.14
 and later a `query` entry is not tied to its request. The model watcher's entries
 are.
 
+#### Failed queries
+
+The `query` event says nothing of how a statement ended. Measured on Prisma
+6.19.3 and 7.10.1: Prisma 7 sends no `query` event for a statement that fails,
+and Prisma 6.14 to 6.19 sends one like any other. What both send for a failed
+operation is an `error` log event naming the operation, which the watcher
+records as its own entry — once per failed operation, nothing to configure:
+
+```typescript
+{
+  type: 'query',
+  payload: {
+    query: 'user.create',                                        // the failed operation
+    duration: 0,                                                  // Prisma does not say
+    slow: false,
+    source: 'prisma',
+    error: 'Unique constraint failed on the fields: (`email`)',  // the message's last line
+  }
+}
+```
+
+The `error` is the last line of Prisma's message — the line that says what
+failed — at most 500 characters. Not the rest: the message prints the call
+site and the call itself, argument values included, above it. A validation
+error, which runs no SQL, is recorded the same way.
+
+The failure cannot be tied to the SQL: the `error` event names the operation,
+not the statement, and the `query` event carries no outcome. So on Prisma 6.14
+to 6.19 a failed statement also appears as its SQL, without the error, beside
+the failed operation; on Prisma 7 only the operation appears.
+
 ### Prisma 6.13 and earlier
 
 Nothing to set up: the watcher installs a `$use` middleware and records each

@@ -5,8 +5,9 @@
  * `PrismaClientValidationError` prints the call it rejected after its first
  * line, argument values included, so a rejected `user.create()` put the
  * user's password in the entry; and a message is free text of any length.
- * The entry now has the first line, at most 500 characters, and for Prisma
- * the error's code before it.
+ * The entry now has one line, at most 500 characters: the first for SQL
+ * drivers, and for Prisma the last — its first is the `Invalid ... invocation`
+ * header — with the error's code before it.
  *
  * Following AAA (Arrange-Act-Assert).
  */
@@ -51,10 +52,10 @@ const validationError = Object.assign(
 );
 
 describe('a failed query’s error', () => {
-  it('is the first line of a Prisma validation error, without the values below it', () => {
+  it('is the last line of a Prisma validation error, the one that says what failed', () => {
     const error = errorOf('prisma', validationError);
 
-    expect(error).toBe('Invalid `prisma.user.create()` invocation:');
+    expect(error).toBe('Argument `name` is missing.');
     expect(error).not.toContain('hunter2');
   });
 

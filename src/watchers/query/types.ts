@@ -77,7 +77,17 @@ export interface PrismaClient {
   $use?: PrismaUseFn;
 }
 
-export type PrismaOnFn = (event: 'query', callback: (event: PrismaQueryEvent) => void) => void;
+export type PrismaOnFn = {
+  (event: 'query', callback: (event: PrismaQueryEvent) => void): void;
+  (event: 'error', callback: (event: PrismaLogEvent) => void): void;
+};
+
+/** What a client's `error` log event carries: the failed operation, and its message. */
+export interface PrismaLogEvent {
+  message: string;
+  target: string;
+  timestamp?: Date;
+}
 
 export type PrismaUseFn = (middleware: PrismaMiddleware) => void;
 

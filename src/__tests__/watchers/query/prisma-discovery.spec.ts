@@ -148,16 +148,19 @@ describe('a Prisma client registered as a provider', () => {
  */
 const prismaSixClient = (logQueries: boolean) => {
   const listeners: Array<(event: unknown) => void> = [];
+  const errorListeners: Array<(event: unknown) => void> = [];
 
   return {
     client: {
       $on: (event: string, listener: (event: unknown) => void) => {
         if (event === 'query') listeners.push(listener);
+        if (event === 'error') errorListeners.push(listener);
       },
       $extends: () => ({}),
       _engineConfig: logQueries ? { logQueries: true } : {},
     },
     emit: (event: unknown) => listeners.forEach((listener) => listener(event)),
+    fail: (event: unknown) => errorListeners.forEach((listener) => listener(event)),
     count: () => listeners.length,
   };
 };
@@ -182,6 +185,38 @@ describe('a Prisma 6.14+ or 7 client, which has no $use', () => {
         source: 'prisma',
       }),
     ]);
+  });
+
+  // A failed operation: Prisma 7 emits no query event for it, Prisma 6.14+
+  // emits one like any other (measured on 7.10.1 and 6.19.3); both emit an
+  // `error` log event naming the operation, its message ending with what
+  // failed, and the call above that — argument values included.
+  it('records a failed operation from the error event, with only what failed', async () => {
+    const prisma = prismaSixClient(true);
+    const { recorded } = await build([prisma.client]);
+
+    prisma.fail({
+      message: [
+        '',
+        'Invalid `prisma.user.create()` invocation in',
+        '/app/src/users.service.ts:12:27',
+        '',
+        '→ 12 await prisma.user.create({ data: { email: "alice@example.com", password: "hunter2" } })',
+        '',
+        'Unique constraint failed on the fields: (`email`)',
+      ].join('\n'),
+      target: 'user.create',
+      timestamp: new Date(),
+    });
+
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        query: 'user.create',
+        source: 'prisma',
+        error: 'Unique constraint failed on the fields: (`email`)',
+      }),
+    ]);
+    expect(JSON.stringify(recorded)).not.toContain('hunter2');
   });
 
   it('is subscribed to once however many providers hold it', async () => {

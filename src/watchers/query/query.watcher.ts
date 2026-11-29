@@ -15,6 +15,7 @@ import {
   isPrismaClient,
   PrismaClient,
   PrismaMiddlewareParams,
+  PrismaLogEvent,
   PrismaQueryEvent,
   TypeORMDataSourceLike,
   TypeORMLoggerLike,
@@ -67,27 +68,30 @@ const messageOf = (error: unknown): string =>
 const MAX_ERROR_LENGTH = 500;
 
 /**
- * What a failed query's entry says went wrong: the first line of the error's
- * message, at most 500 characters (code points), and for Prisma its code first.
+ * What a failed query's entry says went wrong: one line of the error's
+ * message, at most 500 characters (code points) — the first, where every SQL
+ * driver says what failed, and for Prisma the last, after its code.
  *
- * Not the whole message. Prisma's `PrismaClientValidationError` prints the
- * call it rejected, argument values included — a password in a `create()`
- * among them — after its first line, and a driver's message is free text of
- * any length. The first line is where every driver says what failed. It can
- * still quote a value (MySQL's `Duplicate entry '<value>' for key`), as the
- * query's `parameters` record them, unmasked.
+ * Not the whole message. A Prisma message prints the call it rejected,
+ * argument values included — a password in a `create()` among them — between
+ * its `Invalid \`prisma.user.create()\` invocation` header and the line that
+ * says what failed, and a driver's message is free text of any length. The
+ * line kept can still quote a value (MySQL's `Duplicate entry '<value>' for
+ * key`), as the query's `parameters` record them, unmasked.
  */
 const errorSummary = (error: unknown, source: string | undefined): string => {
-  const firstLine =
-    messageOf(error ?? 'The query failed')
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line !== '') ?? 'The query failed';
+  const lines = messageOf(error ?? 'The query failed')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  // A Prisma message opens with `Invalid \`prisma.user.create()\` invocation`,
+  // then the call site and the call itself — its argument values — and ends
+  // with what failed. That last line is the one that says something, and
+  // the only one free of the arguments.
+  const line = (source === 'prisma' ? lines[lines.length - 1] : lines[0]) ?? 'The query failed';
   const code = (error as { code?: unknown } | null | undefined)?.code;
   const summary =
-    source === 'prisma' && typeof code === 'string' && code !== ''
-      ? `${code}: ${firstLine}`
-      : firstLine;
+    source === 'prisma' && typeof code === 'string' && code !== '' ? `${code}: ${line}` : line;
 
   // Cut on code points: a UTF-16 cut can split a surrogate pair and leave half
   // an emoji or CJK extension character at the end.
@@ -595,6 +599,24 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
         duration: Number(event.duration) || 0,
         source: 'prisma',
         success: true,
+      });
+    });
+
+    // A failed operation. The `query` event carries no outcome — Prisma 7
+    // emits none for a statement that fails, 6.14+ one like any other — so
+    // the failure is read from the `error` log event, which every client with
+    // a log emitter sends for each failed operation, naming it in `target`
+    // (measured on 6.19.3 and 7.10.1; Prisma's own listener is already on
+    // it, so adding one changes nothing). It cannot be tied to the SQL the
+    // operation ran, so it is its own entry, under the operation's name.
+    client.$on?.('error', (event: PrismaLogEvent) => {
+      if (!event || typeof event.target !== 'string') return;
+      record({
+        query: event.target,
+        duration: 0,
+        source: 'prisma',
+        success: false,
+        error: new Error(String(event.message ?? '')),
       });
     });
   }
