@@ -364,6 +364,8 @@ Before enabling in production, verify:
 - [ ] Sensitive paths filtered
 - [ ] Audit logging enabled
 - [ ] Rate limiting configured
+- [ ] [Request replay](../dashboard/request-replay.md) left off, or `'production'` in
+      `replay.allowedEnvironments` only on purpose
 - [ ] HTTPS enforced
 - [ ] Access logged to security system
 - [ ] Auto-disable mechanism in place

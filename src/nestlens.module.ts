@@ -40,9 +40,11 @@ import {
   NestLensStreamController,
   NESTLENS_SERVER_CONFIG,
   SpaRouteRegistrar,
+  ReplayController,
   TagController,
   WatcherStatusController,
 } from './api';
+import { ReplayService } from './core/replay/replay.service';
 import {
   RequestWatcher,
   QueryWatcher,
@@ -110,6 +112,9 @@ class NestLensCoreModule {
       // Shared by the query watcher, which counts, and the request watcher,
       // which records what was found.
       NPlusOneDetector,
+      // Here, in the application, so a dashboard on a listener of its own
+      // borrows the one that replays into the application's server.
+      ReplayService,
       // Here rather than beside the watchers: the ones that attach during
       // bootstrap live in modules of their own, and hold its startup report.
       { provide: WATCHER_STATUS_SOURCES, useValue: WATCHER_STATUS_REGISTRY },
@@ -126,6 +131,7 @@ class NestLensCoreModule {
       | typeof PruningService
       | typeof WatcherStatusService
       | typeof NPlusOneDetector
+      | typeof ReplayService
       | typeof GraphQLWatcher
     )[] = [
       NESTLENS_CONFIG,
@@ -137,6 +143,7 @@ class NestLensCoreModule {
       PruningService,
       WatcherStatusService,
       NPlusOneDetector,
+      ReplayService,
     ];
 
     // Add GraphQL Watcher to core module (global) so it's accessible from other modules
@@ -368,6 +375,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
           NestLensApiController,
           TagController,
           WatcherStatusController,
+          ReplayController,
           NestLensStreamController,
           DashboardController,
         ];
@@ -497,6 +505,7 @@ export class NestLensModule implements NestModule, OnModuleInit {
       [NestLensApiController, withPrefix(`${NESTLENS_API_PREFIX}/api`)],
       [TagController, withPrefix(`${NESTLENS_API_PREFIX}/api/tags`)],
       [WatcherStatusController, withPrefix(`${NESTLENS_API_PREFIX}/api/watchers`)],
+      [ReplayController, withPrefix(`${NESTLENS_API_PREFIX}/api/replay`)],
       [NestLensStreamController, withPrefix(`${NESTLENS_API_PREFIX}/stream`)],
     ];
 

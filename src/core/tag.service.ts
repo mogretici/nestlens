@@ -4,6 +4,9 @@ import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { MAX_TAGS_PER_ENTRY, boundTag, normalizeTag } from './storage/tag-normalization';
 import { N_PLUS_ONE_TAG } from './n-plus-one-tag';
 
+/** The tag on a request sent by request replay rather than by a client. */
+export const REPLAY_TAG = 'REPLAY';
+
 /**
  * Service for managing tags and auto-tagging entries
  */
@@ -140,6 +143,11 @@ export class TagService {
     // A statement the query watcher found run over and over
     if (payload.nPlusOne && payload.nPlusOne.length > 0) {
       tags.push(N_PLUS_ONE_TAG);
+    }
+
+    // Sent again from the dashboard by request replay, not by a client.
+    if (typeof payload.replayOf === 'number') {
+      tags.push(REPLAY_TAG);
     }
 
     // Custom tags from payload

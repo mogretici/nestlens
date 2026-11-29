@@ -1,7 +1,7 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { performance } from 'node:perf_hooks';
 import { currentRequestId } from '../core/request-context';
-import { isUnrecorded } from '../core/unrecorded-calls';
+import { isUnrecorded, isUnrecordedRequest } from '../core/unrecorded-calls';
 import { BoundedBody, HeaderMap } from './http-client-body';
 
 /** One outgoing call, as the channels described it. */
@@ -56,6 +56,7 @@ interface UndiciResponse {
 
 /** The parts of `http.ClientRequest` and `http.IncomingMessage` this reads. */
 interface NodeRequest {
+  agent?: unknown;
   method?: string;
   protocol?: string;
   host?: string;
@@ -263,6 +264,7 @@ export const subscribeToOutgoingCalls = (
       finish(request, error),
     ),
     'http.client.request.start': guarded<{ request: NodeRequest }>(({ request }) => {
+      if (isUnrecordedRequest(request)) return;
       begin(
         request,
         (request.method ?? 'GET').toUpperCase(),

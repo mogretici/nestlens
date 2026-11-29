@@ -104,6 +104,7 @@ const sidebars: SidebarsConfig = {
         'dashboard/filtering',
         'dashboard/keyboard-shortcuts',
         'dashboard/live-tail',
+        'dashboard/request-replay',
       ],
     },
     {

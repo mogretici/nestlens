@@ -18,3 +18,26 @@ export const withoutRecording = <T>(work: () => T): T => storage.run(true, work)
 
 /** Whether the code running now is inside `withoutRecording`. */
 export const isUnrecorded = (): boolean => storage.getStore() === true;
+
+/**
+ * Agents whose requests are NestLens's own, kept out of the HTTP client tab.
+ *
+ * A replay is an `http.request` into the application, made through an agent of
+ * its own. The async scope above cannot mark it: the application handles the
+ * replayed request in the same async context the call was made in, so its own
+ * outgoing calls would go unrecorded as well. The agent marks the one call and
+ * nothing it causes.
+ */
+const unrecordedAgents = new WeakSet<object>();
+
+/** Marks every request made through `agent` as NestLens's own. */
+export const unrecordedAgent = <T extends object>(agent: T): T => {
+  unrecordedAgents.add(agent);
+  return agent;
+};
+
+/** Whether a `node:http` request was made through an agent `unrecordedAgent` marked. */
+export const isUnrecordedRequest = (request: { agent?: unknown }): boolean =>
+  typeof request.agent === 'object' &&
+  request.agent !== null &&
+  unrecordedAgents.has(request.agent);

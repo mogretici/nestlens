@@ -59,6 +59,7 @@ it('checks every controller it should', () => {
   expect(CONTROLLERS.map(([name]) => name).sort()).toEqual([
     'DashboardController',
     'NestLensApiController',
+    'ReplayController',
     'TagController',
     'WatcherStatusController',
   ]);

@@ -620,6 +620,39 @@ export interface SecurityConfig {
 }
 
 /**
+ * Sending a recorded request through the application again, from the
+ * dashboard's request page or the `replay_request` tool.
+ *
+ * Off unless `enabled` is `true`. A replay runs the application's code a second
+ * time, with every side effect that has — a charge, an email, a deleted row —
+ * so it is a decision somebody writes down, not a default. It never reaches
+ * anything but this application: the request is handed to the application's
+ * own HTTP server in process, with no host, port or URL taken from the caller.
+ * See the security model on the docs' request replay page.
+ */
+export interface ReplayConfig {
+  /** Default: false. */
+  enabled?: boolean;
+
+  /**
+   * The environments a replay may run in, read from the variable
+   * `authorization.environmentVariable` names (`NODE_ENV` by default).
+   *
+   * Default: `['development', 'local', 'test']`, so a dashboard that is allowed
+   * in production still cannot replay there until `'production'` is listed.
+   * `null` allows every environment.
+   */
+  allowedEnvironments?: string[] | null;
+
+  /**
+   * How long a replay waits for the application's answer, in milliseconds.
+   * Default: 30000, at most 120000. A replay that gives up only stops waiting:
+   * the application's handler carries on.
+   */
+  timeoutMs?: number;
+}
+
+/**
  * Rate limiting configuration for API endpoints
  */
 export interface RateLimitConfig {
@@ -726,6 +759,12 @@ export interface NestLensConfig {
    */
   alerting?: AlertingConfig;
 
+  /**
+   * Replaying a recorded request from the dashboard. Off by default, and off in
+   * production until named there. See {@link ReplayConfig}.
+   */
+  replay?: ReplayConfig;
+
   // Entry Filtering
   /**
    * Filter function to determine if an entry should be collected.
@@ -777,6 +816,7 @@ export const DEFAULT_CONFIG: Required<
     | 'alerting'
     | 'server'
     | 'sampling'
+    | 'replay'
   >
 > & {
   authorization: AuthorizationConfig;

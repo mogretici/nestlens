@@ -105,6 +105,7 @@ interface RequestEntry {
     };
     session?: Record<string, unknown>;
     tags?: string[];              // Custom tags
+    replayOf?: number;            // Entry it replays, when sent by request replay
   };
 }
 ```
@@ -193,6 +194,8 @@ In the NestLens dashboard, request entries appear in the Requests tab showing:
 - Request/response inspection
 - User information
 - Correlated queries, logs, and exceptions
+- A **Replay** button, when [request replay](../dashboard/request-replay.md) is
+  switched on: edit the request and send it through the application again
 
 ### Filters Available
 

@@ -17,6 +17,15 @@ describe('the startup summary', () => {
     expect(startupSummary({})).toContain('recording everything');
   });
 
+  it('says request replay is on, which runs application code from the dashboard', () => {
+    expect(startupSummary({ replay: { enabled: true } })).toContain('request replay on');
+  });
+
+  it('says nothing about replay while it is off', () => {
+    expect(startupSummary({})).not.toContain('replay');
+    expect(startupSummary({ replay: { enabled: false } })).not.toContain('replay');
+  });
+
   it('says what a rate of zero really keeps', () => {
     const line = startupSummary({ sampling: { rate: 0, always: ['exception', 'graphql'] } });
 

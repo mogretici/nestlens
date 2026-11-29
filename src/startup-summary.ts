@@ -21,6 +21,7 @@ export const startupSummary = (config: NestLensConfig): string => {
     storage(config),
     pruning(config),
     alerting(config),
+    replay(config),
     where(config),
   ];
 
@@ -93,6 +94,10 @@ const alerting = (config: NestLensConfig): string => {
 
   return `${webhooks} alerting webhook${webhooks === 1 ? '' : 's'}`;
 };
+
+/** Said because a replay runs the application's code from the dashboard. */
+const replay = (config: NestLensConfig): string =>
+  config.replay?.enabled === true ? 'request replay on' : '';
 
 const where = (config: NestLensConfig): string => {
   const path = toBaseHref(config.path) || '/';

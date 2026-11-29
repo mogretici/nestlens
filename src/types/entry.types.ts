@@ -111,6 +111,11 @@ export interface RequestEntry extends BaseEntry {
      * any. Absent otherwise. Each run of them is tagged `N+1`.
      */
     nPlusOne?: NPlusOneFinding[];
+    /**
+     * The id of the entry this request replays, when it was sent by request
+     * replay. Absent otherwise. Such a request is tagged `REPLAY`.
+     */
+    replayOf?: number;
   };
 }
 

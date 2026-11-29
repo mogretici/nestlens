@@ -67,6 +67,10 @@ draws:
   dashboard bundle and the entry store
 - the dashboard or its API being reachable in an environment where the
   configuration says it should not be
+- [request replay](https://nestlens-docs.vercel.app/docs/dashboard/request-replay)
+  sending a request anywhere but into the application itself, running where
+  `replay` does not allow it, being triggered by a page on another site, or
+  sending a masked value as if it were the real one
 
 **Out of scope** — working as documented:
 

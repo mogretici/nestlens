@@ -95,6 +95,27 @@ POST of `{ password }` was stored as the string `'{"password":"…"}'`, past
 that arrives as a string is now read into its fields and masked; other text is
 kept as it came. Entries already stored are not rewritten.
 
+### Request replay, off unless you switch it on
+
+A recorded request's page can send it through the application again, edited:
+[Request Replay](../dashboard/request-replay.md). Nothing changes until you
+write `replay: { enabled: true }`, and even then it refuses to run in
+production until `replay.allowedEnvironments` names it.
+
+What you will see once it is on:
+
+- `request replay on` in the startup line, and a **Replay** button on request
+  pages.
+- Replayed requests in the Requests tab, tagged `REPLAY`, with
+  `payload.replayOf` set to the entry each was sent from.
+- `GET …/api/replay/status` and `POST …/api/replay`, and the
+  `get_replay_status` and `replay_request` tools; `nestlens-mcp` lists
+  `replay_request` disabled unless started with `--allow-write`.
+
+A replay is handed to the application's HTTP server in process, so it never
+leaves the process and needs a plain HTTP server; an application serving
+HTTPS or HTTP/2 itself answers `503 ERR_REPLAY_UNAVAILABLE`.
+
 ## 0.20.x → 0.20.3
 
 Nothing to edit. A masking term reaches a field NestLens defines for an entry
