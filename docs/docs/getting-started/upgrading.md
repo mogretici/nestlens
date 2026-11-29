@@ -29,6 +29,65 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.21.0 → 0.21.1
+
+1. **Query parameters are no longer recorded outside `development`, `local`
+   and `test`.** If you read them on staging or production, set
+   `watchers.query.captureParameters: true` there.
+2. Where they are recorded, a parameter bound to a column a masking term covers
+   reads `***REDACTED***`. A query plan of a statement with such a value is
+   refused on MySQL, MariaDB and SQLite, as for any masked parameter.
+3. A command entry has no `metadata` with `capturePayload: false` or
+   `maxPayloadSize: 0`.
+4. On Redis, check the eviction policy NestLens now warns about at startup.
+
+### Query parameters are recorded only where plans may be asked for
+
+The values a statement ran with — an email in a lookup, a password hash in an
+`INSERT` — were stored as they were sent, in every environment, and no masking
+term could reach them because parameters have no names. They are now recorded
+by default only in `development`, `local` and `test`, read from
+`authorization.environmentVariable` as query plans are; the statement itself is
+recorded everywhere, with its placeholders. A MongoDB command's document,
+which holds its values, follows the same setting. This is the default of
+OpenTelemetry's database conventions, where parameter values are opt-in.
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: { captureParameters: true }, // record them in this environment too
+  },
+});
+```
+
+Where they are recorded, a value bound to a column that a body or query masking
+term covers is masked: with the built-in terms a `password` or `token` column,
+and whatever `security.dataMasking.sensitiveParams` adds. Without parameters, a
+plan of a statement with placeholders on MySQL, MariaDB or SQLite is refused
+with `missing-parameters`; Postgres 12 and later plan it generically. See
+[Query Watcher: parameters](../watchers/query.md#parameters).
+
+### A command's metadata follows its payload
+
+`timestamp`, `userId`, `correlationId` and `version` are read out of the
+message, so they are now recorded only when the message is: not with
+`capturePayload: false`, and not with `maxPayloadSize: 0`. They were stored
+either way, which put the user a command named on every entry of a deployment
+that had turned the payload off.
+
+### Redis: evicted entries, and the eviction policy
+
+Under `maxmemory-policy allkeys-lru` (or any `allkeys-*`) a full instance
+evicts NestLens's entries, and each eviction left the entry's id counted for
+good: `/api/stats` and the badges climbed past `maxEntries` and never came
+back. 0.21.1 takes such an id out of every index the next time the ceiling or
+pruning reaches it, so existing ones go as the store turns over — no action
+needed — and warns at startup when the server evicts keys without an expiry.
+If you see the warning, give NestLens an instance with `noeviction` or a
+`volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
+database number of its own does not help, as memory is the instance's. See
+[Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
+
 ## 0.20.3 → 0.21.0
 
 Most applications need nothing. Check these, in this order:
