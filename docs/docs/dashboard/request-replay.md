@@ -45,6 +45,9 @@ NestLensModule.forRoot({
 })
 ```
 
+Query plans are gated the same way, with `watchers.query.explain.allowedEnvironments`;
+they are on by default where they are allowed, and replay is not.
+
 Think twice before writing that. Everything [the production guide](../security/production-usage.md)
 says about who can reach the dashboard now applies to who can make your
 application do things, not only to who can read what it did.

@@ -21,6 +21,7 @@ export {
   RequestWatcherConfig,
   QueryWatcherConfig,
   QueryNPlusOneConfig,
+  QueryExplainConfig,
   ExceptionWatcherConfig,
   LogWatcherConfig,
   CacheWatcherConfig,

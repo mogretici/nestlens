@@ -178,10 +178,10 @@ describe('who may ask for a plan', () => {
     await request(app.getHttpServer()).get(`${API}/queries/${id}/explain`).expect(403);
   });
 
-  it('nobody in production, unless watchers.query.explain is true', async () => {
+  it('nobody in production, until production is one of its allowedEnvironments', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     app = await boot({
-      watchers: { request: true, query: true },
+      watchers: { request: true, query: { explain: true } },
       authorization: { allowedEnvironments: ['production'] },
     });
     const id = await firstSelect(app);
@@ -189,11 +189,13 @@ describe('who may ask for a plan', () => {
     const refused = await request(app.getHttpServer())
       .get(`${API}/queries/${id}/explain`)
       .expect(403);
-    expect(refused.body.error.message).toContain('watchers.query.explain: true');
+    expect(refused.body.error.message).toContain(
+      "Add 'production' to watchers.query.explain.allowedEnvironments",
+    );
     await app.close();
 
     app = await boot({
-      watchers: { request: true, query: { explain: true } },
+      watchers: { request: true, query: { explain: { allowedEnvironments: ['production'] } } },
       authorization: { allowedEnvironments: ['production'] },
     });
     const allowedId = await firstSelect(app);

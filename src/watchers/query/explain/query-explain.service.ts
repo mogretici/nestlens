@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataMaskerService } from '../../../core/data-masker.service';
 import { InternalLogger } from '../../../core/internal-logger';
-import { NESTLENS_CONFIG, NestLensConfig } from '../../../nestlens.config';
+import { NESTLENS_CONFIG, NestLensConfig, QueryExplainConfig } from '../../../nestlens.config';
+import { EnvironmentGate, environmentGate } from '../../../core/environment-gate';
 import { Entry } from '../../../types';
 import { resolveWatcherConfig } from '../../watcher-config';
 import { ExplainDialect, Placeholders, explainableStatement } from './explainable-statement';
@@ -238,12 +239,17 @@ interface PlanRequest {
  * not guessed at: Postgres 16 and later plan the statement without values
  * (`GENERIC_PLAN`), and every other database is refused with the reason.
  *
- * Off in production unless `watchers.query.explain` is `true`.
+ * Allowed in `development`, `local` and `test` unless
+ * `watchers.query.explain.allowedEnvironments` lists more — the gate request
+ * replay has, read from the same variable.
  */
 @Injectable()
 export class QueryExplainService {
   private readonly logger = new InternalLogger(QueryExplainService.name);
+  /** On, and allowed in the current environment. */
   readonly enabled: boolean;
+  private readonly switchedOn: boolean;
+  private readonly gate: EnvironmentGate;
   private readonly dataSources = new Map<string, ExplainDataSource>();
   private readonly prismaClients = new Set<ExplainPrismaClient>();
   private readonly maskReplacement: string;
@@ -253,7 +259,10 @@ export class QueryExplainService {
     @Optional() masker?: DataMaskerService,
   ) {
     const query = resolveWatcherConfig(config.watchers?.query);
-    this.enabled = query.enabled && (query.explain ?? process.env.NODE_ENV !== 'production');
+    const explain = resolveWatcherConfig<QueryExplainConfig>(query.explain);
+    this.gate = environmentGate(config, explain.allowedEnvironments);
+    this.switchedOn = query.enabled && explain.enabled;
+    this.enabled = this.switchedOn && this.gate.allowed;
     this.maskReplacement = masker?.getMaskReplacement() ?? '***REDACTED***';
   }
 
@@ -273,11 +282,13 @@ export class QueryExplainService {
 
   async explain(entry: Entry): Promise<ExplainResult> {
     if (!this.enabled) {
+      const { environment, variable } = this.gate;
       throw new ExplainError(
         'disabled',
-        process.env.NODE_ENV === 'production'
-          ? 'Query plans are off in production. Set watchers.query.explain: true to ask for them.'
-          : 'Query plans are off: watchers.query.explain is false.',
+        this.switchedOn
+          ? `Query plans are not allowed in the '${environment}' environment (${variable}). ` +
+              `Add '${environment}' to watchers.query.explain.allowedEnvironments to allow them there.`
+          : 'Query plans are off: watchers.query.explain is false, or the query watcher is off.',
       );
     }
     if (entry.type !== 'query') throw refused('not-a-query');

@@ -164,10 +164,26 @@ export interface QueryWatcherConfig {
   /**
    * Let the dashboard and the API ask the database for a recorded SELECT's
    * plan (`EXPLAIN`, never `EXPLAIN ANALYZE`), on the connection that ran it.
-   * Default: on, except when `NODE_ENV` is `production`, where it has to be
-   * switched on here.
+   * Default: on in `development`, `local` and `test`; `false` turns it off.
+   * Gated by environment as `replay` is — see {@link QueryExplainConfig}.
    */
-  explain?: boolean;
+  explain?: boolean | QueryExplainConfig;
+}
+
+/**
+ * Query plans, gated the way request replay is: on where the environment is
+ * allowed, and production is not allowed until it is listed.
+ */
+export interface QueryExplainConfig {
+  /** Default: true. */
+  enabled?: boolean;
+  /**
+   * The environments a plan may be asked for in, read from the variable
+   * `authorization.environmentVariable` names (`NODE_ENV` by default).
+   * Default: `['development', 'local', 'test']`. `null` allows every
+   * environment.
+   */
+  allowedEnvironments?: string[] | null;
 }
 
 export interface RequestWatcherConfig {

@@ -45,7 +45,8 @@ NestLensModule.forRoot({
 | `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
 | `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
 | `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
-| `explain` | boolean | `true`, `false` in production | [Query plans](#query-plans-explain) on request |
+| `explain` | boolean \| object | on in `development`, `local`, `test` | [Query plans](#query-plans-explain) on request; `false` turns it off |
+| `explain.allowedEnvironments` | string[] \| null | `['development', 'local', 'test']` | Where plans may be asked for, as `replay.allowedEnvironments`; `null` everywhere |
 
 ## Payload Structure
 
@@ -311,9 +312,22 @@ so what reaches it is narrow:
   and never with the connection's settings. The plan is not stored.
 - **Behind NestLensGuard**, like every other route, and logged
   (`Planned query entry 42 on postgres`).
-- **Off in production unless switched on.** Where `NODE_ENV` is `production`
-  the route answers `403` until `watchers.query.explain` is `true`; `false`
-  switches it off everywhere.
+- **Only where the environment allows it.** On in `development`, `local` and
+  `test`. Anywhere else — `production`, `staging` — the route answers `403`
+  naming the environment, until `watchers.query.explain.allowedEnvironments`
+  lists it. The environment is read from the variable
+  `authorization.environmentVariable` names (`NODE_ENV` by default), the gate
+  [request replay](../dashboard/request-replay.md#in-production) has: the
+  dashboard can be allowed in production while what it runs there is not.
+  `false` switches plans off everywhere; the startup line says
+  `query plans on` where they are on.
+
+  ```typescript
+  NestLensModule.forRoot({
+    authorization: { allowedEnvironments: ['production'], canAccess: isAdmin },
+    watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+  })
+  ```
 
 A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
 `several-statements`, `line-comment`, `executable-comment`,

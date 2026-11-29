@@ -87,22 +87,45 @@ afterEach(() => {
 
 describe('QueryExplainService', () => {
   describe('when it is on', () => {
-    it('is on outside production by default', () => {
-      vi.stubEnv('NODE_ENV', 'development');
+    it.each(['development', 'local', 'test'])('is on in %s by default', (environment) => {
+      vi.stubEnv('NODE_ENV', environment);
       expect(service({ query: true }).enabled).toBe(true);
     });
 
-    it('is off in production unless switched on', async () => {
-      vi.stubEnv('NODE_ENV', 'production');
-      const off = service({ query: true });
-      expect(off.enabled).toBe(false);
-      expect((await refusal(off.explain(entry({})))).kind).toBe('disabled');
+    it.each(['production', 'staging'])(
+      'is off in %s until that environment is listed, as replay is',
+      async (environment) => {
+        vi.stubEnv('NODE_ENV', environment);
+        const off = service({ query: true });
+        expect(off.enabled).toBe(false);
+        const error = await refusal(off.explain(entry({})));
+        expect(error.kind).toBe('disabled');
+        expect(error.message).toContain(
+          `Add '${environment}' to watchers.query.explain.allowedEnvironments`,
+        );
 
-      expect(service({ query: { explain: true } }).enabled).toBe(true);
+        // `true` switches it on where it is allowed; it does not add an environment.
+        expect(service({ query: { explain: true } }).enabled).toBe(false);
+        expect(
+          service({ query: { explain: { allowedEnvironments: [environment] } } }).enabled,
+        ).toBe(true);
+        expect(service({ query: { explain: { allowedEnvironments: null } } }).enabled).toBe(true);
+      },
+    );
+
+    it('reads the environment from authorization.environmentVariable', () => {
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv('APP_ENV', 'production');
+      const subject = new QueryExplainService(
+        { watchers: { query: true }, authorization: { environmentVariable: 'APP_ENV' } },
+        new DataMaskerService(),
+      );
+      expect(subject.enabled).toBe(false);
     });
 
     it('is off when switched off, and with the query watcher', () => {
       expect(service({ query: { explain: false } }).enabled).toBe(false);
+      expect(service({ query: { explain: { enabled: false } } }).enabled).toBe(false);
       expect(service({ query: false }).enabled).toBe(false);
     });
   });

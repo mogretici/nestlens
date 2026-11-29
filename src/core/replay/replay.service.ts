@@ -9,6 +9,7 @@ import { ErrorCode } from '../../api/constants/error-codes';
 import { isNestLensRequest } from '../../api/route-path';
 import { DataMaskerService } from '../data-masker.service';
 import { InternalLogger } from '../internal-logger';
+import { environmentGate } from '../environment-gate';
 import { STORAGE, StorageInterface } from '../storage/storage.interface';
 import { unrecordedAgent } from '../unrecorded-calls';
 import { REQUEST_ID_HEADER } from '../../watchers/request-id-header';
@@ -77,8 +78,6 @@ export interface ReplayResult {
 }
 
 const DOCS = 'https://nestlens-docs.vercel.app/docs/dashboard/request-replay';
-
-const DEFAULT_ENVIRONMENTS = ['development', 'local', 'test'];
 
 /** A host as the recorded request named it: a name or an address, and a port. */
 const HOST_HEADER = /^[A-Za-z0-9.-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/;
@@ -258,14 +257,12 @@ export class ReplayService {
       };
     }
 
-    const variable = this.config.authorization?.environmentVariable || 'NODE_ENV';
-    const environment = process.env[variable] || 'development';
-    const allowed =
-      settings.allowedEnvironments === undefined
-        ? DEFAULT_ENVIRONMENTS
-        : settings.allowedEnvironments;
+    const { allowed, environment, variable } = environmentGate(
+      this.config,
+      settings.allowedEnvironments,
+    );
 
-    if (allowed !== null && !allowed.includes(environment)) {
+    if (!allowed) {
       return {
         enabled: false,
         reason:

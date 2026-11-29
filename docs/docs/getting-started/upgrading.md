@@ -70,12 +70,13 @@ away as `GET queries/:id/explain` and the MCP tool `explain_query`; see
 [Query plans](../watchers/query.md#query-plans-explain). It sends `EXPLAIN`,
 never `EXPLAIN ANALYZE`, to the connection that ran the query.
 
-On by default except in production. Where `NODE_ENV` is `production` it
-answers `403` until you switch it on; `false` switches it off everywhere:
+On in `development`, `local` and `test`, and gated like request replay
+everywhere else: in `production` or `staging` it answers `403` until the
+environment is listed. `false` switches it off everywhere:
 
 ```typescript
 NestLensModule.forRoot({
-  watchers: { query: { explain: true } },
+  watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
 })
 ```
 
