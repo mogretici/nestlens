@@ -65,8 +65,9 @@ const decompress = (bytes: Buffer, encoding: string, limit: number): Buffer | un
   }
 };
 
+// `text/` only as the type; the rest anywhere, e.g. `application/vnd.api+json`.
 const TEXT_TYPES =
-  /^text\/|[/+](json|xml|javascript|graphql)\b|x-www-form-urlencoded|event-stream/i;
+  /(?:^text\/)|(?:[/+](?:json|xml|javascript|graphql)\b)|x-www-form-urlencoded|event-stream/i;
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
 /** The text of a body, or `undefined` when it is not text. */

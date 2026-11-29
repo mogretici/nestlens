@@ -28,14 +28,14 @@ import { DataMaskerService } from '../../core/data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
 
-const SECRET = 'SECRET-VALUE';
+const MARKER = 'MARKER-VALUE';
 
 @Controller('headers')
 class HeadersController {
   @Get()
   answer(@Res({ passthrough: true }) response: Response): { ok: true } {
-    response.setHeader('Set-Cookie', `session=${SECRET}; HttpOnly`);
-    response.setHeader('X-Tenant-Key', SECRET);
+    response.setHeader('Set-Cookie', `session=${MARKER}; HttpOnly`);
+    response.setHeader('X-Tenant-Key', MARKER);
     response.setHeader('X-Request-Count', '3');
     return { ok: true };
   }
@@ -69,9 +69,9 @@ describe('sensitiveHeaders, wherever headers are recorded', () => {
   it("masks a request's headers and its response's, by the configured and built-in terms", async () => {
     await request(app.getHttpServer())
       .get('/headers')
-      .set('Authorization', `Bearer ${SECRET}`)
-      .set('X-Tenant-Key', SECRET)
-      .set('X-CSRF-Token', SECRET)
+      .set('Authorization', `Bearer ${MARKER}`)
+      .set('X-Tenant-Key', MARKER)
+      .set('X-CSRF-Token', MARKER)
       .set('Accept-Language', 'tr-TR')
       .expect(200);
     await app.get(CollectorService).flush();
@@ -82,7 +82,7 @@ describe('sensitiveHeaders, wherever headers are recorded', () => {
       responseHeaders: Record<string, string>;
     };
 
-    expect(JSON.stringify(payload)).not.toContain(SECRET);
+    expect(JSON.stringify(payload)).not.toContain(MARKER);
     expect(payload.headers['accept-language']).toBe('tr-TR');
     expect(payload.responseHeaders['x-request-count']).toBe('3');
   });
@@ -90,26 +90,26 @@ describe('sensitiveHeaders, wherever headers are recorded', () => {
   it.each([
     [
       'http-client',
-      { requestHeaders: { 'x-tenant-key': SECRET }, responseHeaders: { 'set-cookie': SECRET } },
+      { requestHeaders: { 'x-tenant-key': MARKER }, responseHeaders: { 'set-cookie': MARKER } },
     ],
-    ['graphql', { headers: { 'x-tenant-key': SECRET, 'x-csrf-token': SECRET } }],
-    ['message', { context: { headers: { 'x-tenant-key': SECRET } } }],
+    ['graphql', { headers: { 'x-tenant-key': MARKER, 'x-csrf-token': MARKER } }],
+    ['message', { context: { headers: { 'x-tenant-key': MARKER } } }],
   ] as const)('masks the headers a %s entry records', (type, payload) => {
     const masked = new DataMaskerService({ sensitiveHeaders: ['x-tenant-key'] }).maskPayload(
       payload,
       ENTRY_PAYLOAD_SHAPES[type],
     );
 
-    expect(JSON.stringify(masked)).not.toContain(SECRET);
+    expect(JSON.stringify(masked)).not.toContain(MARKER);
   });
 
   it('does not reach a header name outside a header container', () => {
     const masked = new DataMaskerService({ sensitiveHeaders: ['cookie'] }).maskPayload(
-      { body: { cookie: 'chocolate chip' }, headers: { cookie: SECRET } },
+      { body: { cookie: 'chocolate chip' }, headers: { cookie: MARKER } },
       ENTRY_PAYLOAD_SHAPES.request,
     ) as { body: Record<string, string> };
 
     expect(masked.body.cookie).toBe('chocolate chip');
-    expect(JSON.stringify(masked)).not.toContain(SECRET);
+    expect(JSON.stringify(masked)).not.toContain(MARKER);
   });
 });
