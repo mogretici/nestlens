@@ -204,8 +204,9 @@ unambiguous:
   `connectionUri` and `dsn`.
 
 Where a watcher in the table above would record something you cannot store,
-turn it off, narrow it with `filter`, or add the field name to
-`sensitiveParams` if it has one.
+turn it off, narrow it with `filter`, or add the field's exact name to
+`sensitiveParams` — `query`, `message`, `key` — which masks the whole value:
+see [What a Term Is Compared With](#what-a-term-is-compared-with).
 
 The same applies to [alerting webhooks](../configuration/alerting): they are
 sent the entry **after** masking, so a redacted field is redacted there too —
@@ -288,6 +289,91 @@ goes as well. That is the safer direction for something recording production
 traffic; narrow the configured list if a particular field needs to stay
 readable.
 
+### What a Term Is Compared With
+
+The rule, in one line: **a term masks your application's fields by
+substring, and a field NestLens defines only when the term is its name.**
+
+Your application's fields — those of a body, a query string, headers, route
+parameters, a session, the signed-in user, a job's data and result, an event's
+payload, a cached value, a model's data and `where`, a command's payload, a log
+line's metadata, a gate's context, a view's locals, a notification's metadata,
+GraphQL variables, responses and error `extensions` — are matched as described
+above, at any depth: `password` masks `confirmPassword`.
+
+The fields NestLens defines to describe an entry — `statusCode`, `duration`,
+`method`, `path`, `url`, `name`, `status`, `type`, `level`, `message`,
+`query`, a cache entry's `key`, an exception's `code`, and the rest of what
+tags, stats, filters, grouping and alerting read — are masked only by a term
+that names them exactly, compared the same way (case, underscores and dashes
+ignored). So a word that happens to be inside one of them does not reach it,
+and a term you wrote to hide one still does:
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveParams: ['code'],   // to hide one-time passwords
+  },
+}
+
+// POST /auth/otp  { "phone": "+15550100", "code": "123456" }  ->  503
+{
+  statusCode: 503,                                       // `code` is in it, not its name: kept
+  body: { phone: '+15550100', code: '***REDACTED***' },  // yours: masked
+}
+
+// sensitiveParams: ['message', 'query', 'key']
+// a log line's message, a query's SQL and a cache key are masked whole
+```
+
+A structure NestLens builds — an exception's `request`, a GraphQL operation's
+`errors` — is masked whole by a term that is its name. A term its name only
+contains still hides what is inside it, apart from NestLens's own fields: under
+`error`, each GraphQL error keeps its `path` and `locations` and loses its
+`message` and `extensions`; under `req`, an exception's `request` keeps its
+`method` and `url` and loses its `body`.
+
+What an entry carries on your application's behalf is matched by name as any
+other field, its own name included:
+
+| Entry | Containers |
+| --- | --- |
+| Request | `query`, `params`, `headers`, `body`, `ip`, `userAgent`, `responseBody`, `responseHeaders`, `user`, `session` |
+| HTTP client | `requestHeaders`, `requestBody`, `responseHeaders`, `responseBody`, `error` |
+| GraphQL | `variables`, `responseData`, `ip`, `userAgent`, `headers`, `user`, and each error's `message` and `extensions` |
+| Query | `parameters`, `connection`, `error` |
+| Exception | the `body` of its `request` |
+| Log | `metadata` |
+| Cache | `value` |
+| Event | `payload` |
+| Job | `data`, `result`, `error` |
+| Schedule | `error` |
+| Mail | `to`, `cc`, `bcc`, `from`, `subject`, `text`, `html`, `error` |
+| Redis | `args`, `keyPattern`, `result`, `error` |
+| Model | `data`, `where`, `error` |
+| Notification | `recipient`, `title`, `message`, `metadata`, `error` |
+| View | `locals`, `error` |
+| Command | `payload`, `result`, `metadata`, `error` |
+| Gate | `userId`, `reason`, `context` |
+| Batch | `errors` |
+| Dump | `source`, `destination`, `error` |
+
+So a term such as `data` still masks a job's data whole, and
+`headers.authorization` and `body.password` are masked as before.
+
+Two rules apply to NestLens's fields all the same: a URL still has its query
+string and its credentials masked (`url`, `path`), and an object found where
+NestLens records a string is masked as data. A top-level key no entry type
+defines — one a custom integration passed to `collect()` — is treated as data.
+
+What NestLens writes inside a container follows the same rule: a failed
+request's `responseBody.name` (the exception's type) and the
+`{ _truncated, _size }` (or `_reason`) that stands in for a value too large or
+too deep to record are masked only by a term that names them; the failed
+request's `responseBody.error`, the exception's message, is matched as data.
+The same names in what your application sent are yours, and matched by
+substring as any other.
+
 ### Default Masked Body/Query Parameters
 
 A field is masked when its name contains any of these:
@@ -296,6 +382,7 @@ A field is masked when its name contains any of these:
 - `passwd`
 - `secret`
 - `token`
+- `authorization`
 - `api_key`
 - `apikey`
 - `api-key`
@@ -314,8 +401,11 @@ A field is masked when its name contains any of these:
 
 ### Default Masked User Fields
 
-When request user context is captured, a field of the user object is masked when
-its name contains any of these:
+`sensitiveUserFields` applies to the signed-in user as NestLens records it — a
+request's and a GraphQL operation's `user`, a gate check's `userId`, and the
+`userEmail`, `userName` and `userRoles` it puts in its `context` — at any depth, on top of the
+body and query terms. A field there is masked when its name contains any of
+these, or any term you add:
 
 - `password`
 - `passwordHash`
@@ -325,6 +415,26 @@ its name contains any of these:
 - `apiKey`
 - `api_key`
 - `secret`
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveUserFields: ['email', 'phone'],
+  },
+}
+
+// request.user, as recorded
+{ id: 7, name: 'Ada', email: '***REDACTED***' }
+```
+
+They apply to the user only: `sensitiveUserFields: ['phone']` leaves a `phone`
+in a request body alone; name it in `sensitiveParams` to mask it there.
+
+The `USER:<id>` tag on a request or an operation is made from the user's `id`
+**as stored**. A term that masks the id — `id` in `sensitiveParams` or
+`sensitiveUserFields` — therefore tags every signed-in request
+`USER:***REDACTED***`: the id is hidden from the tag as well, which is what
+the term asks for, and the tag no longer tells users apart.
 
 > **Note:** These defaults belong to the global `DataMaskerService`, which masks
 > every payload on its way to storage — model entities included. The Redis

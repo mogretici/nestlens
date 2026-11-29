@@ -170,6 +170,73 @@ describe('NestLensClient.manifest', () => {
 
     await expect(client.manifest()).rejects.toThrow(/format 2/);
   });
+
+  /**
+   * A NestLens from before `GET .../api/tools` (0.15.0) has no route there,
+   * and its dashboard wildcard answers with the SPA's index.html — measured
+   * against 0.14.2. That read as "NestLens answered 200 … not JSON", which
+   * sends the reader to check a URL that is right.
+   */
+  describe('a NestLens that predates the tool list', () => {
+    const TOOLS = 'http://localhost:3000/nestlens/__nestlens__/api/tools';
+    const html = (): Response =>
+      new Response('<!doctype html><html><body><div id="root"></div></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    const olderNestLens =
+      (tools: () => Response) =>
+      (url: string): Response =>
+        url === TOOLS ? tools() : json({ success: true, data: { total: 3 } });
+
+    it.each([
+      ['the dashboard page', html, 200],
+      ['a 404', () => json({ statusCode: 404, message: 'Cannot GET /x' }, 404), 404],
+    ])('says it must be upgraded when the tool list is %s', async (_name, tools, status) => {
+      const { client } = setup(olderNestLens(tools));
+
+      const failure = await client.manifest().catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(NestLensApiError);
+      expect((failure as NestLensApiError).status).toBe(status);
+      expect((failure as Error).message).toContain(TOOLS);
+      expect((failure as Error).message).toContain('0.15.0');
+      expect((failure as Error).message).toMatch(/upgrade/i);
+      expect((failure as Error).message).not.toMatch(/not JSON/);
+    });
+
+    it('asks the rest of the API, with the same headers, before saying so', async () => {
+      const { client, calls } = setup(olderNestLens(html));
+
+      await client.manifest().catch(() => undefined);
+
+      expect(calls.map((call) => call.url)).toEqual([
+        TOOLS,
+        'http://localhost:3000/nestlens/__nestlens__/api/stats',
+      ]);
+      expect(calls[1]?.init.headers).toMatchObject({ Authorization: 'Bearer secret' });
+    });
+
+    it('still points at the mount when nothing at that URL is NestLens', async () => {
+      // An application's own catch-all answers every path with its page.
+      const { client } = setup(html);
+
+      await expect(client.manifest()).rejects.toThrow(/dashboard mount/);
+    });
+
+    it('still reports a 404 as it was when nothing at that URL is NestLens', async () => {
+      const { client } = setup(() => json({ statusCode: 404, message: 'Cannot GET /x' }, 404));
+
+      await expect(client.manifest()).rejects.toThrow('Cannot GET /x');
+    });
+
+    it('still reports a refusal as it was', async () => {
+      const { client, calls } = setup(() => json({ message: 'Forbidden' }, 403));
+
+      await expect(client.manifest()).rejects.toThrow('Forbidden');
+      expect(calls).toHaveLength(1);
+    });
+  });
 });
 
 describe('NestLensClient.invoke', () => {

@@ -21,6 +21,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { CollectorService } from '../../core/collector.service';
+import { DataMaskerService } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
 import { NestLensConfig } from '../../nestlens.config';
 import { HttpClientWatcher } from '../../watchers/http-client.watcher';
 
@@ -168,5 +170,23 @@ describe('masking an HTTP client body', () => {
       // Truncated before it gets there, which is also not a leak.
       expect(leaked(recorded)).toBe(false);
     });
+  });
+});
+
+describe('the marker for a body nested too deep to record', () => {
+  it('keeps its reason under a term it only contains, which still masks the application’s own', async () => {
+    let deep: Record<string, unknown> = { reason: 'mine' };
+    for (let level = 0; level < 12; level += 1) deep = { level: deep };
+
+    const recorded = await record({}, { reason: 'mine', deep });
+    const masked = new DataMaskerService({ sensitiveParams: ['easo'] }).maskPayload(
+      recorded,
+      ENTRY_PAYLOAD_SHAPES['http-client'],
+    ) as { requestBody: { reason: string; deep: unknown } };
+
+    expect(masked.requestBody.reason).toBe('***REDACTED***');
+    expect(JSON.stringify(masked.requestBody.deep)).toContain(
+      '{"_truncated":true,"_reason":"max_depth_exceeded"}',
+    );
   });
 });

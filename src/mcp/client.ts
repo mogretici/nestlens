@@ -12,6 +12,9 @@ export const API_ROOT = '__nestlens__/api';
 /** The manifest format this client reads. Bumped with `NestLensToolManifest.version`. */
 export const SUPPORTED_MANIFEST_VERSION = 1;
 
+/** The first NestLens release that answers `GET .../api/tools`. */
+const TOOLS_SINCE_VERSION = '0.15.0';
+
 export interface NestLensClientOptions {
   /**
    * Where NestLens is mounted: the application's address plus the dashboard
@@ -288,6 +291,13 @@ const messageOf = (status: number, body: unknown): string => {
   return `NestLens answered ${status}`;
 };
 
+/** What an answer said: its status, and its body if that was JSON. */
+interface Answer {
+  readonly status: number;
+  readonly ok: boolean;
+  readonly parsed: unknown;
+}
+
 /**
  * A thin HTTP client for NestLens's API.
  *
@@ -312,7 +322,24 @@ export class NestLensClient {
 
   /** The tools the connected NestLens offers right now. */
   async manifest(): Promise<NestLensToolManifest> {
-    const body = await this.request('GET', '/tools');
+    const answer = await this.send('GET', '/tools');
+
+    // A NestLens from before the tool list has no route for it: the
+    // dashboard's wildcard answers with its page, or the application with a
+    // 404. Either reads as a wrong URL, so the rest of its API is asked first.
+    const missing = answer.status === 404 || (answer.ok && answer.parsed === undefined);
+    if (missing && (await this.answersAsNestLens())) {
+      throw new NestLensApiError(
+        answer.status,
+        `${this.root}/tools is not there: the NestLens at that address predates the tool list, ` +
+          `which arrived in nestlens ${TOOLS_SINCE_VERSION}. Upgrade the nestlens package in the ` +
+          `application to ${TOOLS_SINCE_VERSION} or later, preferably to this nestlens-mcp's own ` +
+          'version, and restart it.',
+        answer.parsed,
+      );
+    }
+
+    const body = this.unwrap(answer);
     const data = isRecord(body) ? body.data : undefined;
 
     if (!isRecord(data) || !Array.isArray(data.tools)) {
@@ -402,7 +429,46 @@ export class NestLensClient {
     return this.request(method, search ? `${path}?${search}` : path, hasBody ? body : undefined);
   }
 
+  /**
+   * Whether the address answers as a NestLens API does, on an endpoint every
+   * release with this API root has had.
+   */
+  private async answersAsNestLens(): Promise<boolean> {
+    try {
+      const answer = await this.send('GET', '/stats');
+      return answer.ok && isRecord(answer.parsed);
+    } catch {
+      return false;
+    }
+  }
+
   private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+    return this.unwrap(await this.send(method, path, body));
+  }
+
+  /** The body of a successful answer, or the error the answer amounts to. */
+  private unwrap(answer: Answer): unknown {
+    if (!answer.ok) {
+      throw new NestLensApiError(
+        answer.status,
+        messageOf(answer.status, answer.parsed),
+        answer.parsed,
+      );
+    }
+
+    if (answer.parsed === undefined) {
+      throw new NestLensApiError(
+        answer.status,
+        'NestLens answered with something that is not JSON. The URL may point at the application ' +
+          'rather than at the dashboard mount (for example http://localhost:3000/nestlens).',
+      );
+    }
+
+    return answer.parsed;
+  }
+
+  /** One request, read; refuses only what cannot be read at all (no answer, a redirect). */
+  private async send(method: string, path: string, body?: unknown): Promise<Answer> {
     const url = `${this.root}${path}`;
 
     let response: Response;
@@ -449,18 +515,6 @@ export class NestLensClient {
       parsed = undefined;
     }
 
-    if (!response.ok) {
-      throw new NestLensApiError(response.status, messageOf(response.status, parsed), parsed);
-    }
-
-    if (parsed === undefined) {
-      throw new NestLensApiError(
-        response.status,
-        'NestLens answered with something that is not JSON. The URL may point at the application ' +
-          'rather than at the dashboard mount (for example http://localhost:3000/nestlens).',
-      );
-    }
-
-    return parsed;
+    return { status: response.status, ok: response.ok, parsed };
   }
 }

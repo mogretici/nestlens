@@ -85,11 +85,16 @@ describe('masking term lists', () => {
     });
 
     it('applies the same rule to user fields', () => {
-      const masker = new DataMaskerService({ sensitiveUserFields: { replace: ['nickname'] } });
-      const masked = masker.maskUserInfo({ password: 'p', nickname: 'ada' }) as Record<
-        string,
-        unknown
-      >;
+      // The body and query defaults would mask `password` on their own, so
+      // they are narrowed too, to see the user-field list alone.
+      const masker = new DataMaskerService({
+        sensitiveParams: { replace: ['unrelated'] },
+        sensitiveUserFields: { replace: ['nickname'] },
+      });
+      const { user: masked } = masker.maskPayload(
+        { user: { password: 'p', nickname: 'ada' } },
+        { user: 'user' },
+      ) as { user: Record<string, unknown> };
 
       expect(masked.password).toBe('p');
       expect(masked.nickname).toBe('***REDACTED***');

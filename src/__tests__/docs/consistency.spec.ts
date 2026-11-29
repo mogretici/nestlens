@@ -12,7 +12,8 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { DEFAULT_CONFIG } from '../../nestlens.config';
 import { GRAPHQL_DEFAULTS } from '../../watchers/graphql/types';
-import { DataMaskerService } from '../../core/data-masker.service';
+import { DataMaskerService, resolveSensitiveParams } from '../../core/data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES, PayloadShape } from '../../core/entry-payload-shapes';
 import { compatibility } from '../support/ci-matrix';
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
@@ -297,6 +298,117 @@ describe('Documentation consistency with code', () => {
 
       expect(text).toContain('connectionString');
       expect(text).toMatch(/query strings inside urls/i);
+    });
+
+    it("states the rule for NestLens's own fields, and the code keeps to it", () => {
+      const text = masking();
+      expect(text).toContain(
+        "a term masks your application's fields by\nsubstring, and a field NestLens defines only when the term is its name.",
+      );
+
+      // The examples the page and the upgrade note give.
+      const mask = (type: keyof typeof ENTRY_PAYLOAD_SHAPES, payload: object, terms: string[]) =>
+        new DataMaskerService({ sensitiveParams: terms }).maskPayload(
+          payload,
+          ENTRY_PAYLOAD_SHAPES[type],
+        ) as Record<string, unknown>;
+      const REDACTED = '***REDACTED***';
+
+      expect(mask('request', { statusCode: 503, body: { code: '1' } }, ['code'])).toEqual({
+        statusCode: 503,
+        body: { code: REDACTED },
+      });
+      expect(mask('request', { statusCode: 503 }, ['statusCode']).statusCode).toBe(REDACTED);
+      expect(mask('log', { message: 'm', level: 'log' }, ['message']).message).toBe(REDACTED);
+      expect(mask('query', { query: 'SELECT 1', duration: 1 }, ['query']).query).toBe(REDACTED);
+      expect(mask('cache', { key: 'session:1', duration: 1 }, ['key']).key).toBe(REDACTED);
+      expect(mask('redis', { keyPattern: 'session:*' }, ['key']).keyPattern).toBe(REDACTED);
+      expect(mask('graphql', { operationName: 'Op', queryHash: 'h' }, ['name', 'query'])).toEqual({
+        operationName: 'Op',
+        queryHash: 'h',
+      });
+      expect(mask('gate', { userId: 42 }, ['id']).userId).toBe(REDACTED);
+      expect(
+        mask(
+          'graphql',
+          {
+            errors: [
+              { message: 'm', path: ['p'], locations: [{ line: 1, column: 2 }], extensions: {} },
+            ],
+          },
+          ['error'],
+        ).errors,
+      ).toEqual([
+        {
+          message: REDACTED,
+          path: ['p'],
+          locations: [{ line: 1, column: 2 }],
+          extensions: REDACTED,
+        },
+      ]);
+      expect(
+        mask('exception', { request: { method: 'POST', url: '/a', body: {} } }, ['req']).request,
+      ).toEqual({ method: 'POST', url: '/a', body: REDACTED });
+      expect(mask('graphql', { errors: [] }, ['errors']).errors).toBe(REDACTED);
+      expect(text).toContain('A term its name only\ncontains still hides what is inside it');
+    });
+
+    it('lists every default user field, and says where they apply', () => {
+      const text = masking();
+      const listed = text.slice(
+        text.indexOf('### Default Masked User Fields'),
+        text.indexOf('## Custom Masking'),
+      );
+
+      for (const term of ['password', 'passwordHash', 'password_hash', 'hashedPassword']) {
+        expect(listed, term).toContain(`- \`${term}\``);
+      }
+      for (const where of [
+        '`user`',
+        '`userId`',
+        '`userEmail`',
+        '`userName`',
+        '`userRoles`',
+        'USER:',
+      ]) {
+        expect(listed, where).toContain(where);
+      }
+    });
+
+    it('lists every default body and query term', () => {
+      // `authorization` joined the defaults and the list stayed at nineteen.
+      const text = masking();
+      const listed = text.slice(text.indexOf('### Default Masked Body/Query Parameters'));
+
+      for (const term of resolveSensitiveParams()) {
+        expect(listed, term).toContain(`- \`${term}\``);
+      }
+    });
+
+    it('names every container a term is matched against, as the collector classifies them', () => {
+      // The collector compares terms with the application's names and never
+      // with NestLens's own. Which keys are which is ENTRY_PAYLOAD_SHAPES; a
+      // container missing from the page is one a reader cannot know a term
+      // still reaches by its own name.
+      const contentKeys = (shape: PayloadShape): string[] =>
+        Object.entries(shape).flatMap(([key, rule]) =>
+          rule === 'content' || rule === 'user'
+            ? [key]
+            : typeof rule === 'object'
+              ? contentKeys(rule)
+              : [],
+        );
+      const keys = [...new Set(Object.values(ENTRY_PAYLOAD_SHAPES).flatMap(contentKeys))];
+      const text = masking();
+      const section = text.slice(
+        text.indexOf('### What a Term Is Compared With'),
+        text.indexOf('### Default Masked Body/Query Parameters'),
+      );
+
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(section, key).toContain(`\`${key}\``);
+      }
     });
   });
 

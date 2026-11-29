@@ -1,4 +1,5 @@
 import { serializePayload } from '../core/storage/serialize-payload';
+import { markStructure, OMITTED_VALUE } from '../core/payload-structure';
 
 /**
  * A value as a watcher records it: whole if it is small, described if not.
@@ -29,5 +30,7 @@ export const capturePayload = (value: unknown, maxBytes: number): unknown => {
 
   const serialized = serializePayload(value);
 
-  return serialized.length > maxBytes ? { _truncated: true, _size: serialized.length } : value;
+  return serialized.length > maxBytes
+    ? markStructure({ _truncated: true, _size: serialized.length }, OMITTED_VALUE)
+    : value;
 };

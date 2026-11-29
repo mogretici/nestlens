@@ -15,6 +15,14 @@ import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '.
 import { describeThrown } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
+import { markStructure } from '../core/payload-structure';
+
+/**
+ * What a failed request records as its response. `name` is the exception's
+ * type, as an exception entry's `name` is; `error` is its message, the
+ * application's text, matched as data.
+ */
+const FAILED_RESPONSE = { error: 'content', name: 'owned' } as const;
 
 export const REQUEST_ID_HEADER = 'x-nestlens-request-id';
 
@@ -202,10 +210,10 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             ip: this.getClientIp(request),
             userAgent: request.headers['user-agent'],
             statusCode: error.status ?? 500,
-            responseBody: {
-              error: error.message,
-              name: error.name,
-            },
+            responseBody: markStructure(
+              { error: error.message, name: error.name },
+              FAILED_RESPONSE,
+            ),
             responseHeaders,
             duration,
             memory,

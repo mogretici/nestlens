@@ -29,6 +29,55 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.20.x → 0.20.3
+
+Nothing to edit. A masking term reaches a field NestLens defines for an entry
+only when the term is that field's name, and `sensitiveUserFields` is applied.
+
+### A term reaches NestLens's own fields only by their exact name
+
+A term in `security.dataMasking.sensitiveParams` matches any field name that
+contains it, and it used to be compared that way with every name in an entry —
+NestLens's own included. A deployment that added `code` to hide one-time
+passwords had every request stored with `statusCode: '***REDACTED***'`, so its
+`events: 'failures'` webhook never fired for a 5xx and the dashboard's status,
+ERROR and SUCCESS tags, stats and filters had nothing to read. `id`, `key`,
+`status`, `name`, `type` and `time` did the same to other entry types.
+
+Your application's fields are matched exactly as before. A field NestLens
+defines — listed in
+[What a Term Is Compared With](../security/data-masking.md#what-a-term-is-compared-with)
+— is now masked only by a term that **is** its name, compared without case,
+underscores or dashes:
+
+| Term | Before | Now |
+| --- | --- | --- |
+| `code` | `statusCode`, an exception's `code`, `body.code` | an exception's `code`, `body.code` |
+| `id` | `userId`, `subscriptionId`, `batchId`, `user.id`, `body.id` | `user.id`, a gate's `userId`, `body.id` |
+| `name` | `operationName`, `fieldName`, every `name` | every `name` |
+| `type` | `operationType`, `parentType`, every `type` | every `type` |
+| `message`, `query`, `key` | those fields, and every longer name containing them | those fields, and every data field containing them — `keyPattern` included — but not `messageCount` or `queryHash` |
+
+What a substring term no longer reaches is a NestLens field whose name merely
+contains it — `statusCode` under `code`, `operationName` under `name`,
+`queryHash` under `query`, and the NestLens fields inside a structure whose name
+contains it: under `error`, a GraphQL error's `path` and `locations` (its
+`message` and `extensions` stay masked); under `req`, an exception request's
+`method` and `url` (its `body` stays masked). If you relied on that to hide one,
+name it exactly: `sensitiveParams: ['statusCode']` still masks it, and
+`['errors']` still masks the whole list. Every field your application supplied,
+and every NestLens field you named exactly, is masked as before.
+Entries already stored keep what they were stored with.
+
+### `sensitiveUserFields` is applied
+
+`security.dataMasking.sensitiveUserFields` was read and documented, and never
+applied: `sensitiveUserFields: ['email']` stored every signed-in user's address.
+It now masks the recorded user — a request's and a GraphQL operation's `user`,
+and a gate check's `userEmail`, `userName` and `userRoles` — so entries recorded
+after the upgrade hide fields they used to show if you configured it. See
+[Default Masked User Fields](../security/data-masking.md#default-masked-user-fields).
+
 ## 0.19.x → 0.20.0
 
 Nothing to edit. A watcher that is switched on and records nothing now says so

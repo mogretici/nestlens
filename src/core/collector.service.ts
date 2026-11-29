@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/c
 import { Observable, Subject } from 'rxjs';
 import { Entry, EntryType } from '../types';
 import { DataMaskerService } from './data-masker.service';
+import { ENTRY_PAYLOAD_SHAPES } from './entry-payload-shapes';
 import { createSampler, Sampler } from './sampling';
 import { currentRequestId } from './request-context';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
@@ -371,7 +372,14 @@ export class CollectorService implements OnModuleDestroy {
       return entry;
     }
 
-    const masked = this.dataMasker.maskBody(entry.payload) as Record<string, unknown>;
+    // By the entry type's shape, so a term reaches NestLens's own fields only
+    // by their exact name — `code` used to take `statusCode`.
+    // An own key only: `constructor` is on every object's prototype, and read
+    // through it a payload of that type was shaped by `Object`.
+    const shape = Object.prototype.hasOwnProperty.call(ENTRY_PAYLOAD_SHAPES, entry.type)
+      ? ENTRY_PAYLOAD_SHAPES[entry.type]
+      : {};
+    const masked = this.dataMasker.maskPayload(entry.payload, shape) as Record<string, unknown>;
 
     // An exception's stack is part of its payload and is the one field the
     // masker treats by shape rather than by name.

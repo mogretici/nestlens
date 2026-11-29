@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { isSanitized } from './sanitized-payload';
 import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
+import { PayloadShape } from './entry-payload-shapes';
+import { structureOf } from './payload-structure';
 
 /**
  * Configuration for data masking behavior.
@@ -295,6 +297,20 @@ export const createTermMatcher = (terms: readonly string[]): ((fieldName: string
 };
 
 /**
+ * Whether a field name is one of the terms, normalised the same way.
+ *
+ * What a term is compared with when the field is NestLens's own. Substring
+ * matching is right for the application's names — `confirmPassword` — and
+ * wrong for NestLens's: `code`, written to hide one-time passwords, is in
+ * `statusCode`. Equality keeps the other half of the promise: a term that
+ * names a field exactly — `message`, `query`, `key` — still hides it.
+ */
+const createExactTermMatcher = (terms: readonly string[]): ((fieldName: string) => boolean) => {
+  const names = new Set(terms.map(normalizeFieldName).filter((term) => term.length > 0));
+  return (fieldName: string): boolean => names.has(normalizeFieldName(fieldName));
+};
+
+/**
  * Replaces `(/absolute/path/to/file.js:1:2)` with `(...)`.
  *
  * Scanned rather than matched. The regex this replaces —
@@ -373,6 +389,8 @@ export class DataMaskerService {
   private readonly matchesHeader: (fieldName: string) => boolean;
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
+  private readonly namesParam: (fieldName: string) => boolean;
+  private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
   private readonly sanitizeStackTraces: boolean;
   private readonly stackTraceSanitization: StackTraceSanitization;
@@ -395,6 +413,8 @@ export class DataMaskerService {
     this.matchesHeader = createTermMatcher(this.sensitiveHeaders);
     this.matchesParam = createTermMatcher(this.sensitiveParams);
     this.matchesUserField = createTermMatcher(this.sensitiveUserFields);
+    this.namesParam = createExactTermMatcher(this.sensitiveParams);
+    this.namesUserField = createExactTermMatcher(this.sensitiveUserFields);
     this.maskReplacement = config?.maskReplacement ?? DEFAULT_MASK;
     this.sanitizeStackTraces = config?.sanitizeStackTraces ?? true;
     this.stackTraceSanitization =
@@ -431,6 +451,24 @@ export class DataMaskerService {
   }
 
   /**
+   * Masks an entry's payload, matching terms only against the application's names.
+   *
+   * A key `shape` marks as NestLens's own — `owned`, or a nested shape — is
+   * masked only by a term that names it exactly: `sensitiveParams: ['code']`
+   * is about the application's `code`, and matched `statusCode` too when the
+   * whole payload was walked as a body, while `['message']` still hides a log
+   * line's `message`. Its value is still masked with every rule — a URL still
+   * has its query string masked, an exception's `request.body` is still
+   * walked. Every other key — `content`, `user`, one not listed — is data,
+   * matched by substring as it always was. A key marked `user` is the
+   * authenticated user: it and every key under it are matched by the
+   * user-field terms as well.
+   */
+  maskPayload(payload: unknown, shape: PayloadShape): unknown {
+    return this.maskValue(payload, 0, newWalk(), true, shape);
+  }
+
+  /**
    * Masks one value, wherever it sits in a payload.
    *
    * `path` holds the objects between the payload's root and this value, so a
@@ -442,8 +480,24 @@ export class DataMaskerService {
    * exactly as it was. Parsing the second would rewrite text the application
    * chose — whitespace and key order included — to mask names that field
    * never had.
+   *
+   * `userData` is set below a key the shape marks `user`, where the
+   * user-field terms apply as well as the body and query ones.
+   *
+   * `hidden` is set below a nested shape whose name a term contains without
+   * being it — `error` in `errors`, `req` in `request`. Before shapes that term
+   * masked the whole structure, and what the application put inside it went
+   * with it; it still does. Only NestLens's own fields beneath come back.
    */
-  private maskValue(value: unknown, depth: number, walk: Walk, parseStrings: boolean): unknown {
+  private maskValue(
+    value: unknown,
+    depth: number,
+    walk: Walk,
+    parseStrings: boolean,
+    shape?: PayloadShape,
+    userData = false,
+    hidden = false,
+  ): unknown {
     if (typeof value === 'string') {
       return parseStrings ? this.maskJsonString(value, depth, walk) : value;
     }
@@ -489,11 +543,17 @@ export class DataMaskerService {
       return described;
     }
 
+    // An object a watcher built inside a container says what it is.
+    const own = structureOf(value) ?? shape;
+
     walk.path.add(value);
     try {
+      // A shape given for an array describes each of its items.
       return Array.isArray(value)
-        ? value.map((item) => this.maskValue(item, depth + 1, walk, parseStrings))
-        : this.maskObjectAt(value as Record<string, unknown>, depth, walk);
+        ? value.map((item) =>
+            this.maskValue(item, depth + 1, walk, parseStrings, own, userData, hidden),
+          )
+        : this.maskObjectAt(value as Record<string, unknown>, depth, walk, own, userData, hidden);
     } finally {
       walk.path.delete(value);
     }
@@ -692,16 +752,41 @@ export class DataMaskerService {
     return this.maskObjectAt(obj, 0, newWalk());
   }
 
-  /** {@link maskObject}, keeping the depth and the path to the root. */
+  /**
+   * {@link maskObject}, keeping the depth and the path to the root.
+   *
+   * `shape` names the keys NestLens defined at this level; see
+   * {@link maskPayload}.
+   */
   private maskObjectAt(
     obj: Record<string, unknown>,
     depth: number,
     walk: Walk,
+    shape?: PayloadShape,
+    userData = false,
+    hidden = false,
   ): Record<string, unknown> {
     const masked: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(obj)) {
-      if (this.matchesParam(key)) {
+      // Own properties only: a payload key called `constructor` or
+      // `toString` is not one the shape defines.
+      const rule =
+        shape && Object.prototype.hasOwnProperty.call(shape, key) ? shape[key] : undefined;
+      // NestLens's own only when the shape says so; any other rule, or a
+      // value that is not one, is data.
+      const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
+      const nestlens = rule === 'owned' || nested !== undefined;
+      const ofUser = userData || rule === 'user';
+      const contains = this.matchesParam(key) || (ofUser && this.matchesUserField(key));
+      const masks = nestlens
+        ? this.namesParam(key) || (ofUser && this.namesUserField(key))
+        : contains;
+      // A structure whose name a term only contains keeps NestLens's fields
+      // and hides everything else beneath it.
+      const hides = hidden || (nested !== undefined && contains);
+
+      if (masks || (hidden && !nestlens)) {
         assignKey(masked, key, this.maskReplacement);
       } else if (URL_FIELDS.has(key) && typeof value === 'string') {
         assignKey(masked, key, this.maskUrl(value));
@@ -714,31 +799,11 @@ export class DataMaskerService {
         // qualifies, so the rest of the payload is masked as it always was.
         assignKey(masked, key, value);
       } else {
-        assignKey(masked, key, this.maskValue(value, depth + 1, walk, false));
-      }
-    }
-
-    return masked;
-  }
-
-  /**
-   * Mask sensitive user information.
-   */
-  maskUserInfo(user: unknown): Record<string, unknown> | null {
-    if (!user || typeof user !== 'object') {
-      return null;
-    }
-
-    const masked: Record<string, unknown> = {};
-    const userObj = user as Record<string, unknown>;
-
-    for (const [key, value] of Object.entries(userObj)) {
-      if (this.matchesUserField(key)) {
-        assignKey(masked, key, this.maskReplacement);
-      } else if (value !== null && typeof value === 'object') {
-        assignKey(masked, key, this.maskUserInfo(value));
-      } else {
-        assignKey(masked, key, value);
+        assignKey(
+          masked,
+          key,
+          this.maskValue(value, depth + 1, walk, false, nested, ofUser, hides),
+        );
       }
     }
 
