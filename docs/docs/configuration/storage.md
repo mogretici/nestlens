@@ -298,7 +298,13 @@ and its tags' sets, read from `entries:refs` — the next time the ceiling or
 pruning reaches it. Before 0.21.1 it was not: the id stayed counted for good,
 so a 128 MB `allkeys-lru` instance reported about 190,000 entries against
 `maxEntries: 100_000`, and its sets held 118 MB of ids of entries that no
-longer existed.
+longer existed. A store an earlier version wrote is repaired once, in the
+background after startup, resuming where it stopped if the application
+restarts first.
+
+`entries:refs` costs about 140 to 200 bytes per entry — 194 measured with a
+request, a family and two tags — and more with more tags; count it when
+sizing `maxEntries` against `maxmemory`.
 
 Give NestLens an instance whose policy is `noeviction`, or a `volatile-*` one
 (which only evicts keys with an expiry, so never an entry) — a full instance

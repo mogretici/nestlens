@@ -51,14 +51,42 @@ import { countsOfEveryType } from './type-counts';
  *
  *   4  entries scored by id rather than by save time
  *   5  the set of tag names `getAllTags` reads
- *   6  `entries:refs`, and the ids of evicted entries taken out of every set
+ *
+ * `entries:refs`, added in 0.21.1, is not a schema version: nothing reads an
+ * index differently because of it, so it does not hold up startup. The ids an
+ * earlier version left behind are let go of by a repair in the background —
+ * see {@link RedisStorage.repairReferences}.
  *
  * Five exists because four did not: the tag list moved from a counts hash to a
  * set of names without a bump, so a store written by the version before it
  * skipped the migration and answered with no tags at all — a dashboard whose
  * tag filter was empty while every entry still carried its tags.
  */
-const INDEX_SCHEMA_VERSION = '6';
+const INDEX_SCHEMA_VERSION = '5';
+
+/**
+ * Adds tags to an entry's `{id}:t` reference in one step.
+ *
+ * Read, merged and written back from Node, two `addTags` on one entry — the
+ * collector's tags right after a save, and an N+1 tag from the detector —
+ * each wrote its own list over the other's, and the tag that lost kept the
+ * id in its index once the entry was evicted. A script runs whole, with
+ * nothing in between.
+ */
+const ADD_TAG_REFERENCE = `
+local seen, tags = {}, {}
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+if current then
+  for tag in string.gmatch(current, '[^\\n]+') do
+    if not seen[tag] then seen[tag] = true; tags[#tags + 1] = tag end
+  end
+end
+for i = 2, #ARGV do
+  if not seen[ARGV[i]] then seen[ARGV[i]] = true; tags[#tags + 1] = ARGV[i] end
+end
+redis.call('HSET', KEYS[1], ARGV[1], table.concat(tags, '\\n'))
+return #tags
+`;
 
 /** Separates the tags in an entry's `{id}:t` reference. */
 const TAG_SEPARATOR = '\n';
@@ -135,6 +163,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
    */
   private readonly limitCheckEvery: number;
   private readonly config: RedisStorageConfig;
+  private repair: Promise<void> = Promise.resolve();
 
   constructor(config: RedisStorageOptions = {}) {
     this.config = config;
@@ -272,6 +301,22 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     }
 
     this.logger.log('Redis storage initialized');
+
+    // Not awaited: the application is served while it runs. Reads already
+    // skip an id whose entry is gone, so all the repair changes is how soon
+    // the counts and the sets stop including them.
+    if (reachable) {
+      this.repair = this.repairReferences(client).catch((error: unknown) => {
+        if (this.closed) return;
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Could not finish repairing the entry references: ${reason}`);
+      });
+    }
+  }
+
+  /** The background repair started by `initialize()`; settled once it has stopped. */
+  get repaired(): Promise<void> {
+    return this.repair;
   }
 
   /**
@@ -329,7 +374,9 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     const client = this.getClient();
     const schemaKey = this.key('schema');
 
-    if ((await client.get(schemaKey)) === INDEX_SCHEMA_VERSION) {
+    // At or past it: a 0.21.1 pre-release wrote `6` for what is now the
+    // background repair, and rewriting such a store would gain nothing.
+    if (Number(await client.get(schemaKey)) >= Number(INDEX_SCHEMA_VERSION)) {
       return;
     }
 
@@ -338,34 +385,20 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
 
     // Chunked: reading every entry ever stored into one reply is an allocation
     // that grows with the store, on the path an application takes to start.
-    const evicted: string[] = [];
-
     for (const chunk of inChunks(ids)) {
       const reader = client.pipeline();
       for (const id of chunk) {
         reader.hgetall(this.key('entries', id));
-        reader.smembers(this.key('tags', id));
       }
-      const read = (await reader.exec()) ?? [];
+      const hashes = (await reader.exec()) ?? [];
 
       const writer = client.pipeline();
 
       chunk.forEach((id, index) => {
-        const [error, value] = read[index * 2] ?? [];
-        const [tagError, tags] = read[index * 2 + 1] ?? [];
+        const [error, value] = hashes[index] ?? [];
         const hash = error ? undefined : (value as Record<string, string> | undefined);
         if (!hash?.type) {
-          // Gone, rather than unreadable: a hash with no fields does not exist.
-          if (!error && Object.keys(hash ?? {}).length === 0) evicted.push(id);
           return;
-        }
-
-        // What it is filed under, for the day its hash is evicted.
-        if (hash.requestId) writer.hset(this.refsKey(), `${id}:r`, hash.requestId);
-        if (hash.familyHash) writer.hset(this.refsKey(), `${id}:f`, hash.familyHash);
-        const tagList = tagError ? [] : ((tags as string[] | undefined) ?? []);
-        if (tagList.length > 0) {
-          writer.hset(this.refsKey(), `${id}:t`, tagList.join(TAG_SEPARATOR));
         }
 
         writer.zadd(this.key('entries', 'all'), Number(id), id);
@@ -395,59 +428,138 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
       this.logger.log(`Rescored ${rescored} entries onto the sequence index`);
     }
 
-    await this.deleteEntries(evicted);
-    const released = await this.releaseOrphanedIds();
-    if (evicted.length + released > 0) {
-      this.logger.log(
-        `Let go of ${evicted.length} evicted entries and ${released} ids of entries that were gone`,
-      );
-    }
-
     await this.rebuildTagNames();
 
     await client.set(schemaKey, INDEX_SCHEMA_VERSION);
   }
 
   /**
-   * Takes the id of every entry that is gone out of the sets that hold ids.
+   * Gives every entry its `entries:refs`, and takes the id of every entry
+   * that is gone out of every structure that holds one.
    *
-   * What an earlier version left: with no `entries:refs`, an evicted entry's
-   * request, family and tag sets could not be found from its id, so they kept
-   * it. Scanned once, at the upgrade, a pipeline at a time.
+   * What an earlier version left: no references, so an evicted entry's
+   * request, family and tag sets could not be found from its id and kept it —
+   * on CekuApp's staging, 118 MB of them. Done once per store, in the
+   * background: inside `initialize()` it held a 100,000-entry store's startup
+   * for 15 s on loopback, and since the schema was written only at the end, a
+   * start killed by a health probe before then did it all again, every time.
+   *
+   * Resumable: progress is written to `{prefix}repair` after every batch —
+   * the last entry id read, then which kind of set and the SCAN cursor — so a
+   * restart carries on where the last one stopped. Bounded: five hundred
+   * entries, or one SCAN page of sets with their members checked in two
+   * pipelines, per step. It stops between steps once the storage is closed.
    */
-  private async releaseOrphanedIds(): Promise<number> {
-    const client = this.getClient();
+  private async repairReferences(client: Redis): Promise<void> {
+    const marker = this.key('repair');
+    const progress = await client.hgetall(marker);
+    if (progress.phase === 'done') return;
+
     let released = 0;
 
-    for (const pattern of [
+    if (progress.phase !== 'sets') {
+      let after = Number(progress.after ?? 0) || 0;
+      for (;;) {
+        if (this.closed) return;
+        const ids = await client.zrangebyscore(
+          this.key('entries', 'all'),
+          `(${after}`,
+          '+inf',
+          'LIMIT',
+          0,
+          PIPELINE_CHUNK,
+        );
+        if (ids.length === 0) break;
+
+        const reader = client.pipeline();
+        for (const id of ids) {
+          reader.hmget(this.key('entries', id), 'type', 'requestId', 'familyHash');
+          reader.smembers(this.key('tags', id));
+        }
+        const read = (await reader.exec()) ?? [];
+
+        const gone: string[] = [];
+        const writer = client.pipeline();
+        ids.forEach((id, index) => {
+          const [error, fields] = read[index * 2] ?? [];
+          const [tagError, tags] = read[index * 2 + 1] ?? [];
+          if (error) return;
+          const [type, requestId, familyHash] = (fields as (string | null)[]) ?? [];
+          if (!type) {
+            gone.push(id);
+            return;
+          }
+          if (requestId) writer.hset(this.refsKey(), `${id}:r`, requestId);
+          if (familyHash) writer.hset(this.refsKey(), `${id}:f`, familyHash);
+          const tagList = tagError ? [] : ((tags as string[] | undefined) ?? []);
+          if (tagList.length > 0) {
+            writer.eval(ADD_TAG_REFERENCE, 1, this.refsKey(), `${id}:t`, ...tagList);
+          }
+        });
+        await writer.exec();
+        await this.deleteEntries(gone);
+        released += gone.length;
+
+        after = Number(ids[ids.length - 1]);
+        await client.hset(marker, 'phase', 'entries', 'after', String(after));
+      }
+    }
+
+    const patterns = [
       this.key('entries', 'request', '*'),
       this.key('family', '*'),
       this.key('tags', 'index', '*'),
-    ]) {
-      let cursor = '0';
-      do {
-        const [next, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 500);
-        cursor = next;
+    ];
+    let pattern = progress.phase === 'sets' ? Number(progress.pattern ?? 0) || 0 : 0;
+    let cursor = progress.phase === 'sets' ? (progress.cursor ?? '0') : '0';
 
-        for (const key of keys) {
-          const members = await client.smembers(key);
-          for (const chunk of inChunks(members)) {
-            const checks = client.pipeline();
-            for (const id of chunk) checks.exists(this.key('entries', id));
-            const exists = (await checks.exec()) ?? [];
-            const gone = chunk.filter((_, index) => {
-              const [error, found] = exists[index] ?? [];
-              return !error && Number(found) === 0;
-            });
-            if (gone.length > 0) {
-              await client.srem(key, ...gone);
-              released += gone.length;
-            }
-          }
-        }
+    for (; pattern < patterns.length; pattern += 1, cursor = '0') {
+      do {
+        if (this.closed) return;
+        const [next, keys] = await client.scan(cursor, 'MATCH', patterns[pattern], 'COUNT', 500);
+        cursor = next;
+        released += await this.releaseGoneMembers(client, keys);
+        await client.hset(marker, 'phase', 'sets', 'pattern', String(pattern), 'cursor', cursor);
       } while (cursor !== '0');
     }
 
+    await client.hset(marker, 'phase', 'done');
+    if (released > 0) {
+      this.logger.log(`Let go of ${released} ids of entries that were gone`);
+    }
+  }
+
+  /** Removes from each set the ids whose entry is gone: two pipelines for the page. */
+  private async releaseGoneMembers(client: Redis, keys: string[]): Promise<number> {
+    if (keys.length === 0) return 0;
+
+    const reader = client.pipeline();
+    for (const key of keys) reader.smembers(key);
+    const members = ((await reader.exec()) ?? []).map(([error, value]) =>
+      error ? [] : ((value as string[] | undefined) ?? []),
+    );
+
+    const unique = [...new Set(members.flat())];
+    const present = new Set<string>();
+    for (const chunk of inChunks(unique, PIPELINE_CHUNK * 4)) {
+      const checks = client.pipeline();
+      for (const id of chunk) checks.exists(this.key('entries', id));
+      const replies = (await checks.exec()) ?? [];
+      chunk.forEach((id, index) => {
+        const [error, found] = replies[index] ?? [];
+        if (error || Number(found) !== 0) present.add(id);
+      });
+    }
+
+    let released = 0;
+    const writer = client.pipeline();
+    keys.forEach((key, index) => {
+      const gone = (members[index] ?? []).filter((id) => !present.has(id));
+      if (gone.length === 0) return;
+      writer.srem(key, ...gone);
+      released += gone.length;
+    });
+    await writer.exec();
     return released;
   }
 
@@ -1251,19 +1363,12 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // two backends follow. The collector tags an entry just after saving it,
     // and pruning or the entry cap can remove it in between; storing the tag
     // anyway left it counted for an id nothing else knows about.
-    // Read with what it is already filed under, in the same round trip.
-    const [[, exists] = [], [, filed] = []] =
-      (await client
-        .pipeline()
-        .exists(this.key('entries', String(entryId)))
-        .hget(this.refsKey(), `${entryId}:t`)
-        .exec()) ?? [];
-    if (!exists) {
+    if (!(await client.exists(this.key('entries', String(entryId))))) {
       return;
     }
 
     const pipeline = client.pipeline();
-    const reference = new Set(typeof filed === 'string' && filed ? filed.split(TAG_SEPARATOR) : []);
+    const reference = new Set<string>();
 
     for (const rawTag of tags) {
       // Normalize tags to uppercase for consistent storage
@@ -1281,21 +1386,10 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // it goes with the hash — and with it the only record of which tag
     // indexes still hold the id.
     if (reference.size > 0) {
-      pipeline.hset(this.refsKey(), `${entryId}:t`, [...reference].join(TAG_SEPARATOR));
+      pipeline.eval(ADD_TAG_REFERENCE, 1, this.refsKey(), `${entryId}:t`, ...reference);
     }
 
     await pipeline.exec();
-  }
-
-  /** Rewrites an entry's tags in `entries:refs` from its tag set. */
-  private async recordTagReference(entryId: number): Promise<void> {
-    const client = this.getClient();
-    const tags = await client.smembers(this.key('tags', String(entryId)));
-    if (tags.length > 0) {
-      await client.hset(this.refsKey(), `${entryId}:t`, tags.join(TAG_SEPARATOR));
-    } else {
-      await client.hdel(this.refsKey(), `${entryId}:t`);
-    }
   }
 
   /** The hash naming what each entry is filed under. */
@@ -1315,8 +1409,11 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
       pipeline.srem(this.key('tags', 'index', tag), String(entryId));
     }
 
+    // The reference keeps a removed tag: it only has to name every index that
+    // may hold the id, and removing an id that is not there does nothing.
+    // Rewriting it here was a read and a write another `addTags` could fall
+    // between.
     await pipeline.exec();
-    await this.recordTagReference(entryId);
   }
 
   async getEntryTags(entryId: number): Promise<string[]> {
