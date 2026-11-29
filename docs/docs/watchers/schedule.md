@@ -68,7 +68,7 @@ When both are in place, the watcher discovers `@nestjs/schedule`'s own services 
 :::note How a failed task appears
 `@nestjs/schedule` wraps every decorated method in its own try/catch and logs the error itself, so nothing downstream can tell a failed run of a `@Cron`, `@Interval` or `@Timeout` method from a successful one — the schedule entry says `completed`, and the failure appears as a **log entry** instead, which the Log Watcher records.
 
-A cron job you register yourself with `SchedulerRegistry.addCronJob()` is not wrapped that way, and its failures are recorded as `failed` with the error message.
+A cron job you register yourself with `SchedulerRegistry.addCronJob()` is not wrapped that way, and its failures are recorded as `failed` with the error message — a callback that throws and an async one that rejects alike, with or without `waitForCompletion`. The run's duration is measured until its callbacks settle, so an async job's run is as long as its work.
 :::
 
 If `@nestjs/schedule` is not installed or `ScheduleModule.forRoot()` is not imported, the watcher quietly stays inactive.
