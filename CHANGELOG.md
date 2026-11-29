@@ -1,3 +1,14 @@
+## [0.20.3](https://github.com/mogretici/nestlens/compare/v0.20.2...v0.20.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **masking:** a term inside a structure's name still hides the data beneath it ([101f9a8](https://github.com/mogretici/nestlens/commit/101f9a81a2af6d680fccea0894d91bd5a3345f27))
+* **masking:** a term masks NestLens's own fields only by their exact name ([f57cbf9](https://github.com/mogretici/nestlens/commit/f57cbf9c4166203d80e50ca208e2b7cee2485855))
+* **masking:** apply sensitiveUserFields to the recorded user, and keep NestLens's structure inside containers ([090837e](https://github.com/mogretici/nestlens/commit/090837e1617328e5327b0c12939cbec87fe812f0))
+* **masking:** compare masking terms with the application's fields, never NestLens's own ([064ca23](https://github.com/mogretici/nestlens/commit/064ca2393fe468d2bce0d321524897a61c3266b8))
+* **mcp:** say when the NestLens at the URL predates the tool list ([b1d094a](https://github.com/mogretici/nestlens/commit/b1d094ac871f57125d58b8ffb0e9b109e7b43402))
+
 ## [0.20.2](https://github.com/mogretici/nestlens/compare/v0.20.1...v0.20.2) (2026-11-29)
 
 
