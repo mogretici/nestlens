@@ -3,7 +3,6 @@ import { dirname, join } from 'path';
 import {
   Inject,
   Injectable,
-  Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
   OnModuleInit,
@@ -18,6 +17,7 @@ import { WrappedMethods } from './wrap-method';
 import { isThenable } from '../core/thenable';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 import { WatcherStatusService } from './watcher-status.service';
+import { InternalLogger } from '../core/internal-logger';
 
 /** One scheduled callback, as `@nestjs/schedule`'s orchestrator stores it. */
 interface ScheduledTarget {
@@ -86,7 +86,7 @@ function toIsoString(value: unknown): string | undefined {
 export class ScheduleWatcher
   implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, ReportsWatcherStatus
 {
-  private readonly logger = new Logger(ScheduleWatcher.name);
+  private readonly logger = new InternalLogger(ScheduleWatcher.name);
   private readonly config: ScheduleWatcherConfig;
   private readonly wrappedJobs = new Set<string>(); // Track which jobs we've already wrapped
   private schedulerRegistry?: SchedulerRegistryLike;

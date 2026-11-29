@@ -28,7 +28,13 @@ importing `NestLensModule` again.
 
 ## Step 2: (Optional) Use NestLens Logger
 
-To capture all application logs, use the NestLensLogger:
+An application with a logger of its own — pino, winston, anything installed
+with `app.useLogger()` — skips this step: NestLens records through that logger
+and leaves it printing as before. See
+[Keep Your Own Logger](/docs/watchers/log#keep-your-own-logger).
+
+An application on Nest's own console logger records its logs with
+`NestLensLogger`, which prints the same lines:
 
 ```typescript title="main.ts"
 import { NestFactory } from '@nestjs/core';
@@ -93,7 +99,7 @@ With zero configuration, NestLens tracks:
 - All HTTP requests and responses
 - Database queries (TypeORM and Prisma auto-detected; Prisma 6.14+ needs query logging on the client)
 - Unhandled exceptions
-- Application logs (once you wire `NestLensLogger` via `app.useLogger()` — see Step 2)
+- Application logs, through the logger the application installed, or `NestLensLogger` — see Step 2
 
 ## Next Steps
 

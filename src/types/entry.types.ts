@@ -133,7 +133,7 @@ export interface ExceptionEntry extends BaseEntry {
 export interface LogEntry extends BaseEntry {
   type: 'log';
   payload: {
-    level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+    level: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
     message: string;
     context?: string;
     stack?: string;

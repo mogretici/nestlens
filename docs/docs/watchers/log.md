@@ -4,11 +4,11 @@ sidebar_position: 5
 
 # Log Watcher
 
-The Log Watcher collects application logs emitted through NestJS's built-in logger, providing a centralized view of all log messages with context and correlation.
+The Log Watcher collects application logs emitted through NestJS's `Logger` — printed by Nest's console logger, by `NestLensLogger`, or by pino, winston or any logger of your own — providing a centralized view of all log messages with context and correlation.
 
 ## What Gets Captured
 
-- Log level (verbose, debug, log, warn, error)
+- Log level (verbose, debug, log, warn, error, fatal)
 - Log message
 - Context (logger name/category)
 - Stack trace (for errors)
@@ -23,7 +23,7 @@ NestLensModule.forRoot({
   watchers: {
     log: {
       enabled: true,
-      minLevel: 'log', // 'verbose', 'debug', 'log', 'warn', 'error'
+      minLevel: 'log', // 'verbose', 'debug', 'log', 'warn', 'error', 'fatal'
     },
   },
 })
@@ -42,7 +42,7 @@ NestLensModule.forRoot({
 interface LogEntry {
   type: 'log';
   payload: {
-    level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+    level: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
     message: string;            // Log message
     context?: string;           // Logger context/name
     stack?: string;             // Stack trace (for errors)
@@ -53,11 +53,21 @@ interface LogEntry {
 
 ## Usage Example
 
+Which way the Logs tab fills depends on the logger the application prints
+with:
+
+- **Nest's own console logger** — no `logger` option, no `useLogger()`:
+  install `NestLensLogger`, below. It prints what the console logger prints.
+- **A logger of your own** — pino, winston, anything given to `useLogger()` or
+  the `logger` option: nothing to do. NestLens wraps it; see
+  [Keep Your Own Logger](#keep-your-own-logger).
+
 ### Using NestLens Logger
 
-Make NestLens logger the application's logger. Nothing else records a log
-entry: with the watcher on and this line missing, the Logs tab stays empty and
-the log watcher reports itself `waiting`.
+Make NestLens logger the application's logger, when the application prints
+with Nest's own console logger. NestLens does not replace that one on its own,
+so with the watcher on and this line missing, the Logs tab stays empty and the
+log watcher reports itself `waiting`.
 
 ```typescript
 // main.ts
@@ -79,7 +89,11 @@ bootstrap();
 
 Call `useLogger` before `app.listen()` or `app.init()`: the startup warning reads
 which logger is installed when bootstrap ends. It replaces any logger the
-application had; see [Integration with External Loggers](#integration-with-external-loggers).
+application had, so an application with a logger of its own keeps it instead;
+see [Keep Your Own Logger](#keep-your-own-logger).
+
+A line is recorded when it is printed: a level switched off with
+`app.useLogger(['warn', 'error'])` or the `logger` option is neither.
 
 ### Logging in Services
 
@@ -175,7 +189,7 @@ In the NestLens dashboard, log entries appear in the Logs tab showing:
 
 ### Filters Available
 
-- **Levels** (`levels`) - debug, log, warn, error, verbose
+- **Levels** (`levels`) - verbose, debug, log, warn, error, fatal
 - **Contexts** (`contexts`) - Logger context names
 - **Search** (`search`) - The message, context and stack
 - **Time window** (`window`) - The last 5 minutes to 24 hours
@@ -289,10 +303,16 @@ if (process.env.NODE_ENV === 'development') {
 
 ## Log Filtering
 
-NestLens automatically filters out its own internal logs to avoid recursion:
+NestLens's own lines — the pruning service starting, a storage write failing —
+are printed by your logger and never recorded: recording them would fill the
+Logs tab with NestLens talking about itself, and record a storage failure into
+the storage that is failing. They are told apart by the call they come from,
+not by their context, so a service of yours named like one of NestLens's is
+recorded as usual.
+
+A line whose context contains `NestLens` or `Collector` is not recorded either:
 
 ```typescript
-// These won't be captured to avoid infinite loops
 this.logger.log('NestLens started'); // Context includes 'NestLens'
 this.logger.log('Collector processed entries'); // Context is 'Collector'
 ```
@@ -315,42 +335,148 @@ try {
 }
 ```
 
-## Integration with External Loggers
+## Keep Your Own Logger
 
-`NestLensLogger` records what reaches it, and what reaches it is decided by
-`app.useLogger()`. Nest keeps one application logger: `useLogger()` hands its
-argument to `Logger.overrideLogger`, which replaces the logger before it. Nest's
-own logs and every `new Logger(context)` in the application go to that one, and
-to nothing else.
-
-So a second logger is not added — it replaces the first:
+An application that logs with pino, winston or a logger of its own keeps it.
+When the application initialises, NestLens wraps the logger installed with
+`app.useLogger()` or the `logger` option: every call still reaches it with the
+same arguments and prints exactly as before, and each one is recorded once.
+Nothing to configure, and the log watcher reports itself `recording`.
 
 ```typescript
-import { WinstonModule } from 'nest-winston';
+// main.ts — nestjs-pino, as its README sets it up
+import { NestFactory } from '@nestjs/core';
+import { Logger } from 'nestjs-pino';
+import { AppModule } from './app.module';
 
-const app = await NestFactory.create(AppModule, {
-  logger: WinstonModule.createLogger(winstonConfig),
-});
-
-// winston receives nothing from here on: NestLensLogger is now the
-// application logger, and it prints to the console as ConsoleLogger does.
-app.useLogger(app.get(NestLensLogger));
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(app.get(Logger)); // wrapped by NestLens at app.init()
+  await app.listen(3000);
+}
+bootstrap();
 ```
 
-An application on pino, winston or any other logger therefore has to choose
-today:
+It is wrapped during `app.init()`, which `app.listen()` runs. With
+`bufferLogs: true`, as above, Nest holds every startup line until after that —
+to the end of `init()` on NestJS 12, until the application listens before it —
+so those are recorded too. Without it, module initialisation and route mapping
+are printed before the wrapper is there, and reach your logger only.
 
-- **Install `NestLensLogger`**, and the Logs tab records every line — printed by
-  the console logger it extends, not by yours.
-- **Keep your logger**, and the Logs tab stays empty. The log watcher then
-  reports itself `waiting`, and the [startup warning](./overview.md#is-a-watcher-recording)
-  names it; switch it off with `watchers: { log: false }` to say that is
-  intended.
+A logger installed after the application initialised is not wrapped: the
+log watcher says so, and names this line. That is the case of a standalone
+`NestFactory.createApplicationContext()`, which initialises before it returns,
+and of a `useLogger()` call after `app.init()`. Hand NestLens the logger
+yourself there:
 
-`app.useLogger(['log', 'warn', 'error'])` — an array — sets the log levels and
-installs nothing, so it is the second case.
+```typescript
+import { Logger } from 'nestjs-pino';
+import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
+import { NestLensLogger } from 'nestlens';
 
-A bridge that keeps your logger and records into NestLens as well is planned.
+// nestjs-pino
+app.useLogger(app.get(NestLensLogger).wrap(app.get(Logger)));
+
+// nest-winston
+app.useLogger(app.get(NestLensLogger).wrap(app.get(WINSTON_MODULE_NEST_PROVIDER)));
+```
+
+`wrap()` returns your logger with every `log`, `error`, `warn`, `debug`,
+`verbose` and `fatal` call recorded after your logger has handled it. Every
+other member is your logger's own — nest-winston's `getWinstonLogger` and
+`setContext`, say — a level your logger does not have stays missing, and a
+call your logger throws on throws unchanged. A logger already wrapped, and
+`NestLensLogger` itself, are returned as they are.
+
+A call is recorded as Nest's `Logger` makes it: the context is the last
+argument, a plain object after the message is the metadata, and for `error`
+the string before the context is the stack. A level is recorded when your
+logger prints it, as far as it can say: a `ConsoleLogger` is asked whether the
+level is enabled, and a logger that takes `setLogLevels` is held to the levels
+Nest last set through it. Then `minLevel` applies.
+
+NestLens does not wrap:
+
+- **Nest's own console logger.** Each `Logger` prints through one of its own,
+  which is what gives `new Logger(name, { timestamp: true })` its `+5ms`; one
+  wrapper in its place would lose it. Install `NestLensLogger` instead.
+- **`@nestjs/testing`'s logger,** which prints only errors: a wrapper would
+  record lines nobody saw. `app.useLogger(app.get(NestLensLogger))` records
+  in a test.
+- **`logger: false`,** which prints nothing.
+
+The wrapper is handed back when the application closes.
+
+### Lines Logged on pino Directly
+
+`PinoLogger`, `@InjectPinoLogger()`, pino-http's `req.log` and a pino instance
+of your own write to pino without passing through Nest's `Logger`, so the
+wrapper never sees them. Hand pino NestLens's hooks to record those as well:
+
+```typescript
+import { Module } from '@nestjs/common';
+import { LoggerModule } from 'nestjs-pino';
+import { NestLensLogger, NestLensModule } from 'nestlens';
+
+@Module({
+  imports: [
+    NestLensModule.forRoot(),
+    LoggerModule.forRootAsync({
+      inject: [NestLensLogger],
+      useFactory: (nestLens: NestLensLogger) => ({
+        pinoHttp: { hooks: nestLens.pinoHooks() },
+      }),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+Or, on a pino of your own, `pino({ hooks: nestLens.pinoHooks() })`. pino calls
+the hook for the levels it writes, so a level pino has switched off is not
+recorded. A `logMethod` of your own goes in as `pinoHooks({ logMethod })` and
+runs first; what it hands pino is what is recorded. The message is the one
+pino writes, with its `%s` and `%d` filled in; the merging object is the
+metadata, its `context` — where nestjs-pino puts the Nest context — the
+context, and its `err` the stack.
+
+### Lines Logged on winston Directly
+
+The same for winston: a transport that records every line winston emits.
+
+```typescript
+import { Module } from '@nestjs/common';
+import { WinstonModule } from 'nest-winston';
+import * as winston from 'winston';
+import { NestLensLogger, NestLensModule } from 'nestlens';
+
+@Module({
+  imports: [
+    NestLensModule.forRoot(),
+    WinstonModule.forRootAsync({
+      inject: [NestLensLogger],
+      useFactory: (nestLens: NestLensLogger) => ({
+        transports: [new winston.transports.Console(), nestLens.winstonTransport()],
+      }),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+winston hands a transport only the levels it emits — the logger's `level`, or
+`winstonTransport({ level })` for this one. npm's and syslog's levels are
+recorded as Nest's: `info` and `http` as `log`, `silly` as `verbose`, `crit`
+and above as `fatal`. The transport is built on the `winston-transport` your
+winston depends on.
+
+### Each Line Once
+
+With nestjs-pino installed as the application logger and the hooks on its
+pino, a line logged through Nest's `Logger` reaches both. It is recorded once:
+the wrapper records it, and the hook or transport called inside that same call
+leaves it. A line logged on pino or winston directly reaches only the hook or
+the transport, and is recorded there.
 
 ## Related Watchers
 

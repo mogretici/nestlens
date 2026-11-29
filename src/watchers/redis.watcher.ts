@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { RedisEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
+import { InternalLogger } from '../core/internal-logger';
 
 type RedisCommand = (...args: unknown[]) => unknown;
 
@@ -42,7 +36,7 @@ const SENSITIVE_KEY_PATTERNS = [
  */
 @Injectable()
 export class RedisWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(RedisWatcher.name);
+  private readonly logger = new InternalLogger(RedisWatcher.name);
   private readonly config: RedisWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: RedisWatcher[] = [];

@@ -505,6 +505,17 @@ describe('DetailView Badge Filtering', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/logs?levels=error');
     });
 
+    it('shows a fatal line as FATAL, and filters by it', async () => {
+      // pino, winston and Nest 10's `fatal()` are recorded at their own level.
+      const user = userEvent.setup();
+      const entry = mockLogEntry({ level: 'fatal' });
+
+      render(<LogDetailView entry={entry} />, { wrapper: RouterWrapper });
+      await user.click(screen.getByText('FATAL'));
+
+      expect(mockNavigate).toHaveBeenCalledWith('/logs?levels=fatal');
+    });
+
     it('context badge navigates to filtered logs', async () => {
       // Arrange
       const user = userEvent.setup();

@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  OnModuleInit,
-  Optional,
-  Logger,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, Optional, OnModuleDestroy } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -16,6 +9,7 @@ import { HttpClientEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The axios surface this watcher touches.
@@ -97,7 +91,7 @@ export const NESTLENS_HTTP_CLIENT = Symbol('NESTLENS_HTTP_CLIENT');
 
 @Injectable()
 export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(HttpClientWatcher.name);
+  private readonly logger = new InternalLogger(HttpClientWatcher.name);
   private readonly config: HttpClientWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: HttpClientWatcher[] = [];

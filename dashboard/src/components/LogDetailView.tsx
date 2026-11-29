@@ -11,7 +11,7 @@ interface LogDetailViewProps {
   entry: LogEntry;
 }
 
-type LogLevel = 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+type LogLevel = LogEntry['payload']['level'];
 
 const levelConfig: Record<LogLevel, { variant: 'default' | 'success' | 'warning' | 'error' | 'info'; label: string }> = {
   verbose: { variant: 'default', label: 'VERBOSE' },
@@ -19,6 +19,7 @@ const levelConfig: Record<LogLevel, { variant: 'default' | 'success' | 'warning'
   log: { variant: 'success', label: 'LOG' },
   warn: { variant: 'warning', label: 'WARNING' },
   error: { variant: 'error', label: 'ERROR' },
+  fatal: { variant: 'error', label: 'FATAL' },
 };
 
 export default function LogDetailView({ entry }: LogDetailViewProps) {
@@ -94,7 +95,7 @@ export default function LogDetailView({ entry }: LogDetailViewProps) {
           </h2>
         </div>
         <div className="p-4">
-          <p className={`text-sm ${payload.level === 'error' ? 'text-red-600 dark:text-red-400' : payload.level === 'warn' ? 'text-yellow-600 dark:text-yellow-400' : 'text-gray-900 dark:text-white'}`}>
+          <p className={`text-sm ${payload.level === 'error' || payload.level === 'fatal' ? 'text-red-600 dark:text-red-400' : payload.level === 'warn' ? 'text-yellow-600 dark:text-yellow-400' : 'text-gray-900 dark:text-white'}`}>
             {payload.message}
           </p>
         </div>

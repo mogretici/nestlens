@@ -1,14 +1,15 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Entry, MonitoredTag, TagWithCount } from '../types';
 import { STORAGE, StorageInterface } from './storage/storage.interface';
 import { MAX_TAGS_PER_ENTRY, boundTag, normalizeTag } from './storage/tag-normalization';
+import { InternalLogger } from './internal-logger';
 
 /**
  * Service for managing tags and auto-tagging entries
  */
 @Injectable()
 export class TagService {
-  private readonly logger = new Logger(TagService.name);
+  private readonly logger = new InternalLogger(TagService.name);
 
   constructor(
     @Inject(STORAGE)
@@ -257,7 +258,7 @@ export class TagService {
     tags.push(payload.level.toUpperCase());
 
     // Error/warning tags
-    if (payload.level === 'error') {
+    if (payload.level === 'error' || payload.level === 'fatal') {
       tags.push('ERROR');
     } else if (payload.level === 'warn') {
       tags.push('WARNING');

@@ -19,7 +19,12 @@ import * as ts from 'typescript';
 const ROOT = resolve(__dirname, '..', '..', '..');
 
 /** `[page, heading]` of each section whose snippets are compiled. */
-const SECTIONS: readonly [string, string][] = [['watchers/graphql.md', '### Manual Wiring']];
+const SECTIONS: readonly [string, string][] = [
+  ['watchers/graphql.md', '### Manual Wiring'],
+  // pino's hooks and winston's transport, typed without either library,
+  // handed to nestjs-pino's and nest-winston's own option types.
+  ['watchers/log.md', '## Keep Your Own Logger'],
+];
 
 const READER_SUPPLIES = `
 import type { INestApplication } from '@nestjs/common';
@@ -31,6 +36,9 @@ declare const resolvers: { Query: Record<string, () => unknown> };
 declare const fastify: FastifyInstance;
 export {};
 `;
+
+/** The reader's root module, which a `main.ts` snippet imports. */
+const READER_MODULES = { 'app.module.ts': 'export class AppModule {}\n' };
 
 /** The TypeScript blocks between a heading and the next heading of its level or higher. */
 const snippetsOf = (page: string, heading: string): string[] => {
@@ -52,9 +60,16 @@ const snippetsOf = (page: string, heading: string): string[] => {
  */
 const compileAll = (snippets: readonly string[]): string[][] => {
   const files = snippets.map((_code, index) => join(ROOT, 'src', `__docs_snippet_${index}__.ts`));
-  const sources = new Map(
-    files.map((file, index) => [file, `${snippets[index]}\n${READER_SUPPLIES}`]),
-  );
+  const sources = new Map([
+    ...files.map((file, index): [string, string] => [
+      file,
+      `${snippets[index]}\n${READER_SUPPLIES}`,
+    ]),
+    ...Object.entries(READER_MODULES).map(([name, code]): [string, string] => [
+      join(ROOT, 'src', name),
+      code,
+    ]),
+  ]);
   const options: ts.CompilerOptions = {
     strict: true,
     noEmit: true,

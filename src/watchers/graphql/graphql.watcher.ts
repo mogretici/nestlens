@@ -9,7 +9,6 @@
 import {
   Inject,
   Injectable,
-  Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
   OnModuleInit,
@@ -30,6 +29,7 @@ import {
   SubscriptionTracker,
   createSubscriptionTracker,
 } from './subscription/subscription.tracker';
+import { InternalLogger } from '../../core/internal-logger';
 
 /**
  * Detected GraphQL server type
@@ -61,7 +61,7 @@ export type RegistrationMode = 'pending' | 'auto' | 'manual';
 export class GraphQLWatcher
   implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy, ReportsWatcherStatus
 {
-  private readonly logger = new Logger(GraphQLWatcher.name);
+  private readonly logger = new InternalLogger(GraphQLWatcher.name);
   private config!: ResolvedGraphQLConfig;
   private adapter?: BaseGraphQLAdapter;
   private subscriptionTracker?: SubscriptionTracker;

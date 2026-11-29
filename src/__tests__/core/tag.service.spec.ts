@@ -381,6 +381,18 @@ describe('TagService', () => {
         expect(tags).toContain('ERROR');
       });
 
+      it('tags a fatal line FATAL and ERROR, so an ERROR filter finds it', async () => {
+        const entry = {
+          id: 1,
+          type: 'log' as const,
+          payload: { level: 'fatal', message: 'Out of memory' },
+        } as Entry;
+
+        const tags = await service.autoTag(entry);
+
+        expect(tags).toEqual(expect.arrayContaining(['FATAL', 'ERROR']));
+      });
+
       it('should add WARNING tag for warn level', async () => {
         // Arrange
         const entry = {

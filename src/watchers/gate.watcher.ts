@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
 import { markStructure } from '../core/payload-structure';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The context a check records. The subject's fields are its data; the user's
@@ -69,7 +63,7 @@ const readGateArguments = (method: string, args: unknown[]): GateArguments => {
  */
 @Injectable()
 export class GateWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(GateWatcher.name);
+  private readonly logger = new InternalLogger(GateWatcher.name);
   private readonly config: GateWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: GateWatcher[] = [];

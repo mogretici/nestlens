@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Subscription } from 'rxjs';
 import {
   AlertingConfig,
@@ -16,6 +9,7 @@ import {
 } from '../nestlens.config';
 import { Entry, EntryType } from '../types';
 import { CollectorService } from './collector.service';
+import { InternalLogger } from './internal-logger';
 
 const DEFAULT_EVENTS: EntryType[] = ['exception'];
 const DEFAULT_THROTTLE_MS = 60_000;
@@ -73,7 +67,7 @@ const isFailure = (entry: Entry): boolean => {
     case 'notification':
       return entry.payload.status === 'failed';
     case 'log':
-      return entry.payload.level === 'error';
+      return entry.payload.level === 'error' || entry.payload.level === 'fatal';
     default:
       return false;
   }
@@ -112,7 +106,7 @@ const describeWebhook = (webhook: AlertingWebhook, index: number): string => {
  */
 @Injectable()
 export class AlertingService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(AlertingService.name);
+  private readonly logger = new InternalLogger(AlertingService.name);
   private readonly config?: AlertingConfig;
   private subscription?: Subscription;
   /** dedup key -> last sent timestamp (ms). */

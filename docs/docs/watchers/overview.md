@@ -146,7 +146,7 @@ There are three places to read it:
 
   ```text
   WARN [NestLens] 2 enabled watchers are recording nothing, so their tabs stay empty:
-    watchers.log: NestLensLogger is not the application logger and nothing has called it: app.useLogger(app.get(NestLensLogger)) installs it. Fix: https://nestlens-docs.vercel.app/docs/watchers/log#using-nestlens-logger
+    watchers.log: The application logs through Nest's own console logger, which NestLens does not replace on its own: app.useLogger(app.get(NestLensLogger)) prints the same lines and records them. Fix: https://nestlens-docs.vercel.app/docs/watchers/log#using-nestlens-logger
     watchers.redis: No Redis client is provided under NESTLENS_REDIS_CLIENT. Fix: https://nestlens-docs.vercel.app/docs/watchers/redis#provide-redis-client-to-nestlens
   Switch off one you do not use with `watchers.<name>: false`. GET /nestlens/__nestlens__/api/watchers reports every watcher as it is now.
   ```
@@ -202,7 +202,7 @@ added to the request path.
 | Request | It is switched on: it is a global interceptor. | — |
 | Exception | No global filter of the application's that takes every exception is tried before it. | `waiting`: a `@Catch()`, `@Catch(Error)` or `@Catch(Object)` filter registered after it — `app.useGlobalFilters()` before the application starts, or `APP_FILTER` in a module imported after `NestLensModule` — takes them first. |
 | Query | A TypeORM `DataSource` or a Prisma client was among the providers at bootstrap: a client of Prisma 6.13 or earlier through its `$use` middleware, with or without logging; from 6.14 on, one built with a query log option. | `waiting`: none was; every Prisma client from 6.14 on was built without query logging; or each is recorded by another application in the same process, until that application closes and this one takes it over. A client made with `$extends` is not found: it has neither `$on` nor `$use`. |
-| Log | `NestLensLogger` is the application logger (`app.useLogger(app.get(NestLensLogger))`), or something has called it. | `waiting` |
+| Log | `NestLensLogger` is the application logger (`app.useLogger(app.get(NestLensLogger))`); the application's own logger is wrapped — when the application initialises, or by `wrap()`; `pinoHooks()` or `winstonTransport()` was handed out; or something has called `NestLensLogger`. | `waiting`: the application prints with Nest's own console logger or `@nestjs/testing`'s, which are not wrapped; logs nothing (`logger: false`); or installed a logger after the application initialised. |
 | Cache | A cache manager under `CACHE_MANAGER` was wrapped. | `waiting` |
 | Event | An emitter under `NESTLENS_EVENT_EMITTER` was wrapped. | `waiting` |
 | Job | `setupQueue()`, `setupBullMQQueue()` or `setupQueueWithEvents()` has registered a queue. | `waiting`, also while `setupBullMQQueue()` waits for its Redis connection. |

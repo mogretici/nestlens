@@ -1,6 +1,6 @@
-import { Logger } from '@nestjs/common';
+import { InternalLogger } from '../internal-logger';
 
-const logger = new Logger('RedisStorage');
+const logger = new InternalLogger('RedisStorage');
 
 /**
  * The connection URL with the configured database in it.

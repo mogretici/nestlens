@@ -52,6 +52,7 @@ describe("events: 'failures'", () => {
     ['a job that failed', entry('job', { status: 'failed', name: 'email' }), true],
     ['a schedule that failed', entry('schedule', { status: 'failed', name: 'nightly' }), true],
     ['an error log', entry('log', { level: 'error', message: 'x' }), true],
+    ['a fatal log', entry('log', { level: 'fatal', message: 'x' }), true],
     ['a request that worked', entry('request', { statusCode: 200, path: '/a' }), false],
     ['a request the caller got wrong', entry('request', { statusCode: 404, path: '/a' }), false],
     ['a query the caller got wrong', entry('graphql', { hasErrors: true, statusCode: 400 }), false],

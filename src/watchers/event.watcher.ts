@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleInit,
-  Optional,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, Optional, OnModuleDestroy } from '@nestjs/common';
 import { DiscoveryService, ModuleRef, ModulesContainer } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -15,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The EventEmitter2 surface this watcher touches.
@@ -53,7 +47,7 @@ export const NESTLENS_EVENT_EMITTER = Symbol('NESTLENS_EVENT_EMITTER');
 
 @Injectable()
 export class EventWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(EventWatcher.name);
+  private readonly logger = new InternalLogger(EventWatcher.name);
   private readonly config: EventWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: EventWatcher[] = [];

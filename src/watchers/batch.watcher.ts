@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { CollectorService } from '../core/collector.service';
 import { attachHosts } from './host-token';
@@ -14,6 +7,7 @@ import { BatchEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * Token for injecting batch processor service
@@ -27,7 +21,7 @@ export const NESTLENS_BATCH_PROCESSOR = Symbol('NESTLENS_BATCH_PROCESSOR');
  */
 @Injectable()
 export class BatchWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(BatchWatcher.name);
+  private readonly logger = new InternalLogger(BatchWatcher.name);
   private readonly config: BatchWatcherConfig;
   /** A watcher for each further host provided under the same token. */
   private siblings: BatchWatcher[] = [];

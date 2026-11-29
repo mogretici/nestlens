@@ -75,7 +75,7 @@ Available on every list:
 
 ### Log Filters
 
-- **Levels** (`levels`) - debug, log, warn, error, verbose
+- **Levels** (`levels`) - verbose, debug, log, warn, error, fatal
 - **Contexts** (`contexts`) - Logger context names
 
 ### Event Filters

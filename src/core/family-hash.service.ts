@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { Entry } from '../types';
+import { InternalLogger } from './internal-logger';
 
 /**
  * Service for generating family hashes to group similar entries
@@ -28,7 +29,7 @@ const bounded = (value: unknown): string => {
 
 @Injectable()
 export class FamilyHashService {
-  private readonly logger = new Logger(FamilyHashService.name);
+  private readonly logger = new InternalLogger(FamilyHashService.name);
 
   /**
    * Generate a family hash for an entry
@@ -97,8 +98,8 @@ export class FamilyHashService {
     if (entry.type !== 'log') return undefined;
     const payload = entry.payload;
 
-    // Only hash error and warning logs
-    if (payload.level !== 'error' && payload.level !== 'warn') {
+    // Only hash fatal, error and warning logs
+    if (payload.level !== 'fatal' && payload.level !== 'error' && payload.level !== 'warn') {
       return undefined;
     }
 

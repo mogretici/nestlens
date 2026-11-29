@@ -5,13 +5,14 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import { Logger } from '@nestjs/common';
+
 import { CollectorService } from '../../../core/collector.service';
 import { GraphQLPayload } from '../../../types';
 import { ResolvedGraphQLConfig, ResolvedSubscriptionConfig } from '../types';
 import { hashQuery, truncateQuery } from '../utils/query-parser';
 import { sanitizeVariables, sanitizeResponse } from '../utils/variable-sanitizer';
 import { ConnectionStore, createConnectionStore } from './connection.store';
+import { InternalLogger } from '../../../core/internal-logger';
 
 /**
  * Subscription metrics for verification
@@ -64,7 +65,7 @@ export interface SubscriptionLifecycleEvent {
  * Manages subscription lifecycle tracking and message collection.
  */
 export class SubscriptionTracker {
-  private readonly logger = new Logger('GraphQLSubscriptions');
+  private readonly logger = new InternalLogger('GraphQLSubscriptions');
   private connectionStore: ConnectionStore;
   private config: ResolvedSubscriptionConfig;
   private graphqlConfig: ResolvedGraphQLConfig;

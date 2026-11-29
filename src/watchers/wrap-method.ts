@@ -25,9 +25,9 @@
  * lost, never an exception raised inside a method the application called for
  * its own reasons.
  */
-import { Logger } from '@nestjs/common';
+import { InternalLogger } from '../core/internal-logger';
 
-const logger = new Logger('NestLensWatcher');
+const logger = new InternalLogger('NestLensWatcher');
 
 /** What happened when the wrapped method ran. */
 export interface MethodOutcome<C = undefined> {

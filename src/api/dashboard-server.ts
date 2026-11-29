@@ -27,6 +27,7 @@ import { WatcherStatusService } from '../watchers/watcher-status.service';
 import { NestLensGuard } from './api.guard';
 import { SpaRouteRegistrar } from './spa-wildcard';
 import { toBaseHref } from './route-path';
+import { InternalLogger } from '../core/internal-logger';
 
 /** The resolved `server` block, provided only when one was configured. */
 export const NESTLENS_SERVER_CONFIG = Symbol('NESTLENS_SERVER_CONFIG');
@@ -199,7 +200,7 @@ function createAdapter(preferredType: string | undefined): AbstractHttpAdapter {
  */
 @Injectable()
 export class NestLensDashboardServer implements OnApplicationBootstrap, OnModuleDestroy {
-  private readonly logger = new Logger('NestLens');
+  private readonly logger = new InternalLogger('NestLens');
   private application?: INestApplication;
   private bound?: AddressInfo;
   /**

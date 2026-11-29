@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { CollectorService } from '../core/collector.service';
 import { JobWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { JobEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { InternalLogger } from '../core/internal-logger';
 
 /**
  * The Bull / BullMQ surface this watcher touches.
@@ -73,7 +74,7 @@ function isQueueEvents(value: unknown): value is BullQueueEventsLike {
 
 @Injectable()
 export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcherStatus {
-  private readonly logger = new Logger(JobWatcher.name);
+  private readonly logger = new InternalLogger(JobWatcher.name);
   private readonly config: JobWatcherConfig;
   /**
    * Jobs seen going active, so a completion can be given a duration — and a

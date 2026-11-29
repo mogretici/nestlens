@@ -293,7 +293,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'List recorded log lines, newest first. Pass level (log, error, warn, debug, verbose) to narrow to one level.',
+      'List recorded log lines, newest first. Pass level (verbose, debug, log, warn, error, fatal) to narrow to one level.',
   })
   @Get('logs')
   async getLogs(@Query() query: LogsQueryDto, @Res() _res?: unknown) {

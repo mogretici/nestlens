@@ -113,7 +113,7 @@ export interface ExceptionPayload {
 }
 
 export interface LogPayload {
-  level: 'debug' | 'log' | 'warn' | 'error' | 'verbose';
+  level: 'verbose' | 'debug' | 'log' | 'warn' | 'error' | 'fatal';
   message: string;
   context?: string;
   stack?: string;
