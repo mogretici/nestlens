@@ -29,6 +29,11 @@ export class CollectorService implements OnModuleDestroy {
   private readonly logger = new InternalLogger(CollectorService.name);
   private buffer: Entry[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  /**
+   * Entries a watcher has begun and not collected yet, each with a way to
+   * finish it at once. See {@link holdForShutdown}.
+   */
+  private readonly held = new Map<Promise<void>, () => void>();
   private readonly BUFFER_SIZE = 100;
   private readonly FLUSH_INTERVAL = 1000; // 1 second
   /**
@@ -620,11 +625,28 @@ export class CollectorService implements OnModuleDestroy {
    * situation where it applies, since a storage that is not answering was not
    * going to keep them anyway.
    */
+  /**
+   * Keeps the final flush waiting for an entry a watcher is still completing.
+   *
+   * The request watcher waits for a failed request's answer, which the
+   * application's exception filter writes after the watcher has seen the
+   * error. Nest runs `onModuleDestroy` — this flush — before it closes the
+   * HTTP server, so a request still waiting for its answer was collected after
+   * the flush and lost. At shutdown each held entry is told to finish now,
+   * with what it has, and the flush waits for it under the same deadline.
+   */
+  holdForShutdown(completed: Promise<void>, finishNow: () => void): void {
+    this.held.set(completed, finishNow);
+    void completed.finally(() => this.held.delete(completed));
+  }
+
   async shutdown(): Promise<void> {
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
     }
+
+    for (const finishNow of this.held.values()) finishNow();
 
     await this.flushBeforeShutdown();
     this.entrySubject.complete();
@@ -641,7 +663,11 @@ export class CollectorService implements OnModuleDestroy {
     });
 
     try {
-      const outcome = await Promise.race([this.flush().then(() => 'flushed' as const), deadline]);
+      const held = Promise.allSettled([...this.held.keys()]);
+      const outcome = await Promise.race([
+        held.then(() => this.flush()).then(() => 'flushed' as const),
+        deadline,
+      ]);
 
       if (outcome === 'timeout') {
         this.logger.warn(

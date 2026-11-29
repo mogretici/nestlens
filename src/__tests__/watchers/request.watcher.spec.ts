@@ -75,6 +75,7 @@ describe('RequestWatcher', () => {
     mockCollector = {
       collect: vi.fn(),
       collectImmediate: vi.fn(),
+      holdForShutdown: vi.fn(),
       shutdown: vi.fn(),
     } as unknown as Mocked<CollectorService>;
 

@@ -42,39 +42,54 @@ const ANSWER_WAIT_MS = 5000;
 
 interface Answerable {
   statusCode?: number;
+  headersSent?: boolean;
   writableEnded?: boolean;
   raw?: Answerable;
   once?(event: 'finish' | 'close', listener: () => void): unknown;
 }
 
+/** A failed request's status, once its answer is out, and a way to stop waiting for it. */
+interface Answer {
+  readonly status: Promise<number>;
+  /** Settles `status` at once: the answered status if one went out, `fallback` if not. */
+  readonly now: () => void;
+}
+
 /**
- * The status a response went out with, once it has; `fallback` when it does
- * not finish within {@link ANSWER_WAIT_MS}. Express hands the response
- * itself, Fastify a reply over it (`raw`).
+ * The status a response went out with, once it has; `fallback` when no answer
+ * went out — none within {@link ANSWER_WAIT_MS}, a connection closed first, or
+ * {@link Answer.now} called before one did. Express hands the response itself,
+ * Fastify a reply over it (`raw`).
+ *
+ * The status is read only once the headers are sent: before that it is the
+ * 200 Node starts every response with, not an answer.
  */
-const answeredStatus = (response: unknown, fallback: number): Promise<number> => {
+const answeredStatus = (response: unknown, fallback: number): Answer => {
   const reply = response as Answerable | undefined;
   const raw = reply?.raw ?? reply;
   const read = (): number => {
     const status = raw?.statusCode ?? reply?.statusCode;
-    return typeof status === 'number' && status > 0 ? status : fallback;
+    return raw?.headersSent && typeof status === 'number' && status > 0 ? status : fallback;
   };
-  if (!raw?.once) return Promise.resolve(fallback);
-  if (raw.writableEnded) return Promise.resolve(read());
+  if (!raw?.once) return { status: Promise.resolve(fallback), now: () => undefined };
+  if (raw.writableEnded) return { status: Promise.resolve(read()), now: () => undefined };
 
-  return new Promise((resolve) => {
+  let settle!: () => void;
+  const status = new Promise<number>((resolve) => {
     let settled = false;
-    const settle = (status: number): void => {
+    settle = (): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(status);
+      resolve(read());
     };
-    const timer = setTimeout(() => settle(fallback), ANSWER_WAIT_MS);
+    const timer = setTimeout(settle, ANSWER_WAIT_MS);
     timer.unref?.();
-    raw.once?.('finish', () => settle(read()));
-    raw.once?.('close', () => settle(read()));
+    raw.once?.('finish', settle);
+    raw.once?.('close', settle);
   });
+
+  return { status, now: settle };
 };
 
 @Injectable()
@@ -263,49 +278,59 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
           // filter has: the error path runs before any filter, and the
           // thrown value's status is not always the answer — a catch-all
           // filter of the application's can turn any exception into a 422.
-          const statusCode = await answeredStatus(response, error.status ?? 500);
+          const answer = answeredStatus(response, error.status ?? 500);
+          let completed!: () => void;
+          this.collector.holdForShutdown(
+            new Promise<void>((resolve) => (completed = resolve)),
+            answer.now,
+          );
+          try {
+            const statusCode = await answer.status;
 
-          // Capture response headers (Telescope-like)
-          const responseHeaders = this.captureResponseHeaders(response);
+            // Capture response headers (Telescope-like)
+            const responseHeaders = this.captureResponseHeaders(response);
 
-          // Await tags
-          const tags = await tagsPromise;
+            // Await tags
+            const tags = await tagsPromise;
 
-          const payload: RequestEntry['payload'] = {
-            method: request.method,
-            url: request.originalUrl || request.url,
-            path: requestPath,
-            query: request.query as Record<string, unknown>,
-            params: request.params as Record<string, unknown>,
-            headers,
-            body,
-            ip: this.getClientIp(request),
-            userAgent: request.headers['user-agent'],
-            statusCode,
-            // The handler threw something it did not mean as an answer: not
-            // an HttpException below 500. A failure however the response
-            // reads, which is what `failures-only` keeps.
-            ...((error.status ?? 500) >= 500 ? { failed: true } : {}),
-            responseBody: markStructure(
-              { error: error.message, name: error.name },
-              FAILED_RESPONSE,
-            ),
-            responseHeaders,
-            duration,
-            memory,
-            // Telescope-like fields
-            controllerAction: controllerInfo.controllerAction,
-            handler: controllerInfo.handler,
-            user,
-            session,
-            tags,
-            // GraphQL detection flag
-            isGraphQL,
-            ...nPlusOne,
-            ...replayOf,
-          };
+            const payload: RequestEntry['payload'] = {
+              method: request.method,
+              url: request.originalUrl || request.url,
+              path: requestPath,
+              query: request.query as Record<string, unknown>,
+              params: request.params as Record<string, unknown>,
+              headers,
+              body,
+              ip: this.getClientIp(request),
+              userAgent: request.headers['user-agent'],
+              statusCode,
+              // The handler threw something it did not mean as an answer: not
+              // an HttpException below 500. A failure however the response
+              // reads, which is what `failures-only` keeps.
+              ...((error.status ?? 500) >= 500 ? { failed: true } : {}),
+              responseBody: markStructure(
+                { error: error.message, name: error.name },
+                FAILED_RESPONSE,
+              ),
+              responseHeaders,
+              duration,
+              memory,
+              // Telescope-like fields
+              controllerAction: controllerInfo.controllerAction,
+              handler: controllerInfo.handler,
+              user,
+              session,
+              tags,
+              // GraphQL detection flag
+              isGraphQL,
+              ...nPlusOne,
+              ...replayOf,
+            };
 
-          this.collector.collect('request', payload, requestId);
+            this.collector.collect('request', payload, requestId);
+          } finally {
+            completed();
+          }
         },
       }),
     );
