@@ -20,7 +20,8 @@ bus it went through.
   throws something that is not an `Error` — `undefined` included — is `failed`
 - Duration of a command or a query
 - Payload: the command, query or event itself
-- Result: what the handler of a command or a query returned
+- Result: what the handler of a command or a query returned — with
+  `capturePayload: false`, only if `captureResult: true` says so
 - Error messages
 - Metadata: `timestamp`, `userId`, `correlationId` and `version`, when the
   message has them. They are copied out of the payload, so they are recorded
@@ -59,7 +60,7 @@ NestLensModule.forRoot({
 |--------|------|---------|-------------|
 | `enabled` | boolean | `false` | Enable/disable command, query and event tracking |
 | `capturePayload` | boolean | `true` | Capture the command, query or event, and the metadata read from it |
-| `captureResult` | boolean | `true` | Capture what a command or query returned |
+| `captureResult` | boolean | `capturePayload` | Capture what a command or query returned; unset, it follows `capturePayload` |
 | `maxPayloadSize` | number | `64 * 1024` | Max payload size (bytes). `0` records the size only, never the content or the metadata |
 
 ## Payload Structure

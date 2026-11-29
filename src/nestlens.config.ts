@@ -319,7 +319,7 @@ export interface OpenTelemetryConfig {
 export interface CommandWatcherConfig {
   enabled?: boolean;
   capturePayload?: boolean; // default: true - the message, and the metadata read from it
-  captureResult?: boolean; // default: true
+  captureResult?: boolean; // default: capturePayload's value - what a command or query returned
   maxPayloadSize?: number; // bytes, default: 64KB; 0 captures none
 }
 
