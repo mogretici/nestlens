@@ -301,8 +301,14 @@ export class ExceptionWatcher
     }
 
     // The answer goes out through the HTTP adapter, which any other context
-    // does not have. GraphQL errors are recorded by the GraphQL watcher.
+    // does not have. GraphQL errors are recorded by the GraphQL watcher; what
+    // answers one is the application's filter, if Nest would have chosen one
+    // — commonly a `GraphQLError` carrying its message and code — and the
+    // exception itself, rethrown, if not, which is what Nest does without a
+    // filter.
     if (contextType !== 'http') {
+      const next = this.filterAfter(exception);
+      if (next) return next.catch(exception, host) as Observable<unknown> | void;
       throw exception;
     }
 

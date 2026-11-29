@@ -509,8 +509,11 @@ Nest gives an exception to one global filter, the last registered whose
   answered with Nest's default. Measured on a deployment: a 500 where the
   application's filter answers 422. NestLens's filter now records the
   exception and hands it to the filter Nest would have chosen without it,
-  answering as Nest does only when there is none. **What your application
-  answers is what it answered before NestLens was installed.**
+  answering as Nest does only when there is none — for an HTTP request, a
+  GraphQL resolver (where NestLens's filter rethrew, so your filter's
+  `GraphQLError` never reached the client) and a microservice message alike.
+  **What your application answers is what it answered before NestLens was
+  installed.**
 - A catch-all passed to `app.useGlobalFilters()`, or provided in a module
   imported after `NestLensModule`, is tried first and took every exception,
   so none was recorded. The request watcher now records what a handler, an

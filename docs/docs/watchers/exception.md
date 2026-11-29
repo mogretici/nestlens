@@ -289,6 +289,13 @@ answers as Nest does only when there is none. A catch-all of yours provided as
 NestLens's first; before 0.21.0 it then answered with Nest's default, a 500,
 where your filter answers otherwise.
 
+The same holds for a GraphQL resolver's exception and a microservice's: the
+filter Nest would have chosen answers — a `GqlExceptionFilter` of yours with the
+`GraphQLError` it returns, its message and `extensions.code` — and with none,
+the exception goes on as Nest would send it. Before 0.21.0, NestLens's filter
+rethrew a GraphQL exception, and your filter's error never reached the client.
+Measured on Apollo with Express and on Mercurius with Fastify.
+
 Measured on Express and Fastify, with the request watcher on (the default):
 
 | Your filter, and where it is registered | Who answers | What NestLens records |
