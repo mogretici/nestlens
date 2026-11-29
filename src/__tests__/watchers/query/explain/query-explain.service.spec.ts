@@ -527,6 +527,31 @@ describe('QueryExplainService', () => {
       expect(pg.released).toHaveBeenCalledTimes(1);
     });
 
+    it('plans at most two at once, and refuses a third as busy', async () => {
+      const answers: ((rows: unknown) => void)[] = [];
+      const pg = dataSource('postgres', (sql) =>
+        sql.startsWith('EXPLAIN')
+          ? new Promise((resolve) => answers.push(() => resolve([{ 'QUERY PLAN': PG_PLAN }])))
+          : [],
+      );
+      const subject = service();
+      subject.registerDataSource('default', pg.source);
+
+      const first = subject.explain(entry({}));
+      const second = subject.explain(entry({}));
+      const third = await refusal(subject.explain(entry({})));
+      expect(third).toMatchObject({ kind: 'busy' });
+
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers.forEach((answer) => answer(undefined));
+      await Promise.all([first, second]);
+
+      const fourth = subject.explain(entry({}));
+      await vi.waitFor(() => expect(answers).toHaveLength(3));
+      answers[2]!(undefined);
+      await expect(fourth).resolves.toMatchObject({ database: 'postgres' });
+    });
+
     it('cuts a very large plan, and says so', async () => {
       const huge = [{ Plan: { 'Node Type': 'Seq Scan', Filter: 'x'.repeat(300_000) } }];
       const pg = dataSource('postgres', (sql) =>

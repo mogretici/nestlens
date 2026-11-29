@@ -24,6 +24,7 @@ import { NestLensConfig, NESTLENS_API_PREFIX, NESTLENS_CONFIG } from '@/nestlens
 import { EntryType, CursorPaginatedResponse, CursorPaginationParams, Entry } from '@/types';
 import { NestLensGuard } from './api.guard';
 import { SameOriginGuard } from './same-origin.guard';
+import { SameOriginReadGuard } from './same-origin-read.guard';
 import { ErrorCode } from './constants/error-codes';
 import { ExplainError, QueryExplainService } from '../watchers/query/explain/query-explain.service';
 import {
@@ -315,6 +316,7 @@ export class NestLensApiController {
       "The database's plan for one recorded SELECT, by query entry id: EXPLAIN (never EXPLAIN ANALYZE) on the DataSource or Prisma client that ran it, with its recorded parameters, read-only and time-limited. Postgres and MySQL answer JSON, SQLite the sqlite3 shell's tree. Refused, with a reason, for anything but one SELECT, for masked parameters the database cannot plan without, and in production unless watchers.query.explain is true.",
   })
   @Get('queries/:id/explain')
+  @UseGuards(SameOriginReadGuard)
   async explainQuery(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {
     const entry = await this.storage.findById(id);
     if (!entry) throw NestLensApiException.entryNotFound(id);
@@ -329,6 +331,9 @@ export class NestLensApiController {
       return { data: await this.queryExplain.explain(entry) };
     } catch (error) {
       if (!(error instanceof ExplainError)) throw error;
+      if (error.kind === 'busy') {
+        throw new NestLensApiException(ErrorCode.RATE_LIMITED, error.message);
+      }
       if (error.kind === 'disabled') {
         throw new NestLensApiException(ErrorCode.FORBIDDEN, error.message);
       }

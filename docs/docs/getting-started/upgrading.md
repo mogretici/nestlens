@@ -72,6 +72,9 @@ away as `GET queries/:id/explain` and the MCP tool `explain_query`; see
 [Query plans](../watchers/query.md#query-plans-explain). It sends `EXPLAIN`,
 never `EXPLAIN ANALYZE`, to the connection that ran the query.
 
+It takes the cross-site checks the routes that change something take, and
+plans two at a time (a third gets `429`).
+
 On in `development`, `local` and `test`, and gated like request replay
 everywhere else: in `production` or `staging` it answers `403` until the
 environment is listed. `false` switches it off everywhere:

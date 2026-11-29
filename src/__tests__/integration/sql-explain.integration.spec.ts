@@ -143,6 +143,26 @@ describe('GET queries/:id/explain (TypeORM on better-sqlite3, real HTTP)', () =>
     expect(response.body.error.details).toEqual({ reason: 'not-a-query' });
   });
 
+  // A GET changes nothing, but this one runs a statement on the
+  // application's database: a page on another site could make a browser the
+  // guard lets in ask for plans, as many as it likes.
+  it.each([
+    ['Sec-Fetch-Site: cross-site', { 'Sec-Fetch-Site': 'cross-site' }],
+    ['Sec-Fetch-Site: same-site', { 'Sec-Fetch-Site': 'same-site' }],
+    ['a foreign Origin', { Origin: 'https://evil.example' }],
+  ])('refuses a request another site made: %s', async (_name, headers) => {
+    const select = (await queriesOf(app)).find((entry) => entry.payload.query.startsWith('SELECT'));
+
+    await explain(select!.id!).set(headers).expect(403);
+  });
+
+  it('answers the dashboard and a script', async () => {
+    const select = (await queriesOf(app)).find((entry) => entry.payload.query.startsWith('SELECT'));
+
+    await explain(select!.id!).set('Sec-Fetch-Site', 'same-origin').expect(200);
+    await explain(select!.id!).expect(200);
+  });
+
   it('answers 404 for an id nothing was recorded under, and 400 for one that is not a number', async () => {
     await explain(999_999).expect(404);
     await explain('1;DROP').expect(400);

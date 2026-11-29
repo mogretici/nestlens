@@ -10,6 +10,13 @@ import { ExplainDialect, Placeholders, explainableStatement } from './explainabl
 /** How long the database is given to plan a statement, in milliseconds. */
 export const EXPLAIN_TIMEOUT_MS = 5000;
 
+/**
+ * How many plans may be in flight at once. Each holds a connection of the
+ * application's pool for up to {@link EXPLAIN_TIMEOUT_MS}; a third is refused
+ * as busy, with a 429, rather than queued behind them.
+ */
+export const MAX_EXPLAINS_IN_FLIGHT = 2;
+
 /** How much of a plan is returned, in characters. */
 export const MAX_PLAN_LENGTH = 100_000;
 
@@ -114,7 +121,7 @@ export interface ExplainResult {
  */
 export class ExplainError extends Error {
   constructor(
-    readonly kind: 'disabled' | 'refused' | 'failed',
+    readonly kind: 'disabled' | 'refused' | 'failed' | 'busy',
     message: string,
     readonly reason?: ExplainRefusal,
   ) {
@@ -318,6 +325,7 @@ export class QueryExplainService {
   private readonly dataSources = new Map<string, ExplainDataSource>();
   private readonly prismaClients = new Set<ExplainPrismaClient>();
   private readonly maskReplacement: string;
+  private inFlight = 0;
 
   constructor(
     @Inject(NESTLENS_CONFIG) config: NestLensConfig,
@@ -375,7 +383,19 @@ export class QueryExplainService {
       generic: false,
     };
 
-    const plan = await this.plan(target, request, values.missing);
+    if (this.inFlight >= MAX_EXPLAINS_IN_FLIGHT) {
+      throw new ExplainError(
+        'busy',
+        `${MAX_EXPLAINS_IN_FLIGHT} query plans are being asked for already; try again when one is done.`,
+      );
+    }
+    this.inFlight += 1;
+    let plan: Awaited<ReturnType<QueryExplainService['plan']>>;
+    try {
+      plan = await this.plan(target, request, values.missing);
+    } finally {
+      this.inFlight -= 1;
+    }
     this.logger.log(`Planned query entry ${entry.id ?? '?'} on ${target.database}`);
 
     const truncated = plan.text.length > MAX_PLAN_LENGTH;

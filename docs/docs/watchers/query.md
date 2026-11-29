@@ -333,6 +333,14 @@ so what reaches it is narrow:
   and never with the connection's settings. The plan is not stored.
 - **Behind NestLensGuard**, like every other route, and logged
   (`Planned query entry 42 on postgres`).
+- **Only from the dashboard's own origin, or from no browser at all.** It is
+  a `GET`, but it runs a statement on your database, so it takes the
+  cross-site checks the routes that change something take: `Sec-Fetch-Site:
+  cross-site` or `same-site` and a foreign `Origin` are refused with `403`
+  ([Cross-Site Requests](../security/access-control.md#cross-site-requests)).
+  `curl`, scripts and `nestlens-mcp` send neither header and pass.
+- **Two at a time.** A third plan asked for while two are in flight is refused
+  with `429`; each holds a connection of your pool for up to 5 seconds.
 - **Only where the environment allows it.** On in `development`, `local` and
   `test`. Anywhere else — `production`, `staging` — the route answers `403`
   naming the environment, until `watchers.query.explain.allowedEnvironments`
