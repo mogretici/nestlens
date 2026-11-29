@@ -200,7 +200,7 @@ nothing here can decide about it, and these watchers record what they are shown:
 | Mail | `text`, `html` | Free text. A token pasted into an email body reads like any other sentence. |
 | Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. |
 
-Two things do get masked wherever they appear, because their shape is
+Three things do get masked wherever they appear, because their shape is
 unambiguous:
 
 - **Query strings inside URLs.** `GET /reset?token=abc` is masked in `url` as
@@ -208,6 +208,30 @@ unambiguous:
 - **Credentials inside URLs.** `postgres://app:hunter2@db/orders` keeps the
   user and host and loses the password — in `url`, `connectionString`,
   `connectionUri` and `dsn`.
+- **Credentials in a URL's path**, for the APIs that take one there. The
+  segment holding the secret is masked and the rest of the path kept, in an
+  outgoing call's `url` and `path` and a request's or exception's `url`:
+
+  | API | Recorded as |
+  | --- | --- |
+  | Telegram Bot API | `/bot123456:***REDACTED***/sendMessage`, and `/file/bot123456:***REDACTED***/…` |
+  | Slack incoming webhook | `/services/T…/B…/***REDACTED***` |
+  | Discord webhook | `/api/webhooks/1234/***REDACTED***`, with or without `/v10` |
+
+  Add your own with `sensitiveUrlPaths`: each pattern is matched against the
+  path, without the query string, and every capture group is masked. The
+  replacement is percent-encoded where a path cannot hold it.
+
+  ```typescript
+  NestLensModule.forRoot({
+    security: {
+      dataMasking: {
+        // https://ci.example.com/hooks/<32 hex characters>
+        sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
+      },
+    },
+  });
+  ```
 
 Where a watcher in the table above would record something you cannot store,
 turn it off, narrow it with `filter`, or add the field's exact name to
@@ -234,6 +258,8 @@ NestLensModule.forRoot({
       sensitiveUserFields: ['mfaSecret'],
       // Replacement string. Default: '***REDACTED***'
       maskReplacement: '***REDACTED***',
+      // Credentials in a URL path, added to Telegram, Slack and Discord's
+      sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
     },
 
     // Stack trace handling: 'none' | 'partial' | 'full'

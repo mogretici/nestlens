@@ -686,6 +686,14 @@ export interface SecurityConfig {
     sensitiveUserFields?: MaskingTerms;
     /** Replacement string for masked values. Default: '***REDACTED***' */
     maskReplacement?: string;
+    /**
+     * Patterns for a credential carried in a URL's path, added to the built-in
+     * Telegram bot, Slack webhook and Discord webhook ones. Matched against
+     * every URL NestLens masks — an outgoing call's `url` and `path`, a
+     * request's and an exception's `url` — without the query string; each
+     * capture group is masked, e.g. `/\/hooks\/([a-f0-9]{32})/`.
+     */
+    sensitiveUrlPaths?: RegExp[];
   };
 
   /**
