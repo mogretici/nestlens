@@ -32,6 +32,17 @@ Its keys are prefixed `nestlens-example:` (BullMQ's `nestlens-example`), so a
 Redis holding other data is safe to use. A database number in the URL
 (`redis://127.0.0.1:6379/14`) keeps them apart entirely.
 
+With `REDIS_URL` set but Redis unreachable, the application still starts and
+still stops, and the job and redis watchers say `waiting`, with why. ioredis
+retries an unreachable server for ever, so nothing in bootstrap or shutdown
+waits on it: the invoice queue is emptied in the background, and a BullMQ
+worker that never connected is closed with `worker.close(true)`. That last one
+matters: `@nestjs/bullmq` closes workers with `close()`, which waits for the
+jobs in flight, and a worker without a connection waits for ever to learn
+there are none (measured: the application's close was still pending after
+20 s). `test/unreachable-redis.e2e-spec.ts` boots and closes it against a port
+nothing listens on.
+
 `PORT` changes the port. The database is SQLite in memory, seeded at every
 start: three users (Alice is an admin, Bob a member, Charlie a member without a
 phone number), three posts, four products and four orders.
