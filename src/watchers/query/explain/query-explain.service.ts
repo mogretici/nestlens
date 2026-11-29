@@ -16,8 +16,17 @@ export const MAX_PLAN_LENGTH = 100_000;
 /** How much of a database's refusal is returned, in characters. */
 const MAX_ERROR_LENGTH = 500;
 
-/** Postgres 16 is the first with `EXPLAIN (GENERIC_PLAN)`. */
-const GENERIC_PLAN_SINCE = 160000;
+/**
+ * Postgres 12 is the first with `plan_cache_mode`, which makes a prepared
+ * statement's `EXECUTE` use the generic plan — the one Postgres plans without
+ * the values. `EXPLAIN (GENERIC_PLAN)`, from 16, cannot be sent prepared: the
+ * extended protocol binds a value for every `$n`, and measured on 17 the plan
+ * is then the custom one for those values.
+ */
+const GENERIC_PLAN_SINCE = 120000;
+
+/** Each generic plan prepares a statement of its own name on the connection, and deallocates it. */
+let preparedStatements = 0;
 
 /** A connection's query runner, as TypeORM's is. */
 export interface ExplainQueryRunner {
@@ -26,9 +35,23 @@ export interface ExplainQueryRunner {
   release(): Promise<void> | void;
 }
 
+/** node-postgres's client: `query` takes a config, and `queryMode: 'extended'` prepares it. */
+interface PostgresClient {
+  query(config: { text: string; values: unknown[]; queryMode: 'extended' }): Promise<{
+    rows?: unknown;
+  }>;
+}
+
+const isPostgresClient = (value: unknown): value is PostgresClient =>
+  typeof (value as { query?: unknown } | null | undefined)?.query === 'function';
+
 /** A TypeORM DataSource, as much of one as a plan needs. */
 export interface ExplainDataSource {
-  options?: { type?: string };
+  options?: {
+    type?: string;
+    multipleStatements?: boolean;
+    extra?: { multipleStatements?: boolean };
+  };
   query(sql: string, parameters?: unknown[]): Promise<unknown>;
   createQueryRunner(): ExplainQueryRunner;
 }
@@ -44,7 +67,7 @@ export interface ExplainPrismaClient extends PrismaRaw {
     work: (tx: PrismaRaw) => Promise<unknown>,
     options?: { maxWait?: number; timeout?: number },
   ): Promise<unknown>;
-  _engineConfig?: { activeProvider?: string };
+  _engineConfig?: { activeProvider?: string; compilerWasm?: unknown };
 }
 
 /** Why a plan was not asked for. */
@@ -65,7 +88,9 @@ export type ExplainRefusal =
   | 'parameters-mismatch'
   | 'unreadable-parameters'
   | 'masked-parameters'
-  | 'missing-parameters';
+  | 'missing-parameters'
+  | 'several-statements-allowed'
+  | 'unprepared-statement';
 
 /** What `explain` answers with. */
 export interface ExplainResult {
@@ -123,6 +148,10 @@ const REFUSALS: Record<ExplainRefusal, string> = {
   'unreadable-parameters':
     'A recorded parameter is an object — a Buffer, a JSON value — which cannot be sent back as it was.',
   'masked-parameters': 'masked',
+  'several-statements-allowed':
+    'This DataSource is configured with multipleStatements, so the driver would run a second statement; plans are not asked of it.',
+  'unprepared-statement':
+    'On the client engine Prisma sends a raw statement without parameters unprepared, and Postgres runs every statement in it; a plan is asked only for a statement with parameters, where Postgres refuses a second one.',
   'missing-parameters':
     'The statement has placeholders and no parameters were recorded for them, and this database has no generic plan.',
 };
@@ -177,6 +206,39 @@ const withDeadline = <T>(work: Promise<T>, ms: number): Promise<T> => {
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 };
 
+const nulls = (count: number): string => Array.from({ length: count }, () => 'NULL').join(', ');
+
+/**
+ * The plan Postgres uses when it cannot see the values: the statement is
+ * prepared — sent prepared, so a second statement in it is refused — and its
+ * `EXECUTE` with `NULL` for each value explained under
+ * `plan_cache_mode = force_generic_plan`, which plans it as if no value were
+ * known. The prepared statement is deallocated; `ROLLBACK` would not.
+ */
+const genericPlan = async (
+  connection: PostgresClient,
+  runner: ExplainQueryRunner,
+  request: PlanRequest,
+): Promise<string> => {
+  const name = `nestlens_explain_${(preparedStatements += 1)}`;
+  await runner.query('SET LOCAL plan_cache_mode = force_generic_plan');
+  await connection.query({
+    text: `PREPARE ${name} AS ${request.statement}`,
+    values: [],
+    queryMode: 'extended',
+  });
+  try {
+    const { rows } = await connection.query({
+      text: `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${nulls(request.placeholders)})`,
+      values: [],
+      queryMode: 'extended',
+    });
+    return jsonText(firstColumn(rows, 'QUERY PLAN'));
+  } finally {
+    await Promise.resolve(runner.query(`DEALLOCATE ${name}`)).catch(() => undefined);
+  }
+};
+
 /** SQLite's `EXPLAIN QUERY PLAN` rows, drawn as the sqlite3 shell draws them. */
 const sqliteTree = (rows: unknown): string => {
   const nodes = (Array.isArray(rows) ? rows : []).map((row) => {
@@ -216,6 +278,8 @@ const jsonText = (value: unknown): string => {
 interface PlanRequest {
   statement: string;
   parameters: Plain[];
+  /** How many values the statement takes: what a generic plan binds as `NULL`. */
+  placeholders: number;
   /** Postgres only: plan without values. */
   generic: boolean;
 }
@@ -236,8 +300,9 @@ interface PlanRequest {
  * {@link EXPLAIN_TIMEOUT_MS}, after which the caller is answered and the
  * connection is given back once the database finishes. The recorded
  * parameters are sent with it. One that was masked when it was recorded is
- * not guessed at: Postgres 16 and later plan the statement without values
- * (`GENERIC_PLAN`), and every other database is refused with the reason.
+ * not guessed at: Postgres 12 and later plan the statement without values
+ * (its generic plan, through a prepared statement and `plan_cache_mode`), and
+ * every other database is refused with the reason.
  *
  * Allowed in `development`, `local` and `test` unless
  * `watchers.query.explain.allowedEnvironments` lists more — the gate request
@@ -306,6 +371,7 @@ export class QueryExplainService {
     const request: PlanRequest = {
       statement: checked.statement,
       parameters: values.parameters ?? [],
+      placeholders: checked.placeholders.count,
       generic: false,
     };
 
@@ -323,7 +389,7 @@ export class QueryExplainService {
       truncated,
       ...(request.generic && values.missing
         ? {
-            note: `Planned without the recorded values — ${values.missing} — as Postgres's generic plan, the one it uses when it cannot see them.`,
+            note: `Planned without the recorded values — ${values.missing} — as Postgres's generic plan, the one it uses when it cannot see them (plan_cache_mode = force_generic_plan).`,
           }
         : {}),
     };
@@ -404,7 +470,7 @@ export class QueryExplainService {
       throw missing?.includes('masked')
         ? refused(
             'masked-parameters',
-            `Not planned: ${missing}, and ${target.database === 'postgres' ? 'this Postgres is older than 16, which' : 'this database'} cannot plan a statement without its values. Leave the column out of the masking terms to plan it with the value.`,
+            `Not planned: ${missing}, and ${target.database === 'postgres' ? 'this Postgres is older than 12, which' : 'this database'} cannot plan a statement without its values. Leave the column out of the masking terms to plan it with the value.`,
           )
         : refused('missing-parameters');
     };
@@ -447,11 +513,25 @@ export class QueryExplainService {
       return { format: 'text', text: sqliteTree(rows) };
     }
 
+    if (
+      database !== 'postgres' &&
+      (dataSource.options?.multipleStatements === true ||
+        dataSource.options?.extra?.multipleStatements === true)
+    ) {
+      throw refused('several-statements-allowed');
+    }
+
     const runner = dataSource.createQueryRunner();
     const work = (async () => {
       try {
-        await runner.connect?.();
+        const connection = await runner.connect?.();
         if (database === 'postgres') {
+          // The plan goes on the driver's own client, prepared: in the
+          // extended protocol Postgres takes one statement and refuses a
+          // second. TypeORM sends a query without parameters in the simple
+          // protocol, which runs all of them — measured on Postgres 17, a
+          // COMMIT and a DELETE after the EXPLAIN both ran.
+          if (!isPostgresClient(connection)) throw refused('unsupported-database');
           await runner.query('BEGIN TRANSACTION READ ONLY');
           await runner.query(`SET LOCAL statement_timeout = ${EXPLAIN_TIMEOUT_MS}`);
           if (missing) {
@@ -460,11 +540,16 @@ export class QueryExplainService {
             );
             if (!(version >= GENERIC_PLAN_SINCE)) refuseMissing();
             request.generic = true;
+            return {
+              format: 'json' as const,
+              text: await genericPlan(connection, runner, request),
+            };
           }
-          const rows = await runner.query(
-            `EXPLAIN (FORMAT JSON${request.generic ? ', GENERIC_PLAN' : ''}) ${request.statement}`,
-            request.generic ? [] : request.parameters,
-          );
+          const { rows } = await connection.query({
+            text: `EXPLAIN (FORMAT JSON) ${request.statement}`,
+            values: request.parameters,
+            queryMode: 'extended',
+          });
           return { format: 'json' as const, text: jsonText(firstColumn(rows, 'QUERY PLAN')) };
         }
 
@@ -507,6 +592,17 @@ export class QueryExplainService {
       return { format: 'json', text: jsonText(firstColumn(rows, 'EXPLAIN')) };
     }
 
+    // Prisma's client engine hands a raw statement to the driver adapter,
+    // which sends one without parameters unprepared — and Postgres then runs
+    // every statement in it (measured on 7.10.1 with @prisma/adapter-pg: a
+    // DELETE after the EXPLAIN ran). With parameters it is prepared, and a
+    // second statement is refused. The Rust engine prepares every raw
+    // statement (measured on 6.19.3). A generic plan's PREPARE takes no
+    // parameters, so it is the Rust engine's only.
+    const clientEngine = Boolean(client._engineConfig?.compilerWasm);
+    if (clientEngine && (missing || request.parameters.length === 0)) {
+      throw refused('unprepared-statement');
+    }
     if (missing) {
       const version = Number(
         firstColumn(await client.$queryRawUnsafe('SHOW server_version_num'), 'server_version_num'),
@@ -516,13 +612,26 @@ export class QueryExplainService {
     }
     if (!client.$transaction) throw refused('unsupported-database');
 
-    const sql = `EXPLAIN (FORMAT JSON${request.generic ? ', GENERIC_PLAN' : ''}) ${request.statement}`;
-    const values = request.generic ? [] : request.parameters;
+    const name = `nestlens_explain_${(preparedStatements += 1)}`;
     const work = client.$transaction(
       async (tx) => {
         await tx.$executeRawUnsafe?.('SET TRANSACTION READ ONLY');
         await tx.$executeRawUnsafe?.(`SET LOCAL statement_timeout = ${EXPLAIN_TIMEOUT_MS}`);
-        return tx.$queryRawUnsafe(sql, ...values);
+        if (!request.generic) {
+          return tx.$queryRawUnsafe(
+            `EXPLAIN (FORMAT JSON) ${request.statement}`,
+            ...request.parameters,
+          );
+        }
+        await tx.$executeRawUnsafe?.('SET LOCAL plan_cache_mode = force_generic_plan');
+        await tx.$executeRawUnsafe?.(`PREPARE ${name} AS ${request.statement}`);
+        try {
+          return await tx.$queryRawUnsafe(
+            `EXPLAIN (FORMAT JSON) EXECUTE ${name}(${nulls(request.placeholders)})`,
+          );
+        } finally {
+          await tx.$executeRawUnsafe?.(`DEALLOCATE ${name}`);
+        }
       },
       { maxWait: EXPLAIN_TIMEOUT_MS, timeout: EXPLAIN_TIMEOUT_MS },
     );

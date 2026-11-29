@@ -301,8 +301,25 @@ so what reaches it is narrow:
   data-modifying `WITH`, `SELECT … INTO` and `FOR UPDATE`; a line comment (the
   statement was recorded on one line, so what followed the comment is inside it
   now); MySQL's executable `/*! … */`; a backslash inside a quoted part, where
-  Postgres and MySQL disagree about where the quote ends. Block comments are
-  taken out of what is sent.
+  Postgres and MySQL disagree about where the quote ends. On Postgres any `;`
+  but one at the end is refused, even inside a literal. Names are read as
+  Postgres reads them — `$` continues a name, and a letter outside ASCII is a
+  letter — so `x$a$` is a name, not a quote opening. Block comments are taken
+  out of what is sent.
+- **One statement, as far as the database is concerned too.** The reading
+  above is the first check, not the only one. On Postgres the plan is sent
+  prepared — in the extended protocol, on the driver's own client — so
+  Postgres itself refuses a second statement ("cannot insert multiple
+  commands into a prepared statement"), whatever the reading missed. TypeORM
+  sends a statement without parameters in the simple protocol, which runs
+  every statement in it; measured on Postgres 17 before this was so, a `COMMIT`
+  and a `DELETE` smuggled after the `EXPLAIN` both ran. Prisma prepares raw
+  statements on its Rust engine; on the client engine (Prisma 7, or 6 with
+  `engineType = "client"`) it sends one without parameters unprepared, so a
+  plan without parameters is refused there (`unprepared-statement`). A MySQL
+  or MariaDB DataSource configured with `multipleStatements` is refused
+  (`several-statements-allowed`); `mysql2` and better-sqlite3 run one
+  statement per call otherwise.
 - **`EXPLAIN`, never `EXPLAIN ANALYZE`.** `EXPLAIN` plans the statement without
   running it. `ANALYZE` runs it — a SELECT's volatile functions included — so
   it is not offered; the entry's duration already says how long the run took.
@@ -338,16 +355,20 @@ A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
 `backslash-in-quotes`, `unterminated`, `mixed-placeholders`, `not-a-query`,
 `masked-query`, `masked-parameters`, `missing-parameters`,
 `parameters-mismatch`, `unreadable-parameters`, `unknown-connection`,
-`several-prisma-clients`, `unsupported-database` — and its message says it in
+`several-prisma-clients`, `unsupported-database`, `unprepared-statement`,
+`several-statements-allowed` — and its message says it in
 a sentence. A database that does not answer with a plan is a `422`.
 
 ### Masked parameters
 
 A plan depends on the values: an index that suits a rare email may not suit
 a common status. A parameter masked when it was recorded is not guessed at.
-Postgres 16 and later plan the statement without values — `EXPLAIN
-(GENERIC_PLAN)`, the plan it uses when it cannot see them — and the answer
-says so (`generic: true` and a `note`). Every other database is refused with
+Postgres 12 and later plan the statement without values, as the generic plan
+it uses when it cannot see them — the statement is prepared and its `EXECUTE`
+explained under `plan_cache_mode = force_generic_plan`, then deallocated — and
+the answer says so (`generic: true` and a `note`). `EXPLAIN (GENERIC_PLAN)`
+is not used: it cannot be sent prepared. On Prisma this is the Rust engine's
+only, as above. Every other database is refused with
 `masked-parameters`, naming the parameter. To plan it with its value, leave
 that field out of the masking terms. A parameter recorded as an object — a
 Buffer, a JSON column — cannot be sent back as it was, and is refused too.
@@ -356,7 +377,7 @@ Buffer, a JSON column — cannot be sent back as it was, and is refused too.
 
 | Database | Through | Plan | Read-only | Time limit | Masked parameters | Measured |
 |---|---|---|---|---|---|---|
-| PostgreSQL | TypeORM `postgres`, Prisma `postgresql` | `EXPLAIN (FORMAT JSON)` | `BEGIN TRANSACTION READ ONLY` | `statement_timeout`, 5 s | generic plan from 16 | 14.17 and 17.6: TypeORM with `pg`; Prisma 6.19.3 (Rust engine) and 7.10.1 (`@prisma/adapter-pg`) on 17 |
+| PostgreSQL | TypeORM `postgres`, Prisma `postgresql` | `EXPLAIN (FORMAT JSON)` | `BEGIN TRANSACTION READ ONLY` | `statement_timeout`, 5 s | generic plan from 12 | 14.17 and 17.6: TypeORM with `pg`; Prisma 6.19.3 (Rust engine) and 7.10.1 (`@prisma/adapter-pg`) on 17 |
 | MySQL | TypeORM `mysql`, Prisma `mysql` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` (TypeORM) | 5 s, NestLens's side | refused | 8.4: TypeORM with `mysql2`. Prisma on MySQL against driver-shaped fakes only |
 | MariaDB | TypeORM `mariadb` | `EXPLAIN FORMAT=JSON` | `START TRANSACTION READ ONLY` | 5 s, NestLens's side | refused | 11.4: TypeORM with `mysql2` |
 | SQLite | TypeORM `sqlite`, `better-sqlite3`; Prisma `sqlite` | `EXPLAIN QUERY PLAN`, drawn as the sqlite3 shell draws it | not needed: it does not run the statement | 5 s, NestLens's side | refused | TypeORM with better-sqlite3; Prisma 6.19.3 (both engines) and 7.10.1 |

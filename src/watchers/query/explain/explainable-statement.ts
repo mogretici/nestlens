@@ -55,15 +55,29 @@ const WRITING_WORDS = new Set([
 const isSpace = (char: string | undefined): boolean =>
   char === ' ' || char === '\n' || char === '\t' || char === '\r' || char === '\f' || char === '\v';
 
+/**
+ * A letter, `_`, or any character outside ASCII: Postgres's scanner
+ * (`ident_start` in scan.l) takes every byte from 0x80 up as a letter, so
+ * `é$a$` is one identifier there, and has to be one here too.
+ */
 const isWordStart = (char: string | undefined): boolean =>
   char !== undefined &&
-  ((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || char === '_');
+  ((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || char === '_' || char > '\x7f');
 
 const isDigit = (char: string | undefined): boolean =>
   char !== undefined && char >= '0' && char <= '9';
 
-const isWordChar = (char: string | undefined, dialect: ExplainDialect): boolean =>
-  isWordStart(char) || isDigit(char) || (dialect !== 'postgres' && char === '$');
+/**
+ * A character that continues a word. `$` does in every dialect: Postgres
+ * (`ident_cont`) and MySQL and SQLite all allow it inside an identifier. So a
+ * `$` that follows a letter, a digit, `_`, `$` or a non-ASCII character is
+ * part of a name, and only a `$` that starts a token can open a dollar quote
+ * — `x$a$` is an identifier, not `x` and a quote. Read the other way, a
+ * second statement fitted between two such names was one literal here and
+ * three statements to Postgres.
+ */
+const isWordChar = (char: string | undefined): boolean =>
+  isWordStart(char) || isDigit(char) || char === '$';
 
 class Refused extends Error {
   constructor(readonly reason: RefusalReason) {
@@ -110,6 +124,14 @@ const endOfDollarQuoted = (sql: string, start: number): number | undefined => {
  * escapes the quote — and where a literal ends decides where a `;` is.
  */
 export function explainableStatement(sql: string, dialect: ExplainDialect): Explainable {
+  // Postgres, on top of reading it: no `;` anywhere but one at the end, not
+  // even inside a literal or a quoted name. A statement planned there that
+  // needs one is rare, and if the reading below is ever wrong about where a
+  // quote ends, a second statement still has no way to start.
+  if (dialect === 'postgres' && sql.replace(/;\s*$/, '').includes(';')) {
+    return { ok: false, reason: 'several-statements' };
+  }
+
   try {
     return { ok: true, ...scan(sql, dialect) };
   } catch (error) {
@@ -187,7 +209,7 @@ const scan = (
       i += 1;
     } else if (isWordStart(char) || (char === '$' && dialect !== 'postgres')) {
       let end = i + 1;
-      while (isWordChar(sql[end], dialect)) end += 1;
+      while (isWordChar(sql[end])) end += 1;
       if (endOfStatement !== undefined) throw new Refused('several-statements');
       const word = sql.slice(i, end).toLowerCase();
       firstWord ??= word;

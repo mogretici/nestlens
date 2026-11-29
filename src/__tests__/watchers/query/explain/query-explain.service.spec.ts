@@ -39,21 +39,29 @@ const entry = (payload: Partial<QueryEntry['payload']>, id = 7): QueryEntry => (
 const dataSource = (
   type: string,
   answer: (sql: string, parameters?: unknown[]) => unknown = () => [],
+  options: Record<string, unknown> = {},
 ) => {
-  const sent: { sql: string; parameters?: unknown[] }[] = [];
+  const sent: { sql: string; parameters?: unknown[]; mode?: string }[] = [];
   const released = vi.fn();
   const run = async (sql: string, parameters?: unknown[]) => {
     sent.push({ sql, parameters });
     return answer(sql, parameters);
   };
+  /** The driver's own client, as TypeORM's Postgres query runner hands it from connect(). */
+  const client = {
+    query: async (config: { text: string; values: unknown[]; queryMode?: string }) => {
+      sent.push({ sql: config.text, parameters: config.values, mode: config.queryMode });
+      return { rows: await answer(config.text, config.values) };
+    },
+  };
   return {
     sent,
     released,
     source: {
-      options: { type, name: 'default' },
+      options: { type, name: 'default', ...options },
       query: run,
       createQueryRunner: () => ({
-        connect: async () => undefined,
+        connect: async () => client,
         query: run,
         release: async () => released(),
       }),
@@ -211,6 +219,53 @@ describe('QueryExplainService', () => {
       expect(pg.sent).toEqual([]);
     });
 
+    it('a Postgres DataSource whose query runner gives no driver client to send it on', async () => {
+      const pg = dataSource('postgres');
+      const subject = service();
+      subject.registerDataSource('default', {
+        ...pg.source,
+        createQueryRunner: () => ({
+          ...pg.source.createQueryRunner(),
+          connect: async () => undefined,
+        }),
+      });
+
+      const error = await refusal(subject.explain(entry({})));
+      expect(error).toMatchObject({ kind: 'refused', reason: 'unsupported-database' });
+      expect(pg.sent.some(({ sql }) => sql.startsWith('EXPLAIN'))).toBe(false);
+    });
+
+    it.each([{ multipleStatements: true }, { extra: { multipleStatements: true } }])(
+      'a MySQL DataSource that runs several statements in one call: %o',
+      async (options) => {
+        const mysql = dataSource('mysql', () => [], options);
+        const subject = service();
+        subject.registerDataSource('default', mysql.source);
+
+        const error = await refusal(
+          subject.explain(entry({ query: 'SELECT * FROM t WHERE a = ?', parameters: [1] })),
+        );
+        expect(error).toMatchObject({ kind: 'refused', reason: 'several-statements-allowed' });
+        expect(mysql.sent).toEqual([]);
+      },
+    );
+
+    it('a Prisma Postgres query with no parameters on the client engine, which Prisma sends unprepared', async () => {
+      const subject = service();
+      subject.registerPrismaClient({
+        _engineConfig: { activeProvider: 'postgresql', compilerWasm: {} },
+        $queryRawUnsafe: async () => [],
+        $transaction: async () => [],
+      } as never);
+
+      const error = await refusal(
+        subject.explain(
+          entry({ source: 'prisma', connection: undefined, query: 'SELECT 1', parameters: [] }),
+        ),
+      );
+      expect(error).toMatchObject({ kind: 'refused', reason: 'unprepared-statement' });
+    });
+
     it('parameters that do not match the placeholders', async () => {
       const subject = service();
       subject.registerDataSource('default', dataSource('mysql').source);
@@ -254,7 +309,7 @@ describe('QueryExplainService', () => {
       expect(mysql.sent).toEqual([]);
     });
 
-    it('are planned generically on Postgres 16 and later, with no value sent', async () => {
+    it('are planned generically on Postgres 12 and later, prepared, with no value sent', async () => {
       const pg = dataSource('postgres', (sql) =>
         sql.startsWith('SHOW')
           ? [{ server_version_num: '170004' }]
@@ -271,16 +326,27 @@ describe('QueryExplainService', () => {
 
       expect(result.generic).toBe(true);
       expect(result.note).toContain('parameter 1');
-      const explain = pg.sent.find(({ sql }) => sql.startsWith('EXPLAIN'));
-      expect(explain).toEqual({
-        sql: 'EXPLAIN (FORMAT JSON, GENERIC_PLAN) SELECT * FROM t WHERE token = $1',
-        parameters: [],
-      });
+      // GENERIC_PLAN cannot be sent prepared, so the statement is prepared
+      // and its EXECUTE planned the way Postgres plans it without values.
+      expect(pg.sent.map(({ sql, mode }) => (mode ? `${sql} [${mode}]` : sql))).toEqual([
+        'BEGIN TRANSACTION READ ONLY',
+        'SET LOCAL statement_timeout = 5000',
+        'SHOW server_version_num',
+        'SET LOCAL plan_cache_mode = force_generic_plan',
+        expect.stringMatching(
+          /^PREPARE nestlens_explain_\d+ AS SELECT \* FROM t WHERE token = \$1 \[extended\]$/,
+        ),
+        expect.stringMatching(
+          /^EXPLAIN \(FORMAT JSON\) EXECUTE nestlens_explain_\d+\(NULL\) \[extended\]$/,
+        ),
+        expect.stringMatching(/^DEALLOCATE nestlens_explain_\d+$/),
+        'ROLLBACK',
+      ]);
     });
 
-    it('are refused on Postgres 15 and earlier, which has no generic plan', async () => {
+    it('are refused on Postgres 11 and earlier, which has no plan_cache_mode', async () => {
       const pg = dataSource('postgres', (sql) =>
-        sql.startsWith('SHOW') ? [{ server_version_num: '140017' }] : [],
+        sql.startsWith('SHOW') ? [{ server_version_num: '110022' }] : [],
       );
       const subject = service();
       subject.registerDataSource('default', pg.source);
@@ -324,7 +390,13 @@ describe('QueryExplainService', () => {
       expect(pg.sent).toEqual([
         { sql: 'BEGIN TRANSACTION READ ONLY', parameters: undefined },
         { sql: 'SET LOCAL statement_timeout = 5000', parameters: undefined },
-        { sql: 'EXPLAIN (FORMAT JSON) SELECT * FROM "user" WHERE "id" = $1', parameters: [1] },
+        // On the driver's own client, in the extended protocol, so Postgres
+        // refuses a second statement whatever the reading above missed.
+        {
+          sql: 'EXPLAIN (FORMAT JSON) SELECT * FROM "user" WHERE "id" = $1',
+          parameters: [1],
+          mode: 'extended',
+        },
         { sql: 'ROLLBACK', parameters: undefined },
       ]);
       expect(pg.released).toHaveBeenCalledTimes(1);

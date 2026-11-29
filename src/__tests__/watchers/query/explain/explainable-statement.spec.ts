@@ -27,12 +27,45 @@ describe('explainableStatement', () => {
     'select `id` from `post` where `authorId` = ? limit ?',
     'WITH recent AS (SELECT * FROM orders WHERE created > $1) SELECT * FROM recent',
     '(SELECT 1) UNION (SELECT 2)',
-    "SELECT * FROM t WHERE note = 'a; DROP TABLE t; --' AND x = 'DELETE FROM t'",
     'SELECT "update", "delete" FROM "into"',
-    'SELECT $$; DELETE FROM t$$ AS body',
+    'SELECT $$ it is $$ AS body',
     'SELECT replace(name, $1, $2) FROM t',
+    'SELECT price$usd, a$b$c FROM t',
+    'SELECT "café", naïve FROM t',
   ])('accepts %s', (sql) => {
     expect(accepted(sql).statement).toBe(sql);
+  });
+
+  it("accepts a ';' inside a literal on MySQL and SQLite", () => {
+    for (const dialect of ['mysql', 'sqlite'] as const) {
+      const sql = "SELECT * FROM t WHERE note = 'a; DROP TABLE t; --' AND x = 'DELETE FROM t'";
+      expect(accepted(sql, dialect).statement).toBe(sql);
+    }
+  });
+
+  // Measured on Postgres 17: `x$a$` reads as an identifier there, and was read
+  // here as `x` and a dollar quote opening, so the whole of the middle was one
+  // literal and the statement one SELECT. Sent without parameters, node-postgres
+  // used the simple protocol, which runs every statement: COMMIT ended the
+  // read-only transaction and the DELETE ran.
+  it.each([
+    'SELECT 1 AS x$a$; COMMIT; DELETE FROM victims; SELECT 1 AS y$a$',
+    'SELECT 1 AS é$a$; COMMIT; DELETE FROM victims; SELECT 1 AS é$a$',
+    'SELECT 1 AS x_$a$; COMMIT; DELETE FROM victims; SELECT 1 AS x_$a$',
+    'SELECT 1 AS x9$a$; COMMIT; DELETE FROM victims; SELECT 1 AS x9$a$',
+    'SELECT 1 AS x$$; COMMIT; DELETE FROM victims; SELECT 1 AS x$$',
+  ])('refuses a second statement hidden behind an identifier that ends in $: %s', (sql) => {
+    expect(reasonFor(sql)).not.toBe('accepted');
+  });
+
+  it.each([
+    "SELECT * FROM t WHERE note = 'a; b'",
+    'SELECT $$; DELETE FROM t$$ AS body',
+    'SELECT $q$;$q$',
+    'SELECT "a;b" FROM t',
+    'SELECT 1 /* ; */',
+  ])("refuses any ';' but a trailing one on Postgres, even inside quotes: %s", (sql) => {
+    expect(reasonFor(sql)).toBe('several-statements');
   });
 
   it('drops one trailing semicolon', () => {
@@ -67,7 +100,7 @@ describe('explainableStatement', () => {
     ['SELECT 1; DROP TABLE t', 'several-statements'],
     ['SELECT 1; SELECT 2', 'several-statements'],
     ['SELECT 1;;', 'several-statements'],
-    ['SELECT 1 /* ; */; DELETE FROM t', 'several-statements'],
+    ['SELECT 1 /* x */; DELETE FROM t', 'several-statements'],
     ['SELECT 1 -- trailing', 'line-comment'],
     ['SELECT 1 # mysql comment', 'line-comment'],
     ["SELECT 'unterminated", 'unterminated'],
@@ -83,7 +116,8 @@ describe('explainableStatement', () => {
   it.each(["SELECT 'a\\' ; DROP TABLE t; --'", "SELECT 'C:\\temp'", 'SELECT "a\\" FROM t'])(
     'refuses a backslash inside a quoted run: %s',
     (sql) => {
-      expect(reasonFor(sql)).toBe('backslash-in-quotes');
+      // On Postgres the ';' rule may refuse it first; refused either way.
+      expect(['backslash-in-quotes', 'several-statements']).toContain(reasonFor(sql));
       expect(reasonFor(sql, 'mysql')).toBe('backslash-in-quotes');
     },
   );

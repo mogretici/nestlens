@@ -219,26 +219,24 @@ describe.runIf(postgresUrls.length > 0).each(postgresUrls)('on Postgres %s', (ur
     expect({ timeout, readOnly }).toEqual({ timeout: '0', readOnly: 'off' });
   });
 
-  it('plans a masked parameter generically from 16 on, and refuses it before', async () => {
+  it('plans a masked parameter generically, and leaves no prepared statement behind', async () => {
     const dataSource = await postgres();
     const { explain, settle, last } = await boot(dataSource);
-    const [{ server_version_num: version }] = (await dataSource.query(
-      'SHOW server_version_num',
-    )) as {
-      server_version_num: string;
-    }[];
 
     await dataSource.getRepository(ExplainBook).findOneBy({ title: 'a' });
     await settle();
-    const entry = masked(last(/^SELECT .*explain_book/));
+    const result = await explain.explain(masked(last(/^SELECT .*explain_book/)));
 
-    if (Number(version) >= 160000) {
-      const result = await explain.explain(entry);
-      expect(result.generic).toBe(true);
-      expect(result.note).toContain('masked');
-    } else {
-      expect(await refusal(explain.explain(entry))).toMatchObject({ reason: 'masked-parameters' });
-    }
+    // Postgres 12 and later: the generic plan, through PREPARE and
+    // plan_cache_mode, on 14 as on 17.
+    expect(result.generic).toBe(true);
+    expect(result.note).toContain('masked');
+    expect(JSON.stringify(JSON.parse(result.plan)[0].Plan)).toContain('explain_book');
+
+    const prepared = (await dataSource.query(
+      "SELECT count(*)::int AS n FROM pg_prepared_statements WHERE name LIKE 'nestlens_explain_%'",
+    )) as { n: number }[];
+    expect(prepared[0]?.n).toBe(0);
   });
 
   it("returns the database's refusal when the statement no longer plans", async () => {
