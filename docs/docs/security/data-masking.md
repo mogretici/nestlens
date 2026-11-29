@@ -219,8 +219,12 @@ THEN $2` — is masked whenever the statement mentions a name a term covers: an
 identifier, quoted or not, or a key-like string literal such as `'password'`.
 So is every value of a statement that cannot be read — placeholder styles
 mixed, named ones (`:name`, `@name`), a quote left open, or longer than 64 KB —
-when its text mentions such a name. A statement that mentions none keeps its
-values, and a placeholder read beside a column follows that column:
+when its text mentions such a name. Every value of a statement whose table —
+the name after `FROM`, `JOIN`, `INTO` or `UPDATE` — a term covers is masked,
+whatever the column is called: `"password_resets"."code" = $1`,
+`INSERT INTO "user_secrets" ("kind", "value")`. A statement that mentions
+none keeps its values, and a placeholder read beside a column follows that
+column:
 
 ```text
 UPDATE "user" SET "password" = crypt($1, gen_salt('bf')) WHERE "id" = $2

@@ -28,6 +28,8 @@ export interface StatementRead {
   readonly columns: ReadonlyMap<number, readonly string[]>;
   /** Every identifier the statement mentions, and every key-like string literal. */
   readonly names: readonly string[];
+  /** The tables it reads or writes: the name after FROM, JOIN, INTO and UPDATE. */
+  readonly tables: readonly string[];
   /** How many distinct placeholders it has; meaningful only when `complete`. */
   readonly placeholders: number;
   /** Whether it was read; when not, nothing is attributed. */
@@ -47,6 +49,7 @@ const WORD = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/g;
 const unread = (sql: string): StatementRead => ({
   columns: new Map(),
   names: [...new Set(sql.match(WORD) ?? [])],
+  tables: [],
   placeholders: 0,
   complete: false,
 });
@@ -69,7 +72,13 @@ export function parameterColumns(sql: string): StatementRead {
   nameLists(tokens, lists, name);
   nameInsertValues(tokens, lists, name);
 
-  return { columns, names: [...read.names], placeholders: read.placeholders.size, complete: true };
+  return {
+    columns,
+    names: [...read.names],
+    tables: tablesOf(tokens),
+    placeholders: read.placeholders.size,
+    complete: true,
+  };
 }
 
 /** How many statements' columns are kept. */
@@ -326,6 +335,19 @@ const comparisonStartingAt = (tokens: Token[], start: number): number => {
 /** Past a `::type` cast after `index`, if there is one. */
 const afterCast = (tokens: Token[], index: number): number =>
   isPunctuation(tokens[index + 1], '::') && tokens[index + 2]?.kind === 'name' ? index + 2 : index;
+
+const TABLE_KEYWORDS = ['FROM', 'JOIN', 'INTO', 'UPDATE'];
+
+/** The name after each FROM, JOIN, INTO and UPDATE, a qualified one by its last part. */
+const tablesOf = (tokens: Token[]): string[] => {
+  const tables = new Set<string>();
+  tokens.forEach((token, index) => {
+    const next = tokens[index + 1];
+    if (next?.kind !== 'name') return;
+    if (TABLE_KEYWORDS.some((keyword) => isKeyword(token, keyword))) tables.add(next.value);
+  });
+  return [...tables];
+};
 
 /** `column = ?`, `? = column`, `column BETWEEN ? AND ?`. */
 const nameComparisons = (tokens: Token[], name: Name): void => {
