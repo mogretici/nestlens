@@ -610,6 +610,21 @@ export class CollectorService implements OnModuleDestroy {
   }
 
   /**
+   * Keeps the final flush waiting for an entry a watcher is still completing.
+   *
+   * The request watcher waits for a failed request's answer, which the
+   * application's exception filter writes after the watcher has seen the
+   * error. Nest runs `onModuleDestroy` — this flush — before it closes the
+   * HTTP server, so a request still waiting for its answer was collected after
+   * the flush and lost. At shutdown each held entry is told to finish now,
+   * with what it has, and the flush waits for it under the same deadline.
+   */
+  holdForShutdown(completed: Promise<void>, finishNow: () => void): void {
+    this.held.set(completed, finishNow);
+    void completed.finally(() => this.held.delete(completed));
+  }
+
+  /**
    * Stop flush timer and flush remaining entries
    *
    * The last flush is given a deadline. A storage that has stopped answering
@@ -625,21 +640,6 @@ export class CollectorService implements OnModuleDestroy {
    * situation where it applies, since a storage that is not answering was not
    * going to keep them anyway.
    */
-  /**
-   * Keeps the final flush waiting for an entry a watcher is still completing.
-   *
-   * The request watcher waits for a failed request's answer, which the
-   * application's exception filter writes after the watcher has seen the
-   * error. Nest runs `onModuleDestroy` — this flush — before it closes the
-   * HTTP server, so a request still waiting for its answer was collected after
-   * the flush and lost. At shutdown each held entry is told to finish now,
-   * with what it has, and the flush waits for it under the same deadline.
-   */
-  holdForShutdown(completed: Promise<void>, finishNow: () => void): void {
-    this.held.set(completed, finishNow);
-    void completed.finally(() => this.held.delete(completed));
-  }
-
   async shutdown(): Promise<void> {
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
