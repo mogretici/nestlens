@@ -18,7 +18,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { Injectable, Module, OnApplicationBootstrap } from '@nestjs/common';
-import { DiscoveryService, DiscoveryModule } from '@nestjs/core';
+import { DiscoveryService, DiscoveryModule, LazyModuleLoader } from '@nestjs/core';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NestLensModule } from '../../nestlens.module';
 import { CollectorService } from '../../core/collector.service';
@@ -182,5 +182,40 @@ describe('the listeners of an event', () => {
     });
 
     expect(listeners).toEqual(['anonymous', 'anonymous', 'anonymous']);
+  });
+
+  // A lazily loaded module's providers exist only once it is loaded, which can
+  // be after the event's first emission, when the names were first read.
+  it('name a handler of a module loaded after the first emission', async () => {
+    @Injectable()
+    class RefundListener {
+      @OnEvent('order.refunded')
+      refund(): void {}
+    }
+
+    @Module({ providers: [RefundListener] })
+    class RefundsModule {}
+
+    moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    await moduleRef.init();
+    const emitter = moduleRef.get(EventEmitter2);
+    emitter.on('order.refunded', function audit(): void {});
+    emitter.emit('order.refunded', { first: true });
+
+    const loaded = await moduleRef.get(LazyModuleLoader).load(() => RefundsModule);
+    const refunds = loaded.get(RefundListener);
+    // What a subscriber loader does for a handler: an anonymous arrow.
+    emitter.on('order.refunded', (...args: unknown[]) => refunds.refund(...(args as [])));
+    emitter.emit('order.refunded', { first: false });
+
+    await (moduleRef.get(CollectorService) as unknown as { flush: () => Promise<void> }).flush();
+    const storage = moduleRef.get(STORAGE) as {
+      find: (filter: { type: string; limit: number }) => Promise<EventEntry[]>;
+    };
+    const after = (await storage.find({ type: 'event', limit: 10 })).find(
+      (e) => (e.payload.payload as { first?: boolean }).first === false,
+    );
+
+    expect(after?.payload.listeners).toEqual(['audit', 'RefundListener.refund']);
   });
 });
