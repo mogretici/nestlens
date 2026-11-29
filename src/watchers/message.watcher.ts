@@ -21,6 +21,7 @@ import { newRequestId } from '../core/request-context';
 import { MessageEntry, MessageTransportContext } from '../types';
 import { MessageWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { capturePayload } from './capture-payload';
+import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { ExceptionWatcher } from './exception.watcher';
 import {
   bindInterceptor,
@@ -60,6 +61,8 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
     private readonly masker: DataMaskerService,
     @Optional()
     private readonly exceptions?: ExceptionWatcher,
+    @Optional()
+    private readonly nPlusOne?: NPlusOneDetector,
   ) {
     this.config = resolveWatcherConfig(nestlensConfig.watchers?.message);
 
@@ -150,6 +153,7 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
           status: failed ? 'failed' : 'completed',
           error: failed ? describeThrown(failure).message : undefined,
           duration: Date.now() - started,
+          ...nPlusOneOf(this.nPlusOne, requestId),
           context: transportContext,
         };
 

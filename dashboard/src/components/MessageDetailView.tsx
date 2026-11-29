@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import NPlusOneCallout from './NPlusOneCallout';
 import { format, formatDistanceToNow } from 'date-fns';
 import { Send, CheckCircle, XCircle, Clock, Network } from 'lucide-react';
 import { JsonValue, MessageEntry, MessageTransportContext } from '../types';
@@ -109,6 +110,8 @@ export default function MessageDetailView({ entry }: MessageDetailViewProps) {
 
   return (
     <div className="space-y-6">
+      <NPlusOneCallout findings={entry.payload.nPlusOne} requestId={entry.requestId} />
+
       <div className="card">
         <div className="p-4 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">

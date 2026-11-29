@@ -6,6 +6,19 @@ import { NESTLENS_CONFIG, NestLensConfig, QueryNPlusOneConfig } from '../../nest
 import { NPlusOneFinding } from '../../types';
 import { resolveWatcherConfig } from '../watcher-config';
 
+/**
+ * What a request, a microservice message or a WebSocket message ran as an
+ * N+1, as the entry that closes its context records it — and the end of
+ * following that context.
+ */
+export const nPlusOneOf = (
+  detector: NPlusOneDetector | undefined,
+  requestId: string,
+): { nPlusOne?: NPlusOneFinding[] } => {
+  const findings = detector?.finish(requestId) ?? [];
+  return findings.length > 0 ? { nPlusOne: findings } : {};
+};
+
 /** Requests followed at once. A request past this drops the oldest one followed. */
 export const MAX_TRACKED_REQUESTS = 1000;
 

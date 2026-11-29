@@ -436,6 +436,8 @@ export interface MessageEntry extends BaseEntry {
     error?: string;
     duration: number;
     context?: MessageTransportContext;
+    /** The statements this handler ran as an N+1, when the query watcher found any. */
+    nPlusOne?: NPlusOneFinding[];
   };
 }
 
@@ -463,6 +465,8 @@ export interface WebSocketEntry extends BaseEntry {
     status: 'completed' | 'failed';
     error?: string;
     duration: number;
+    /** The statements this handler ran as an N+1, when the query watcher found any. */
+    nPlusOne?: NPlusOneFinding[];
   };
 }
 

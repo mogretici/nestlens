@@ -620,6 +620,10 @@ export class TagService {
       tags.push('ERROR');
     }
 
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
+    }
+
     if (payload.duration > 1000) {
       tags.push('SLOW');
     }
@@ -636,6 +640,10 @@ export class TagService {
 
     if (payload.status === 'failed') {
       tags.push('ERROR');
+    }
+
+    if (payload.nPlusOne && payload.nPlusOne.length > 0) {
+      tags.push(N_PLUS_ONE_TAG);
     }
 
     if (payload.duration > 1000) {

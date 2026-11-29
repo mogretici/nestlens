@@ -218,13 +218,20 @@ Runs side by side count as well as runs one after another: `Promise.all` over
 the rows sends the database the same number of statements, and so does a
 GraphQL resolver per list item.
 
+A request here is any request context: an HTTP request, and a message a
+microservice handler or a WebSocket gateway handled, each of which opens one.
+A context is let go when its entry is recorded or its response is done, so an
+`ignorePaths` route, NestLens's own API or a request a guard turned away is
+counted and then forgotten rather than held until the bound pushes it out.
+
 When a statement crosses the threshold:
 
 - every run of it in that request is tagged `N+1` — the runs recorded before
   the decision too, as soon as it is made;
 - the request's entry lists it under `payload.nPlusOne` — `{ query, count,
   duration }`, the fingerprint, how many times it ran and how long the runs
-  took in all — and is tagged `N+1`.
+  took in all — and is tagged `N+1`; so does a `message` or `websocket` entry,
+  whose page has the same callout.
 
 ```typescript
 NestLensModule.forRoot({

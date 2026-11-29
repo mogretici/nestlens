@@ -341,6 +341,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
   },
   message: {
     ...TRACE_FIELDS,
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
     transport: 'owned',
     pattern: 'owned',
     kind: 'owned',
@@ -373,6 +374,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
   },
   websocket: {
     ...TRACE_FIELDS,
+    nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
     event: 'owned',
     gateway: 'owned',
     handler: 'owned',

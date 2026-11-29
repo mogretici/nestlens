@@ -23,7 +23,7 @@ import { describeThrown } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
 import { markStructure } from '../core/payload-structure';
-import { NPlusOneDetector } from './query/n-plus-one-detector';
+import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { REQUEST_ID_HEADER } from './request-id-header';
 import { ReplayService } from '../core/replay/replay.service';
 
@@ -159,6 +159,9 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     return next.handle().pipe(
       tap({
         next: async (responseBody) => {
+          // Read before anything is awaited: once the response is done, the
+          // context middleware lets the request's N+1 count go.
+          const nPlusOne = this.nPlusOneOf(requestId);
           const duration = Date.now() - startTime;
           const memory =
             startMemory === undefined ? undefined : process.memoryUsage().heapUsed - startMemory;
@@ -193,13 +196,14 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             tags,
             // GraphQL detection flag
             isGraphQL,
-            ...this.nPlusOneOf(requestId),
+            ...nPlusOne,
             ...replayOf,
           };
 
           this.collector.collect('request', payload, requestId);
         },
         error: async (thrown) => {
+          const nPlusOne = this.nPlusOneOf(requestId);
           // Anything can be thrown, including `null`. Reading `.status` off it
           // here used to take the process down from inside an RxJS error
           // handler, where nothing was left to catch it. See `describeThrown`.
@@ -241,7 +245,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             tags,
             // GraphQL detection flag
             isGraphQL,
-            ...this.nPlusOneOf(requestId),
+            ...nPlusOne,
             ...replayOf,
           };
 
@@ -267,8 +271,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
 
   /** The statements the query watcher found this request repeating, when there are any. */
   private nPlusOneOf(requestId: string): Pick<RequestEntry['payload'], 'nPlusOne'> {
-    const findings = this.nPlusOne?.finish(requestId) ?? [];
-    return findings.length > 0 ? { nPlusOne: findings } : {};
+    return nPlusOneOf(this.nPlusOne, requestId);
   }
 
   private captureHeaders(headers: Request['headers']): Record<string, string> {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import NPlusOneCallout from './NPlusOneCallout';
 import { format, formatDistanceToNow } from 'date-fns';
 import { Plug, CheckCircle, XCircle, Clock, Radio } from 'lucide-react';
 import { JsonValue, WebSocketEntry } from '../types';
@@ -69,6 +70,8 @@ export default function WebSocketDetailView({ entry }: WebSocketDetailViewProps)
 
   return (
     <div className="space-y-6">
+      <NPlusOneCallout findings={entry.payload.nPlusOne} requestId={entry.requestId} />
+
       <div className="card">
         <div className="p-4 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
