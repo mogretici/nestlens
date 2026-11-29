@@ -24,6 +24,12 @@ const read = async (driver: string, turns: Report[][]): Promise<string[]> => {
   const recorded: QueryData[] = [];
   const pairing = new OneRecordPerQuery((data) => void recorded.push(data), driver);
   const runner = {};
+  // A runner hands the logger and the broadcast the same parameters array.
+  const arrays = new Map<unknown, unknown[]>();
+  const parametersOf = (value: unknown): unknown[] => {
+    if (!arrays.has(value)) arrays.set(value, [value]);
+    return arrays.get(value) as unknown[];
+  };
 
   for (const turn of turns) {
     for (const report of turn) {
@@ -31,7 +37,7 @@ const read = async (driver: string, turns: Report[][]): Promise<string[]> => {
       const failed = kind === 'error' || kind === 'failed';
       const data: QueryData = {
         query: SQL,
-        parameters: [parameter],
+        parameters: parametersOf(parameter),
         duration: kind === 'slow' ? 1500 : kind === 'ok' ? 40 : 0,
         source: 'typeorm',
         success: !failed,
@@ -157,6 +163,45 @@ const CASES: Case[] = [
     ['ok 40', 'failed 0'],
   ],
 
+  // TypeORM 1.x (example/node_modules/typeorm 1.1.3).
+  [
+    'mssql 1.x: a slow failure (slow, error, failed in its catch)',
+    'mssql',
+    [['slow', 'error', 'failed']],
+    ['failed 1500'],
+  ],
+  [
+    'mssql 1.x: a slow success, then a slow failure',
+    'mssql',
+    [['ok', 'slow', 'slow', 'error', 'failed']],
+    ['ok 40', 'failed 1500'],
+  ],
+  ['mysql 1.x: a slow failure', 'mysql', [['slow', 'error', 'failed']], ['failed 1500']],
+  [
+    'better-sqlite3 1.x: a slow success, then a failure',
+    'better-sqlite3',
+    [['slow', 'ok', 'error', 'failed']],
+    ['ok 1500', 'failed 0'],
+  ],
+  ['spanner 1.x: a slow success', 'spanner', [['ok', 'slow']], ['ok 40']],
+  // Expo awaits between the broadcast and logQuerySlow; with nothing between
+  // them the slow report still joins its broadcast.
+  ['expo: a slow success across its await', 'expo', [['ok'], ['slow']], ['ok 40']],
+
+  // A slow report taken by the broadcast before it is not taken again.
+  [
+    'broadcast first: a slow success, then a fast one',
+    'postgres',
+    [['ok', 'slow', 'ok']],
+    ['ok 40', 'ok 40'],
+  ],
+  [
+    'unknown driver: a slow success, then a fast one',
+    'some-new-driver',
+    [['ok', 'slow', 'ok']],
+    ['ok 40', 'ok 40'],
+  ],
+
   // A driver this does not know: every shape is accepted.
   ['unknown driver: slow then ok', 'some-new-driver', [['slow', 'ok']], ['ok 1500']],
   ['unknown driver: ok then slow', 'some-new-driver', [['ok', 'slow']], ['ok 40']],
@@ -173,5 +218,31 @@ describe('one record per TypeORM query execution', () => {
     // Which record comes first is not part of the contract: a broadcast is
     // recorded at once, a logger report nothing takes at the next microtask.
     expect((await read(driver, turns)).sort()).toEqual([...expected].sort());
+  });
+
+  // The parameters are compared by reference: every runner hands the logger
+  // and the broadcast the same array. Serialising them cost 66 ms for a 1 MB
+  // Buffer and 668 ms for 10 MB, on every report.
+  it('tells executions apart at a cost that does not grow with the parameters', () => {
+    const pairing = new OneRecordPerQuery(() => undefined, 'better-sqlite3');
+    const parameters = [Buffer.alloc(10 * 1024 * 1024, 1)];
+    const runner = {};
+
+    const started = performance.now();
+    for (let i = 0; i < 100; i += 1) {
+      pairing.broadcast(
+        {
+          query: 'INSERT INTO "files"("data") VALUES (?)',
+          parameters,
+          duration: 1,
+          source: 'typeorm',
+          success: true,
+        },
+        runner,
+      );
+    }
+    const perReport = (performance.now() - started) / 100;
+
+    expect(perReport).toBeLessThan(1);
   });
 });

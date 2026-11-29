@@ -107,13 +107,15 @@ describe('TypeORM queries', () => {
     const { dataSource } = booted;
     const runner = dataSource.createQueryRunner();
     const failure = new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: account.email');
+    // One array, as a runner hands both the logger and the broadcast.
+    const parameters = ['a'];
 
     // TypeORM 1.x's catch block, in its order: the logger, then the broadcast.
-    dataSource.logger.logQueryError(failure, 'INSERT INTO "x" VALUES (?)', ['a'], runner);
+    dataSource.logger.logQueryError(failure, 'INSERT INTO "x" VALUES (?)', parameters, runner);
     for (const subscriber of dataSource.subscribers) {
       subscriber.afterQuery?.({
         query: 'INSERT INTO "x" VALUES (?)',
-        parameters: ['a'],
+        parameters,
         success: false,
         error: failure,
         queryRunner: runner,
