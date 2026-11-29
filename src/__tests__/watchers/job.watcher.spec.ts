@@ -617,23 +617,36 @@ describe('JobWatcher', () => {
       await expect(watcher.setupBullMQQueue({})).resolves.not.toThrow();
     });
 
-    it('should handle missing bullmq module gracefully', async () => {
-      // Arrange - queue with valid structure but bullmq not installed
-      const mockClient = { options: { host: 'localhost', port: 6379 } };
-      const mockBullMQQueue = {
-        name: 'test-queue',
-        getJob: vi.fn(),
-        client: Promise.resolve(mockClient),
+    // setupBullMQQueue() opens a real QueueEvents, so it is measured against
+    // Redis in bullmq-queue-events.integration.spec.ts. Where it reads on from
+    // depends on which client the BullMQ major exposes, which is checked here.
+    it.each([
+      ['BullMQ 3 to 5', (client: unknown) => ({ client: Promise.resolve(client) })],
+      ['BullMQ 6', (client: unknown) => ({ backend: { client: Promise.resolve(client) } })],
+    ])('reads on from the newest event in the stream on %s', async (_major, shape) => {
+      const xrevrange = vi.fn().mockResolvedValue([['1700000000000-3', ['event', 'waiting']]]);
+      const queue = { keys: { events: 'pfx:q:events' }, ...shape({ xrevrange }) };
+
+      const id = await (watcher as any).lastEventIdOf(queue);
+
+      expect(xrevrange).toHaveBeenCalledWith('pfx:q:events', '+', '-', 'COUNT', 1);
+      expect(id).toBe('1700000000000-3');
+    });
+
+    it('reads an empty stream from its start', async () => {
+      const queue = {
+        keys: { events: 'pfx:q:events' },
+        backend: { client: Promise.resolve({ xrevrange: vi.fn().mockResolvedValue([]) }) },
       };
-      const errorSpy = vi.spyOn((watcher as any).logger, 'error');
 
-      // Act - should catch the require error
-      await watcher.setupBullMQQueue(mockBullMQQueue);
+      expect(await (watcher as any).lastEventIdOf(queue)).toBe('0-0');
+    });
 
-      // Assert - error should be logged (bullmq not installed in test env)
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to setup BullMQ queue'),
+    it('leaves the start to QueueEvents when there is no client to ask', async () => {
+      expect(await (watcher as any).lastEventIdOf({ keys: { events: 'pfx:q:events' } })).toBe(
+        undefined,
       );
+      expect(await (watcher as any).lastEventIdOf({})).toBe(undefined);
     });
 
     it('should close managed QueueEvents', async () => {

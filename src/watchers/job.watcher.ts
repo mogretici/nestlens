@@ -24,7 +24,17 @@ type EventListener = (...args: never[]) => void;
 
 interface BullQueueLike {
   name?: string;
-  client?: unknown;
+  /**
+   * What the queue was built with. Every BullMQ major from 3 to 6 keeps the
+   * `connection` and `prefix` it was given here, unchanged.
+   */
+  opts?: { connection?: unknown; prefix?: string };
+  /** `keys.events` is the stream QueueEvents reads, in every major from 3 to 6. */
+  keys?: { events?: string };
+  /** BullMQ 3 to 5: the queue's Redis client. */
+  client?: Promise<unknown>;
+  /** BullMQ 6: the client moved here. */
+  backend?: { client?: Promise<unknown> };
   on?: (event: string, listener: EventListener) => unknown;
   getJob?: (id: string) => Promise<BullJobLike | undefined | null>;
 }
@@ -40,6 +50,7 @@ type JobLookupQueue = BullQueueLike & {
 interface BullQueueEventsLike {
   on(event: string, listener: EventListener): unknown;
   close?: () => Promise<unknown>;
+  waitUntilReady?: () => Promise<unknown>;
 }
 
 function emitsEvents(value: unknown): value is EmittingQueue {
@@ -78,6 +89,8 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   private readonly managedQueueEvents: BullQueueEventsLike[] = []; // QueueEvents created by setupBullMQQueue
   /** `setupBullMQQueue()` calls still waiting for the queue's connection. */
   private connecting = 0;
+  /** Why the last `setupBullMQQueue()` could not connect, while nothing records. */
+  private setupFailure?: string;
   /** Every listener installed, so `onModuleDestroy` can remove it. */
   private readonly listeners: {
     emitter: EmittingQueue;
@@ -121,6 +134,10 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       };
     }
 
+    if (this.setupFailure) {
+      return { state: 'waiting', reason: this.setupFailure, docs };
+    }
+
     return {
       state: 'waiting',
       reason:
@@ -158,8 +175,20 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
   }
 
   /**
-   * Setup interceptors on a BullMQ queue (simplified API).
-   * Automatically creates QueueEvents using the queue's Redis connection.
+   * Records a BullMQ queue, opening the `QueueEvents` it needs (simplified API).
+   *
+   * The `QueueEvents` is built from what the queue itself was built with —
+   * `queue.opts.connection` and `queue.opts.prefix` — which every BullMQ major
+   * from 3 to 6 keeps unchanged. It used to be built from
+   * `(await queue.client).options` alone: BullMQ 6 moved the client behind
+   * `queue.backend`, so that was `undefined` and the events were read from
+   * localhost, database 0, prefix `bull`; and on 3 to 5 the prefix was never
+   * passed. Either way a queue anywhere else recorded nothing while the watcher
+   * said it was recording.
+   *
+   * It resolves once the `QueueEvents` is connected, and only from then is the
+   * queue counted as recorded. A connection that fails is logged, closed and
+   * reported by `watcherStatus()`.
    *
    * @param queue - The BullMQ Queue instance
    * @param queueName - Optional queue name (defaults to queue.name)
@@ -173,28 +202,75 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
       return;
     }
 
+    const name = queueName || queue.name || 'unknown';
     this.connecting += 1;
+    let queueEvents: BullQueueEventsLike | undefined;
+
     try {
-      const name = queueName || queue.name || 'unknown';
+      const { QueueEvents } = require('bullmq') as {
+        QueueEvents: new (name: string, opts: Record<string, unknown>) => BullQueueEventsLike;
+      };
 
-      // Get Redis connection from the queue
-      const client = (await queue.client) as { options?: unknown } | undefined;
-      const connection = client?.options;
+      const lastEventId = await this.lastEventIdOf(queue);
 
-      // Dynamically require bullmq to create QueueEvents
-
-      const { QueueEvents } = require('bullmq');
-
-      // Create QueueEvents with the same connection
-      const queueEvents = new QueueEvents(name, { connection });
+      // The queue's own name, not the label: QueueEvents reads `<prefix>:<name>`.
+      queueEvents = new QueueEvents(queue.name ?? name, {
+        connection: queue.opts?.connection,
+        ...(queue.opts?.prefix === undefined ? {} : { prefix: queue.opts.prefix }),
+        ...(lastEventId === undefined ? {} : { lastEventId }),
+      });
       this.managedQueueEvents.push(queueEvents);
+      await queueEvents.waitUntilReady?.();
 
-      // Use the existing setup method
+      this.setupFailure = undefined;
       this.setupQueueWithEvents(queue, queueEvents, name);
     } catch (error) {
-      this.logger.error(`Failed to setup BullMQ queue: ${error}`);
+      this.setupFailure =
+        `setupBullMQQueue() could not open the QueueEvents for queue ${name} ` +
+        `on the queue's own connection (${describeFailure(error)}), so its jobs are not recorded.`;
+      this.logger.error(`Failed to setup BullMQ queue ${name}: ${error}`);
+      if (queueEvents) await this.closeManaged(queueEvents);
     } finally {
       this.connecting -= 1;
+    }
+  }
+
+  /**
+   * The newest event already in the queue's stream, to read on from.
+   *
+   * A QueueEvents left to itself starts at `$`, the end of the stream as it is
+   * when its first blocking read reaches Redis — which is after
+   * `waitUntilReady()` resolves, not at it. A job added in between was never
+   * seen: measured on BullMQ 4, 5 and 6, a job added straight after setup lost
+   * its `waiting` event, and on 6 every event of it. Reading on from the id
+   * that is newest now loses nothing and replays nothing. Without a client to
+   * ask, it is left to start at `$` as before.
+   */
+  private async lastEventIdOf(queue: BullQueueLike): Promise<string | undefined> {
+    const stream = queue.keys?.events;
+    if (!stream) return undefined;
+
+    try {
+      const client = (await (queue.backend?.client ?? queue.client)) as
+        { xrevrange?: (...args: unknown[]) => Promise<[string, unknown][]> } | undefined;
+      if (typeof client?.xrevrange !== 'function') return undefined;
+
+      const [newest] = await client.xrevrange(stream, '+', '-', 'COUNT', 1);
+      return newest?.[0] ?? '0-0';
+    } catch (error) {
+      this.logger.debug(`Could not read where the events of ${stream} end: ${error}`);
+      return undefined;
+    }
+  }
+
+  /** Closes one QueueEvents this watcher opened, and forgets it. */
+  private async closeManaged(queueEvents: BullQueueEventsLike): Promise<void> {
+    const index = this.managedQueueEvents.indexOf(queueEvents);
+    if (index >= 0) this.managedQueueEvents.splice(index, 1);
+    try {
+      await queueEvents.close?.();
+    } catch (error) {
+      this.logger.debug(`Failed to close QueueEvents: ${error}`);
     }
   }
 
@@ -494,3 +570,16 @@ export class JobWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatcher
     return capturePayload(data, 64 * 1024);
   }
 }
+
+/**
+ * What went wrong, without the address: a Redis error can carry the host and
+ * port, and a status is shown to whoever opens the dashboard.
+ */
+const describeFailure = (error: unknown): string => {
+  if (error && typeof error === 'object') {
+    const { code, name } = error as { code?: unknown; name?: unknown };
+    if (typeof code === 'string' && code !== '') return code;
+    if (typeof name === 'string' && name !== '') return name;
+  }
+  return 'unknown error';
+};

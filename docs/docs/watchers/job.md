@@ -104,7 +104,7 @@ BullMQ emits job lifecycle events through a separate `QueueEvents` instance rath
 
 #### Simplified API: `setupBullMQQueue()`
 
-`setupBullMQQueue(queue, queueName?)` is the easiest option — it automatically creates a `QueueEvents` instance using the queue's Redis connection and wires up tracking for you:
+`setupBullMQQueue(queue, queueName?)` is the easiest option. It opens a `QueueEvents` with what the queue itself was built with — its `connection` and its `prefix` — so a queue in another database, on another host or under a prefix of its own is read where it lives, on BullMQ 3, 4, 5 and 6 alike. It reads on from the newest event already in the queue's stream, so a job added straight after it returns is not missed, and it resolves once the `QueueEvents` is connected. Until then, or if it cannot connect, the watcher reports `waiting` and says why:
 
 ```typescript
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
