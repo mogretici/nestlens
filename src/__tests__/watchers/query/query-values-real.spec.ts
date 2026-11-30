@@ -1,0 +1,278 @@
+/**
+ * What a query entry keeps of its values, on the statements and the errors
+ * real drivers produce.
+ *
+ * - With parameters recorded, a value bound to a column a masking term covers
+ *   is masked, read off the SQL TypeORM and Prisma actually send.
+ * - Without them, the statement's inlined literals are replaced and a failure
+ *   keeps no value it quotes — on Postgres's, MySQL's and Prisma's real texts.
+ *
+ * Runs where `NESTLENS_SQL_DRIVERS` with `NESTLENS_POSTGRES_URLS` or
+ * `NESTLENS_MYSQL_URLS`, or `NESTLENS_PRISMA_DIRS`, name something (see
+ * `scripts/setup-real-drivers.sh`), and skips otherwise.
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import { createRequire } from 'module';
+import { join } from 'path';
+import { DiscoveryModule, DiscoveryService } from '@nestjs/core';
+import { Test, TestingModule } from '@nestjs/testing';
+import { Column, DataSource, Entity, In, PrimaryGeneratedColumn } from 'typeorm';
+import { CollectorService } from '../../../core/collector.service';
+import { NESTLENS_CONFIG, NestLensConfig } from '../../../nestlens.config';
+import { QueryWatcher } from '../../../watchers/query/query.watcher';
+import { prismaInstalls } from '../../support/prisma-installs';
+import type { QueryEntry } from '../../../types';
+
+const R = '***REDACTED***';
+const EMAIL = 'ada@example.com';
+const HASH = '$2b$10$realdriverhashvalue';
+
+@Entity({ name: 'values_account' })
+class ValuesAccount {
+  @PrimaryGeneratedColumn()
+  id!: number;
+
+  @Column({ type: 'varchar', length: 100, unique: true })
+  email!: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  passwordHash!: string;
+
+  @Column({ type: 'varchar', length: 100 })
+  displayName!: string;
+
+  @Column({ type: 'int', default: 0 })
+  age!: number;
+}
+
+let moduleRef: TestingModule | undefined;
+const cleanups: (() => Promise<unknown>)[] = [];
+
+afterEach(async () => {
+  await moduleRef?.close();
+  moduleRef = undefined;
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const settle = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** The watcher on a real connection, keeping what it records. */
+const watch = async (
+  connection: unknown,
+  query: NestLensConfig['watchers'] extends infer W
+    ? W extends { query?: infer Q }
+      ? Q
+      : never
+    : never,
+  security?: NestLensConfig['security'],
+): Promise<QueryEntry['payload'][]> => {
+  const recorded: QueryEntry['payload'][] = [];
+  moduleRef = await Test.createTestingModule({
+    imports: [DiscoveryModule],
+    providers: [
+      QueryWatcher,
+      { provide: 'CONNECTION', useValue: connection },
+      { provide: NESTLENS_CONFIG, useValue: { security, watchers: { query } } },
+      {
+        provide: CollectorService,
+        useValue: {
+          collect: async (_t: string, p: QueryEntry['payload']) => void recorded.push(p),
+        },
+      },
+    ],
+  }).compile();
+  moduleRef.get(QueryWatcher).onApplicationBootstrap();
+  return recorded;
+};
+
+// ---------------------------------------------------------------------------
+// TypeORM on Postgres and MySQL
+
+const drivers = process.env.NESTLENS_SQL_DRIVERS;
+const loadDriver = (name: string): unknown =>
+  createRequire(join(drivers ?? '.', 'package.json'))(name);
+const postgresUrls = drivers
+  ? (process.env.NESTLENS_POSTGRES_URLS ?? '').split(',').filter(Boolean)
+  : [];
+const mysqlUrls = (drivers ? (process.env.NESTLENS_MYSQL_URLS ?? '').split(',') : [])
+  .filter(Boolean)
+  .map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)] as const);
+
+const servers: [string, () => Record<string, unknown>][] = [
+  ...postgresUrls.map(
+    (url) =>
+      [`postgres ${url}`, () => ({ type: 'postgres', url, driver: loadDriver('pg') })] as [
+        string,
+        () => Record<string, unknown>,
+      ],
+  ),
+  ...mysqlUrls.map(
+    ([type, url]) =>
+      [
+        `${type} ${url}`,
+        () => ({ type, url, driver: loadDriver('mysql2'), connectorPackage: 'mysql2' }),
+      ] as [string, () => Record<string, unknown>],
+  ),
+];
+
+describe.skipIf(servers.length > 0)('query values through TypeORM on a real server', () => {
+  it.skip('needs NESTLENS_SQL_DRIVERS and NESTLENS_POSTGRES_URLS or NESTLENS_MYSQL_URLS', () =>
+    undefined);
+});
+
+const typeorm = async (options: Record<string, unknown>): Promise<DataSource> => {
+  const dataSource = new DataSource({
+    ...options,
+    entities: [ValuesAccount],
+    synchronize: true,
+    dropSchema: true,
+  } as never);
+  await dataSource.initialize();
+  cleanups.push(() => dataSource.destroy());
+  return dataSource;
+};
+
+describe.runIf(servers.length > 0).each(servers)('on %s', (_label, options) => {
+  it('masks the values bound to a sensitive column, in the SQL TypeORM sends', async () => {
+    const dataSource = await typeorm(options());
+    const recorded = await watch(dataSource, { captureParameters: true });
+    const accounts = dataSource.getRepository(ValuesAccount);
+
+    const saved = await accounts.save({ email: EMAIL, passwordHash: HASH, displayName: 'Ada' });
+    await accounts.findOneBy({ passwordHash: HASH });
+    await accounts.update({ id: saved.id }, { passwordHash: `${HASH}2`, displayName: 'Ada L' });
+    await accounts.findBy({ email: In([EMAIL, 'grace@example.com']) });
+    await settle();
+
+    const withValues = recorded.filter((entry) => (entry.parameters ?? []).length > 0);
+    expect(withValues.length).toBeGreaterThanOrEqual(4);
+    expect(JSON.stringify(recorded)).not.toContain(HASH);
+    expect(withValues.some((entry) => entry.parameters?.includes('Ada L'))).toBe(true);
+    expect(withValues.some((entry) => entry.parameters?.includes(EMAIL))).toBe(true);
+  });
+
+  it('keeps no value in a statement or an error where parameters are not recorded', async () => {
+    const dataSource = await typeorm(options());
+    const accounts = dataSource.getRepository(ValuesAccount);
+    await accounts.save({ email: EMAIL, passwordHash: HASH, displayName: 'Ada' });
+    const recorded = await watch(dataSource, { captureParameters: false });
+
+    await expect(
+      accounts.insert({ email: EMAIL, passwordHash: 'x', displayName: 'Again' }),
+    ).rejects.toThrow();
+    await expect(
+      dataSource.query(`UPDATE values_account SET age = 'forty-two' WHERE email = '${EMAIL}'`),
+    ).rejects.toThrow();
+    await dataSource.query(`SELECT * FROM values_account WHERE email = '${EMAIL}' AND age > 40`);
+    await settle();
+
+    const stored = JSON.stringify(recorded);
+    expect(stored).not.toContain(EMAIL);
+    expect(stored).not.toContain('forty-two');
+    const errors = recorded.flatMap((entry) => (entry.error ? [entry.error] : []));
+    expect(errors).toHaveLength(2);
+    // Postgres's duplicate-key message names the constraint and quotes no
+    // value; MySQL's quotes it, and the invalid integer is quoted by both.
+    expect(errors.some((error) => error.includes(R))).toBe(true);
+    expect(
+      recorded.some(
+        (entry) =>
+          entry.literalsRemoved === true &&
+          /SELECT \* FROM values_account WHERE email = \? AND age > \?/.test(entry.query),
+      ),
+    ).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Prisma 6 and 7, SQLite and Postgres
+
+interface PrismaLike {
+  user: {
+    create(args: unknown): Promise<unknown>;
+    findUnique(args: unknown): Promise<unknown>;
+    findMany(args: unknown): Promise<unknown>;
+    deleteMany(): Promise<unknown>;
+  };
+  $queryRawUnsafe(sql: string): Promise<unknown>;
+  $disconnect(): Promise<void>;
+}
+
+const installs = [
+  ...prismaInstalls<PrismaLike>('sqlite'),
+  ...prismaInstalls<PrismaLike>('postgresql'),
+];
+
+const watchPrisma = async (
+  prisma: PrismaLike,
+  query: Record<string, unknown>,
+): Promise<QueryEntry['payload'][]> => {
+  const recorded: QueryEntry['payload'][] = [];
+  moduleRef = await Test.createTestingModule({
+    providers: [
+      QueryWatcher,
+      {
+        provide: CollectorService,
+        useValue: {
+          collect: async (_t: string, p: QueryEntry['payload']) => void recorded.push(p),
+        },
+      },
+      {
+        provide: NESTLENS_CONFIG,
+        useValue: {
+          security: { dataMasking: { sensitiveParams: ['email'] } },
+          watchers: { query },
+        },
+      },
+      { provide: DiscoveryService, useValue: { getProviders: () => [{ instance: prisma }] } },
+    ],
+  }).compile();
+  moduleRef.get(QueryWatcher).onApplicationBootstrap();
+  return recorded;
+};
+
+describe.skipIf(installs.length > 0)('query values through the real Prisma', () => {
+  it.skip('needs NESTLENS_PRISMA_DIRS', () => undefined);
+});
+
+describe.runIf(installs.length > 0).each(installs)('on Prisma $label', ({ make }) => {
+  it('masks the values bound to a sensitive column, in the SQL Prisma sends', async () => {
+    const prisma = make();
+    cleanups.push(() => prisma.$disconnect());
+    await prisma.user.deleteMany();
+    const recorded = await watchPrisma(prisma, { captureParameters: true });
+
+    await prisma.user.create({ data: { email: EMAIL, name: 'Ada' } });
+    await prisma.user.findUnique({ where: { email: EMAIL } });
+    await prisma.user.findMany({ where: { email: { in: [EMAIL, 'grace@example.com'] } } });
+    await settle();
+
+    const withValues = recorded.filter((entry) => (entry.parameters ?? []).length > 0);
+    expect(withValues.length).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+    expect(JSON.stringify(recorded)).not.toContain('grace@example.com');
+    expect(withValues.some((entry) => entry.parameters?.includes('Ada'))).toBe(true);
+  });
+
+  it('keeps no value in a statement or an error where parameters are not recorded', async () => {
+    const prisma = make();
+    cleanups.push(() => prisma.$disconnect());
+    await prisma.user.deleteMany();
+    await prisma.user.create({ data: { email: EMAIL } });
+    const recorded = await watchPrisma(prisma, { captureParameters: false });
+
+    await expect(prisma.user.create({ data: { email: EMAIL } })).rejects.toThrow();
+    await prisma.$queryRawUnsafe(`SELECT * FROM "User" WHERE "email" = '${EMAIL}' AND "id" > 0`);
+    await settle();
+
+    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+    expect(recorded.some((entry) => entry.error?.includes('Unique constraint failed'))).toBe(true);
+    expect(
+      recorded.some(
+        (entry) =>
+          entry.literalsRemoved === true &&
+          entry.query === 'SELECT * FROM "User" WHERE "email" = ? AND "id" > ?',
+      ),
+    ).toBe(true);
+  });
+});

@@ -79,6 +79,10 @@ const DEFAULT_SENSITIVE_PARAMS = [
   'social_security',
   'private_key',
   'privatekey',
+  // A header term from the start, and a body one only now: an application
+  // that echoes the session cookie into a body, a variable or a job's data
+  // stored it readable while the same value was masked in the header.
+  'cookie',
 ];
 
 /**

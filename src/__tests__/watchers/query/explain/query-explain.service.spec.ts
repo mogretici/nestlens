@@ -171,6 +171,22 @@ describe('QueryExplainService', () => {
       expect(error).toMatchObject({ kind: 'refused', reason: 'masked-query' });
     });
 
+    /**
+     * Recorded without its parameters, a statement has its literals replaced
+     * with `?`: on MySQL and SQLite those read as placeholders with no values,
+     * and Postgres would be sent a `?` it cannot parse. Neither is the
+     * statement that ran.
+     */
+    it('a query recorded with its literals taken out', async () => {
+      const subject = service();
+      subject.registerDataSource('default', dataSource('postgres').source);
+
+      const error = await refusal(
+        subject.explain(entry({ query: 'SELECT * FROM t WHERE id = ?', literalsRemoved: true })),
+      );
+      expect(error).toMatchObject({ kind: 'refused', reason: 'literals-removed' });
+    });
+
     it('a query from a connection it does not hold', async () => {
       const subject = service();
       subject.registerDataSource('default', dataSource('postgres').source);

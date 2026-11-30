@@ -52,6 +52,12 @@ sections below.
 5. Under `preset: 'failures-only'`, an exception answered below 500 is no
    longer kept. If you read them, write the preset's settings out with a filter
    that keeps every exception.
+6. A field named `cookie` — or `sessionCookie`, `cookie_value` — reads
+   `***REDACTED***` in bodies, query strings, variables and payloads, not only
+   in headers.
+7. Where query parameters are not recorded, a statement's inlined literals
+   read `?` (the entry says `literalsRemoved: true`, and a plan of it is
+   refused), and a failed query's error keeps no value it quotes.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -130,6 +136,26 @@ If you see the warning, give NestLens an instance with `noeviction` or a
 `volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
 database number of its own does not help, as memory is the instance's. See
 [Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
+
+### No value in a query's statement or error where parameters are left out
+
+Turning parameters off left two ways for a value in: a literal written into
+the SQL (a raw query, an ORM's inlined `LIMIT`), and the value a failure
+quotes (`Duplicate entry 'ada@example.com' for key …`). Where parameters are
+not recorded, the statement's literals are now replaced with `?`, as
+OpenTelemetry sanitises `db.query.text`, and the error line keeps the key and
+column names and loses the values. A statement TypeORM or Prisma
+parameterised is unchanged but for inlined numbers. Development keeps both as
+they ran. See
+[Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).
+
+### `cookie` is a body and query term
+
+`cookie` was masked as a header and nowhere else, so a session cookie an
+application put into a body, a GraphQL variable or a job's data was stored
+readable beside the header that masked it. It is now one of the default body
+and query terms. A descriptive name stays readable (`cookiePolicy`,
+`cookie_expires`); a `replace` list masks only what it names, as before.
 
 ### A failed request pages once, and a 4xx does not page
 

@@ -247,7 +247,7 @@ nothing here can decide about it, and these watchers record what they are shown:
 
 | Watcher | Field | Why it cannot be masked |
 | --- | --- | --- |
-| Query | `query`, and some `parameters` | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field. A parameter is masked by the column the statement binds it to — see [Query parameters](#query-parameters) — and one the statement names no column for (`lower("email") = lower($1)`, `"data"->>'token' = $1`) is recorded as it was sent. |
+| Query | `query` and `parameters`, where parameters are recorded | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field; where parameters are not recorded, every literal is [replaced with `?`](../watchers/query.md#where-parameters-are-not-recorded). A parameter is masked by the column the statement binds it to — see [Query parameters](#query-parameters). |
 | Command | positional arguments | `seed hunter2` marks nothing. Values passed to a **named flag** *are* masked: `--password hunter2` and `--token=abc` both lose their value and keep the flag. |
 | Redis | command arguments | `SET session:1 <value>` is positional in the same way. |
 | Cache | `value` | Seeing what was cached is the reason the watcher exists. |
@@ -512,6 +512,8 @@ A field is masked when any of these covers its name
 - `social_security`
 - `private_key`
 - `privatekey`
+- `cookie` — since 0.21.1; `cookiePolicy` and other descriptive names stay
+  readable
 
 ### Default Masked User Fields
 

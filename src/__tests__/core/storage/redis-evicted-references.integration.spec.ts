@@ -28,7 +28,7 @@ const entry = (i: number): Entry =>
   }) as unknown as Entry;
 
 /** The structures whose members are entry ids, by key. */
-const ID_HOLDERS = /^(entries:(all|createdAt|type:.+|request:.+)|family:.+|tags:index:.+)$/;
+const ID_HOLDERS = /^(entries:(all|createdAt|type:.+|request:.+)|family:.+|tags:index:.+)$/s;
 
 describe.skipIf(!REDIS_URL)('Redis structures holding the id of an evicted entry', () => {
   vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -228,6 +228,22 @@ describe.skipIf(!REDIS_URL)('Redis structures holding the id of an evicted entry
     await upgraded.close();
 
     expect(await keys()).toEqual([]);
+  });
+
+  /**
+   * The reference lists an entry's tags one per line, and a tag is data — an
+   * event's name, a value a `tags` callback built — so one holding a line
+   * break was read back as two tags, and its own index kept the id.
+   */
+  it('lets go of an id under a tag holding the separator', async () => {
+    const [saved] = await storage.saveBatch([entry(0)]);
+    const id = saved!.id!;
+    await storage.addTags(id, ['ORDER\nPLACED', 'ERROR', '100%']);
+
+    await evict([id]);
+    await storage.prune(new Date(Date.now() + 1_000));
+
+    expect(await orphans()).toEqual([]);
   });
 
   /**

@@ -41,6 +41,8 @@ import { resolveSensitiveParams } from '../../core/data-masker.service';
 import { maskReplacementOf } from '../../core/mask-replacement';
 import { createTermMatcher } from '../../core/term-matcher';
 import { cachedParameterColumns } from './parameter-columns';
+import { redactErrorValues } from './error-values';
+import { cachedRemoveSqlLiterals } from './sql-literals';
 
 export interface QueryData {
   query: string;
@@ -105,10 +107,15 @@ const MAX_ERROR_LENGTH = 500;
  * argument values included — a password in a `create()` among them — between
  * its `Invalid \`prisma.user.create()\` invocation` header and the line that
  * says what failed, and a driver's message is free text of any length. The
- * line kept can still quote a value (MySQL's `Duplicate entry '<value>' for
- * key`), as the query's `parameters` record them, unmasked.
+ * line kept can quote a value (MySQL's `Duplicate entry '<value>' for key`):
+ * `redact`, where parameters are not recorded, takes it out before the line is
+ * cut, so a cut cannot leave half of one.
  */
-const errorSummary = (error: unknown, source: string | undefined): string => {
+const errorSummary = (
+  error: unknown,
+  source: string | undefined,
+  redact: (line: string) => string = (line) => line,
+): string => {
   const lines = messageOf(error ?? 'The query failed')
     .split('\n')
     .map((line) => line.trim())
@@ -119,8 +126,9 @@ const errorSummary = (error: unknown, source: string | undefined): string => {
   // the only one free of the arguments.
   const line = (source === 'prisma' ? lines[lines.length - 1] : lines[0]) ?? 'The query failed';
   const code = (error as { code?: unknown } | null | undefined)?.code;
+  const said = redact(line);
   const summary =
-    source === 'prisma' && typeof code === 'string' && code !== '' ? `${code}: ${line}` : line;
+    source === 'prisma' && typeof code === 'string' && code !== '' ? `${code}: ${said}` : said;
 
   // Cut on code points: a UTF-16 cut can split a surrogate pair and leave half
   // an emoji or CJK extension character at the end.
@@ -828,14 +836,26 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const slowThreshold = this.config.slowThreshold ?? 100;
     const isSlow = data.duration > slowThreshold;
 
+    // Without its parameters a query keeps no value in the two other places
+    // one reaches it: the statement's own literals, and the value a failure
+    // quotes. With them — development — both stay as they ran.
+    const sanitised =
+      this.recordsParameters || data.source === 'mongodb'
+        ? undefined
+        : cachedRemoveSqlLiterals(data.query);
+    const redact = this.recordsParameters
+      ? undefined
+      : (line: string) => redactErrorValues(line, this.maskReplacement);
+
     const payload: QueryEntry['payload'] = {
-      query: this.formatQuery(data.query),
+      query: this.formatQuery(sanitised?.text ?? data.query),
       ...(this.recordsParameters ? { parameters: this.parametersOf(data) } : {}),
+      ...(sanitised?.removed ? { literalsRemoved: true } : {}),
       duration: data.duration,
       slow: isSlow,
       source: data.source,
       connection: data.connection,
-      ...(data.success === false ? { error: errorSummary(data.error, data.source) } : {}),
+      ...(data.success === false ? { error: errorSummary(data.error, data.source, redact) } : {}),
     };
 
     const onSaved = this.countRepeat(data);
