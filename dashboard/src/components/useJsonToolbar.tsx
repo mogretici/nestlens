@@ -89,7 +89,7 @@ export function useJsonToolbar() {
       >
         <Search className="h-3.5 w-3.5" />
       </button>
-      {data && (
+      {data !== undefined && (
         <button
           onClick={() => handleCopy(data)}
           className="p-1.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-sm transition-colors"
