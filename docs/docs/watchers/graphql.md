@@ -84,6 +84,8 @@ NestLensModule.forRoot({
 | `captureVariables` | boolean | `true` | Capture operation variables |
 | `maxVariablesSize` | number | `65536` | Maximum size of the recorded variables (bytes) |
 | `sensitiveVariables` | string[] \| `{ replace: string[] }` | `['password', 'token', ...]` | Variable names to mask, added to the defaults and to `security.dataMasking.sensitiveParams` |
+| `captureHeaders` | boolean | `true` | Record the operation's request headers, masked as every entry's headers are |
+| `sensitiveHeaders` | string[] | `[]` | Header names to mask on GraphQL operations, added to `security.dataMasking.sensitiveHeaders` and its defaults |
 | `ignoreIntrospection` | boolean | `true` | Ignore introspection queries |
 | `ignoreOperations` | string[] | `[]` | Operation names to ignore |
 | `recordExceptions` | boolean | `true` | Also record what a resolver threw as an `exception` entry |

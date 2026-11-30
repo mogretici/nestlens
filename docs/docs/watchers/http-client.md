@@ -162,8 +162,8 @@ NestLensModule.forRoot({
 | `ignoreHosts` | string[] | `[]` | Hosts to ignore; a call is left out when its host contains one |
 | `ignorePaths` | string[] | `[]` | Paths to ignore, on any host; a call is left out when its URL's path starts with one, the query string aside, as the request watcher's `ignorePaths`. For an axios instance, both ignore options read the URL axios sends to, its `baseURL` included |
 | `sensitiveHeaders` | string[] | `[]` | Headers to mask on outgoing calls, on top of `security.dataMasking.sensitiveHeaders` and its defaults |
-| `sensitiveRequestParams` | string[] | `[]` | Request params to mask |
-| `sensitiveResponseParams` | string[] | `[]` | Response params to mask |
+| `sensitiveRequestParams` | string[] | `[]` | Request body fields to mask, added to a built-in list (`password`, `password_confirmation`, `current_password`, `new_password`, `credit_card`, `card_number`, `cvv`, `cvc`, `pin`, `ssn`, `social_security`, `secret`) and to `security.dataMasking.sensitiveParams` with its defaults |
+| `sensitiveResponseParams` | string[] | `[]` | Response body fields to mask, added to a built-in list (`access_token`, `refresh_token`, `api_key`, `api_secret`, `private_key`, `secret`, `token`) and to `security.dataMasking.sensitiveParams` with its defaults |
 | `diagnosticsChannels` | boolean | `true` | Record `fetch`, `http.request` and `https.request` calls through Node's diagnostics channels. `false` records only an axios instance handed over |
 
 ## Payload Structure

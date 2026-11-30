@@ -316,14 +316,28 @@ NestLensModule.forRoot({
       sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
     },
 
-    // Stack trace handling: 'none' | 'partial' | 'full'
-    // 'partial', the default, acts in production: where the variable
-    // `authorization.environmentVariable` names (NODE_ENV by default) reads
-    // `production`, as query parameters and query plans read it
+    // Stack trace handling: 'none' | 'partial' | 'full' — see Stack Traces below
     stackTraceSanitization: 'partial',
   },
 })
 ```
+
+### Stack Traces
+
+`security.stackTraceSanitization` decides how much of a stack trace is stored:
+an entry's `stack`, its `cause`'s, and that of any `Error` a payload carries.
+
+| Value | What is stored |
+| --- | --- |
+| `'partial'` (default) | In production, the first ten lines, each absolute path replaced — `at handler (/srv/app/dist/orders.js:42:11)` reads `at handler (...)`, a bare `at /srv/app/main.js:10:5` reads `at ...`. Anywhere else, the whole stack. |
+| `'none'` | The whole stack, in every environment. |
+| `'full'` | No stack at all. |
+
+Production is where the variable
+[`authorization.environmentVariable`](../configuration/authorization.md#environmentvariable)
+names (`NODE_ENV` by default) reads `production` — the variable query
+parameters, query plans and request replay read. Before 0.21.1 `partial` read
+`NODE_ENV` alone.
 
 ### Masking Only What You Name
 
@@ -675,9 +689,9 @@ Mask data before storage:
 ```typescript
 NestLensModule.forRoot({
   filter: (entry) => {
-    if (entry.type === 'request' && entry.payload.body) {
+    if (entry.type === 'request' && typeof entry.payload.body === 'object' && entry.payload.body) {
       // Mask sensitive body fields
-      const body = { ...entry.payload.body };
+      const body: Record<string, unknown> = { ...entry.payload.body };
 
       if (body.password) body.password = '********';
       if (body.credit_card) body.credit_card = '********';

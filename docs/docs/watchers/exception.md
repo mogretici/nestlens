@@ -13,7 +13,7 @@ The Exception Watcher captures unhandled exceptions and errors in your NestJS ap
 - Stack trace
 - HTTP status code (for HTTP exceptions)
 - The status the request was answered with (`status`)
-- Exception context: always `HTTP` (see [Context Types](#context-types))
+- Exception context: `HTTP`, `RPC` or `WebSocket`, or where a resolver threw (see [Context Types](#context-types))
 - Request information (method, URL, body)
 - Request correlation ID
 
@@ -69,8 +69,8 @@ interface ExceptionEntry {
     message: string;              // Error message
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
-    context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
-    status?: number;              // What the HTTP request was answered with
+    context?: string;             // 'HTTP', 'RPC', 'WebSocket', or 'GraphQL query GetUser user.posts'
+    status?: number;              // The status the request was answered with; for a resolver's error, the status it stands for
     cause?: {                     // What it replaced: the handler's error, mapped
       name: string;               // to this one before the filter, or its own cause
       message: string;
@@ -293,7 +293,8 @@ request watcher, which then sees the handler's error while the filter is handed
 the mapped one. The entry is the mapped one, the exception the client was
 answered with, and the original is its `cause`, shown under **Caused By**,
 with its stack under **Cause Stack Trace** — sanitised by
-`security.stackTraceSanitization` as the exception's own is. An
+[`security.stackTraceSanitization`](../security/data-masking.md#stack-traces)
+as the exception's own is. An
 exception that carries a `cause` of its own records that instead:
 `new BadGatewayException('…', { cause: error })`. With no NestLens filter
 reached, the entry is what the request watcher saw.
@@ -380,7 +381,9 @@ To be told about exceptions as they happen, send them to a webhook: see
 
 `context` says where the exception was thrown: `HTTP` for a route, `RPC` for a
 microservice handler, `WebSocket` for a gateway. One a GraphQL resolver throws
-is recorded by the [GraphQL watcher](./graphql) instead.
+is recorded by the [GraphQL watcher](./graphql) instead, with `GraphQL`, the
+operation's type and name and the field path the error carries:
+`GraphQL query GetUser user.posts`.
 
 ## Microservices and gateways
 
