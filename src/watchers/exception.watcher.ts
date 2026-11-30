@@ -175,6 +175,8 @@ export class ExceptionWatcher
   /** Nest's filters for the contexts that are not HTTP, made at their first exception. */
   private readonly contextFilters = new Map<string, ContextFilter>();
   private readonly originData: Record<ExceptionOrigin['type'], CaptureOption>;
+  /** The request watcher's say over a request's body, which this records too. */
+  private readonly requestBody: CaptureOption & { maxBytes: number };
 
   constructor(
     private readonly collector: CollectorService,
@@ -186,6 +188,12 @@ export class ExceptionWatcher
     super(httpAdapterHost.httpAdapter);
     const watcherConfig = nestlensConfig.watchers?.exception;
     this.config = resolveWatcherConfig(watcherConfig);
+    const request = resolveWatcherConfig(nestlensConfig.watchers?.request);
+    this.requestBody = {
+      option: 'watchers.request.captureBody',
+      on: request.captureBody !== false,
+      maxBytes: request.maxBodySize ?? 64 * 1024,
+    };
     // The data of a message or an event is the handler's watcher's to keep or
     // leave out, whichever path records its exception.
     this.originData = {
@@ -474,11 +482,20 @@ export class ExceptionWatcher
       ...(described
         ? { cause: { name: described.name, message: described.message, stack: described.stack } }
         : {}),
+      // The body by the request watcher's options, which the request's own
+      // entry follows: kept out with `captureBody` off, bounded by `maxBodySize`.
       request: {
         method: request?.method,
         url: request?.originalUrl || request?.url,
-        body: request?.body,
+        body: this.requestBody.on
+          ? capturePayload(request?.body, this.requestBody.maxBytes)
+          : undefined,
       },
+      ...notCaptured({
+        field: 'request.body',
+        option: this.requestBody.option,
+        on: this.requestBody.on,
+      }),
     };
 
     // Use collectImmediate for exceptions (important to save immediately)

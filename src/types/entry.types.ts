@@ -213,8 +213,11 @@ export interface ExceptionEntry extends BaseEntry {
       transport?: string;
       data?: unknown;
     };
-    /** `origin.data`, where the message or WebSocket watcher's `captureData` is off. */
-    notCaptured?: NotCaptured<'origin.data'>[];
+    /**
+     * `request.body`, where the request watcher's `captureBody` is off;
+     * `origin.data`, where the message or WebSocket watcher's `captureData` is.
+     */
+    notCaptured?: NotCaptured<'request.body' | 'origin.data'>[];
   };
 }
 

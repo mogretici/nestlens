@@ -833,6 +833,53 @@ describe('ExceptionWatcher', () => {
       );
     });
 
+    describe("by the request watcher's body options", () => {
+      const recorded = (): Record<string, unknown> =>
+        mockCollector.collectImmediate.mock.calls[0][1] as Record<string, unknown>;
+
+      it('keeps the body out with captureBody off, and names the option', async () => {
+        watcher = await createWatcher({
+          ...mockConfig,
+          watchers: { ...mockConfig.watchers, request: { captureBody: false } },
+        });
+
+        watcher.catch(
+          new Error('boom'),
+          createMockHost(createMockRequest({ body: { card: '4111' } }), mockResponse),
+        );
+
+        expect((recorded().request as Record<string, unknown>).body).toBeUndefined();
+        expect(JSON.stringify(recorded())).not.toContain('4111');
+        expect(recorded().notCaptured).toEqual([
+          { field: 'request.body', option: 'watchers.request.captureBody' },
+        ]);
+      });
+
+      it('bounds the body by maxBodySize, as the request entry does', async () => {
+        watcher = await createWatcher({
+          ...mockConfig,
+          watchers: { ...mockConfig.watchers, request: { maxBodySize: 16 } },
+        });
+
+        watcher.catch(
+          new Error('boom'),
+          createMockHost(createMockRequest({ body: { text: 'x'.repeat(500) } }), mockResponse),
+        );
+
+        expect((recorded().request as Record<string, unknown>).body).toEqual({
+          _truncated: true,
+          _size: expect.any(Number),
+        });
+      });
+
+      it('lists nothing with the defaults', async () => {
+        watcher.catch(new Error('boom'), createMockHost(createMockRequest(), mockResponse));
+
+        expect(recorded()).not.toHaveProperty('notCaptured');
+        expect((recorded().request as Record<string, unknown>).body).toEqual({ name: 'Test User' });
+      });
+    });
+
     it('should capture request body', async () => {
       // Arrange
       const request = createMockRequest({
