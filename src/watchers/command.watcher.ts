@@ -303,7 +303,8 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
           field: 'result',
           option: 'watchers.command.captureResult',
           on: recordsResult,
-          applies: status === 'completed',
+          // A published event returns nothing; a failed execution has no result.
+          applies: status === 'completed' && kind !== 'event',
         },
       ),
     };

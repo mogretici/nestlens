@@ -267,6 +267,28 @@ describe('the CQRS buses, found with nothing provided to NestLens', () => {
     ]);
   });
 
+  it('names no result as kept out of a published event, which has none', async () => {
+    const { module, entries } = await boot({ watchers: { command: { captureResult: false } } });
+
+    module.get(EventBus).publish(new OrderPaidEvent(5));
+    module.get(EventBus).publishAll([new OrderShippedEvent(1)]);
+
+    await vi.waitFor(() => expect(handled).toHaveLength(2));
+    const events = await entries();
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(event.payload).not.toHaveProperty('notCaptured');
+  });
+
+  it('still names the result a query kept out', async () => {
+    const { module, entries } = await boot({ watchers: { command: { captureResult: false } } });
+
+    await module.get(QueryBus).execute(new FindOrderQuery(3));
+
+    expect((await entries())[0]?.payload.notCaptured).toEqual([
+      { field: 'result', option: 'watchers.command.captureResult' },
+    ]);
+  });
+
   it('records the event a command handler publishes, beside the command', async () => {
     const { module, entries } = await boot();
 
