@@ -38,7 +38,13 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
-function extractHostname(url: string, headers: Record<string, string> | undefined): string {
+function extractHostname(
+  url: string,
+  hostname: string | undefined,
+  headers: Record<string, string> | undefined,
+): string {
+  // Recorded whatever `captureHeaders` says; older entries have only the header.
+  if (hostname) return hostname;
   // Try to get from headers first (case-insensitive lookup)
   if (headers) {
     const hostKey = Object.keys(headers).find(k => k.toLowerCase() === 'host');
@@ -63,7 +69,7 @@ function getDisplayMethod(path: string, method: string): string {
 
 export default function RequestDetailView({ entry, related = [] }: RequestDetailViewProps) {
   const { payload, createdAt } = entry;
-  const hostname = extractHostname(payload.url, payload.headers);
+  const hostname = extractHostname(payload.url, payload.hostname, payload.headers);
   const displayMethod = getDisplayMethod(payload.path, payload.method);
 
   // Filter out method from tags (already shown in header)

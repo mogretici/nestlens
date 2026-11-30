@@ -124,3 +124,25 @@ describe('a request whose fields were recorded, or are absent without a reason',
     expect(panelOf('Headers', 0)).toHaveTextContent('shop.test');
   });
 });
+
+/** The Hostname row of the details card; its badge is upper-cased. */
+const hostnameRow = (): HTMLElement => screen.getByText('Hostname').parentElement!;
+
+describe('the hostname of a request recorded without its headers', () => {
+  it('is read from the hostname the watcher records whatever captureHeaders says', () => {
+    draw(
+      request({
+        hostname: 'shop.example:8080',
+        notCaptured: [{ field: 'headers', option: 'watchers.request.captureHeaders' }],
+      }),
+    );
+
+    expect(hostnameRow()).toHaveTextContent(/shop\.example:8080/i);
+  });
+
+  it('is read from the Host header of an entry recorded before', () => {
+    draw(request({ headers: { host: 'legacy.example' } }));
+
+    expect(hostnameRow()).toHaveTextContent(/legacy\.example/i);
+  });
+});

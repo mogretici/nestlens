@@ -122,6 +122,8 @@ export interface RequestPayload {
   params: JsonObject;
   /** Absent where `captureHeaders` is off. */
   headers?: Record<string, string>;
+  /** The Host it was sent to, recorded whatever `captureHeaders` says; absent on older entries. */
+  hostname?: string;
   body?: JsonValue;
   ip?: string;
   userAgent?: string;
