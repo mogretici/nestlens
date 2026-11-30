@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { format, formatDistanceToNow } from 'date-fns';
-import { HttpClientEntry, JsonValue } from '../types';
+import { HttpClientEntry } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge, { BadgeList } from './ClickableBadge';
 import Tabs from './Tabs';
-import { ControlledInlineJson } from './JsonViewerWithToolbar';
+import { RecordedJson } from './NotCaptured';
+import { RecordedField, recordedField, recordedValue } from '../utils/recordedField';
 import { useJsonToolbar } from './useJsonToolbar';
 import { HTTP_METHODS, STATUS_PATTERNS } from '../constants/http';
 
@@ -40,15 +41,16 @@ export default function HttpClientDetailView({ entry }: HttpClientDetailViewProp
   const [activeRequestTab, setActiveRequestTab] = useState('payload');
   const [activeResponseTab, setActiveResponseTab] = useState('response');
 
-  // Data for each tab
-  const requestData = {
-    payload: (payload.requestBody || {}) as JsonValue,
-    headers: (payload.requestHeaders ?? {}) as JsonValue,
+  // What was recorded of each, or why nothing was: an option that kept it
+  // out, or an entry from before entries said.
+  const requestData: Record<string, RecordedField<unknown>> = {
+    payload: recordedField(payload, 'requestBody'),
+    headers: recordedField(payload, 'requestHeaders'),
   };
 
-  const responseData = {
-    response: (payload.responseBody || {}) as JsonValue,
-    headers: (payload.responseHeaders ?? {}) as JsonValue,
+  const responseData: Record<string, RecordedField<unknown>> = {
+    response: recordedField(payload, 'responseBody'),
+    headers: recordedField(payload, 'responseHeaders'),
   };
 
   // Request tabs
@@ -56,26 +58,12 @@ export default function HttpClientDetailView({ entry }: HttpClientDetailViewProp
     {
       id: 'payload',
       label: 'Request Body',
-      content: (
-        <ControlledInlineJson
-          data={requestData.payload}
-          toolbarState={requestToolbar.state}
-          searchBar={requestToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={requestData.payload} toolbar={requestToolbar} />,
     },
     {
       id: 'headers',
       label: 'Request Headers',
-      content: (
-        <ControlledInlineJson
-          data={requestData.headers}
-          toolbarState={requestToolbar.state}
-          searchBar={requestToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={requestData.headers} toolbar={requestToolbar} />,
     },
   ];
 
@@ -84,26 +72,12 @@ export default function HttpClientDetailView({ entry }: HttpClientDetailViewProp
     {
       id: 'response',
       label: 'Response Body',
-      content: (
-        <ControlledInlineJson
-          data={responseData.response}
-          toolbarState={responseToolbar.state}
-          searchBar={responseToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={responseData.response} toolbar={responseToolbar} />,
     },
     {
       id: 'headers',
       label: 'Response Headers',
-      content: (
-        <ControlledInlineJson
-          data={responseData.headers}
-          toolbarState={responseToolbar.state}
-          searchBar={responseToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={responseData.headers} toolbar={responseToolbar} />,
     },
   ];
 
@@ -212,7 +186,7 @@ export default function HttpClientDetailView({ entry }: HttpClientDetailViewProp
         tabs={requestTabs}
         defaultTab="payload"
         hashKey="req"
-        headerRight={<requestToolbar.Toolbar data={requestData[activeRequestTab as keyof typeof requestData]} />}
+        headerRight={<requestToolbar.Toolbar data={recordedValue(requestData[activeRequestTab])} />}
         onTabChange={setActiveRequestTab}
       />
 
@@ -221,7 +195,7 @@ export default function HttpClientDetailView({ entry }: HttpClientDetailViewProp
         tabs={responseTabs}
         defaultTab="response"
         hashKey="res"
-        headerRight={<responseToolbar.Toolbar data={responseData[activeResponseTab as keyof typeof responseData]} />}
+        headerRight={<responseToolbar.Toolbar data={recordedValue(responseData[activeResponseTab])} />}
         onTabChange={setActiveResponseTab}
       />
     </div>

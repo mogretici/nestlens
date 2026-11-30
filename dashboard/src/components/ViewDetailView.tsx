@@ -1,11 +1,12 @@
 import { format, formatDistanceToNow } from 'date-fns';
 import { Eye, Clock, CheckCircle, XCircle, FileText } from 'lucide-react';
-import { ViewEntry, JsonValue } from '../types';
+import { ViewEntry } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge from './ClickableBadge';
 import Tabs from './Tabs';
-import { ControlledInlineJson } from './JsonViewerWithToolbar';
+import { RecordedJson } from './NotCaptured';
+import { recordedField, recordedValue } from '../utils/recordedField';
 import { useJsonToolbar } from './useJsonToolbar';
 import CopyButton from './CopyButton';
 
@@ -25,18 +26,13 @@ export default function ViewDetailView({ entry }: ViewDetailViewProps) {
   // Build tabs
   const tabs = [];
 
-  if (payload.locals !== undefined) {
+  // A tab when the locals were recorded, or when captureData kept them out.
+  const locals = recordedField(payload, 'locals');
+  if (locals.state !== 'not-recorded') {
     tabs.push({
       id: 'locals',
       label: 'Locals',
-      content: (
-        <ControlledInlineJson
-          data={payload.locals as JsonValue}
-          toolbarState={dataToolbar.state}
-          searchBar={dataToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={locals} toolbar={dataToolbar} />,
     });
   }
 
@@ -201,7 +197,7 @@ export default function ViewDetailView({ entry }: ViewDetailViewProps) {
           tabs={tabs}
           defaultTab="locals"
           hashKey="view"
-          headerRight={payload.locals !== undefined ? <dataToolbar.Toolbar data={payload.locals as JsonValue} /> : undefined}
+          headerRight={locals.state === 'recorded' ? <dataToolbar.Toolbar data={recordedValue(locals)} /> : undefined}
         />
       )}
     </div>

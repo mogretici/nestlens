@@ -187,6 +187,31 @@ describe('replaying a request', () => {
     expect(screen.getByText(/too large to keep/i)).toBeInTheDocument();
   });
 
+  it('starts with an empty body, and names the option, when the body was not captured', async () => {
+    await open(
+      entry({
+        body: undefined,
+        headers: {},
+        notCaptured: [{ field: 'body', option: 'watchers.request.captureBody' }],
+      }),
+    );
+
+    expect(await screen.findByLabelText(/^body$/i)).toHaveValue('');
+    expect(screen.getByText(/captureBody is off for the Request watcher/)).toBeInTheDocument();
+  });
+
+  it('starts with no headers, and names the option, when they were not captured', async () => {
+    await open(
+      entry({
+        headers: undefined,
+        notCaptured: [{ field: 'headers', option: 'watchers.request.captureHeaders' }],
+      }),
+    );
+
+    expect(await screen.findByLabelText(/^headers$/i)).toHaveValue('');
+    expect(screen.getByText(/captureHeaders is off for the Request watcher/)).toBeInTheDocument();
+  });
+
   it('asks before sending, and sends nothing until confirmed', async () => {
     await open(entry({ headers: { 'x-trace': 'abc' }, body: { item: 'book' } }));
 

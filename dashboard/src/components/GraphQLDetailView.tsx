@@ -12,6 +12,8 @@ import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
 import { InlineGraphQLViewer } from './GraphQLViewer';
 import { useGraphQLToolbar } from './useGraphQLToolbar';
+import { RecordedJson, UnrecordedField } from './NotCaptured';
+import { recordedField, recordedValue } from '../utils/recordedField';
 import { AlertTriangle, Clock, Layers, Zap, Send, ServerIcon } from 'lucide-react';
 
 interface GraphQLDetailViewProps {
@@ -269,41 +271,35 @@ export default function GraphQLDetailView({ entry }: GraphQLDetailViewProps) {
     />
   );
 
+  // What was recorded of each, or why nothing was: an option that kept it
+  // out, or an entry from before entries said.
+  const variables = recordedField(payload, 'variables');
+  const headers = recordedField(payload, 'headers');
+  const response = recordedField(payload, 'responseData');
+
   // Variables tab content
-  const variablesContent = (
-    <ControlledInlineJson
-      data={(payload.variables ?? {}) as JsonValue}
-      toolbarState={variablesToolbar.state}
-      searchBar={variablesToolbar.SearchBar}
-      maxHeight={400}
-    />
-  );
+  const variablesContent = <RecordedJson field={variables} toolbar={variablesToolbar} />;
 
   // Headers tab content
-  const headersCount = Object.keys(payload.headers ?? {}).length;
-  const headersContent = headersCount > 0 ? (
-    <ControlledInlineJson
-      data={(payload.headers ?? {}) as JsonValue}
-      toolbarState={headersToolbar.state}
-      searchBar={headersToolbar.SearchBar}
-      maxHeight={400}
-    />
-  ) : (
-    <div className="p-8 text-center text-gray-500 dark:text-gray-400">
-      <p>No headers captured for this operation.</p>
-      <p className="text-xs mt-1">Ensure <code className="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded-sm">captureHeaders</code> is enabled in the GraphQL watcher config.</p>
-    </div>
-  );
+  const headersCount = headers.state === 'recorded' ? Object.keys(headers.value).length : 0;
+  const headersContent =
+    headers.state === 'recorded' && headersCount > 0 ? (
+      <ControlledInlineJson
+        data={headers.value as JsonValue}
+        toolbarState={headersToolbar.state}
+        searchBar={headersToolbar.SearchBar}
+        maxHeight={400}
+      />
+    ) : headers.state === 'not-captured' ? (
+      <UnrecordedField field={headers} />
+    ) : (
+      <div className="p-8 text-center text-gray-500 dark:text-gray-400">
+        <p>No headers recorded for this operation.</p>
+      </div>
+    );
 
   // Response tab content
-  const responseContent = (
-    <ControlledInlineJson
-      data={(payload.responseData || {}) as JsonValue}
-      toolbarState={responseToolbar.state}
-      searchBar={responseToolbar.SearchBar}
-      maxHeight={400}
-    />
-  );
+  const responseContent = <RecordedJson field={response} toolbar={responseToolbar} />;
 
   // Errors tab content
   const errorsContent = payload.errors && payload.errors.length > 0 ? (
@@ -357,9 +353,13 @@ export default function GraphQLDetailView({ entry }: GraphQLDetailViewProps) {
       case 'query':
         return <queryToolbar.Toolbar code={payload.query} />;
       case 'variables':
-        return <variablesToolbar.Toolbar data={(payload.variables ?? {}) as JsonValue} />;
+        return variables.state === 'recorded' ? (
+          <variablesToolbar.Toolbar data={recordedValue(variables)} />
+        ) : null;
       case 'headers':
-        return headersCount > 0 ? <headersToolbar.Toolbar data={(payload.headers ?? {}) as JsonValue} /> : null;
+        return headers.state === 'recorded' && headersCount > 0 ? (
+          <headersToolbar.Toolbar data={headers.value as JsonValue} />
+        ) : null;
       default:
         return null;
     }
@@ -369,7 +369,9 @@ export default function GraphQLDetailView({ entry }: GraphQLDetailViewProps) {
   const getServerToolbar = () => {
     switch (activeServerTab) {
       case 'response':
-        return <responseToolbar.Toolbar data={(payload.responseData || {}) as JsonValue} />;
+        return response.state === 'recorded' ? (
+          <responseToolbar.Toolbar data={recordedValue(response)} />
+        ) : null;
       default:
         return null;
     }

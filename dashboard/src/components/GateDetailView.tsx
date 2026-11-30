@@ -1,11 +1,12 @@
 import { format, formatDistanceToNow } from 'date-fns';
 import { Shield, CheckCircle, XCircle, User, Clock } from 'lucide-react';
-import { GateEntry, JsonValue } from '../types';
+import { GateEntry } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge from './ClickableBadge';
 import Tabs from './Tabs';
-import { ControlledInlineJson } from './JsonViewerWithToolbar';
+import { RecordedJson } from './NotCaptured';
+import { recordedField, recordedValue } from '../utils/recordedField';
 import { useJsonToolbar } from './useJsonToolbar';
 import CopyButton from './CopyButton';
 
@@ -22,19 +23,13 @@ export default function GateDetailView({ entry }: GateDetailViewProps) {
     : { icon: XCircle, color: 'text-red-500', bg: 'bg-red-100 dark:bg-red-900/30', label: 'denied' };
   const ResultIcon = resultConfig.icon;
 
-  // Build tabs
-  const tabs = payload.context ? [
+  // A tab when the context was recorded, or when captureContext kept it out.
+  const context = recordedField(payload, 'context');
+  const tabs = context.state !== 'not-recorded' ? [
     {
       id: 'context',
       label: 'Context',
-      content: (
-        <ControlledInlineJson
-          data={payload.context as JsonValue}
-          toolbarState={contextToolbar.state}
-          searchBar={contextToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={context} toolbar={contextToolbar} />,
     },
   ] : [];
 
@@ -176,7 +171,7 @@ export default function GateDetailView({ entry }: GateDetailViewProps) {
           tabs={tabs}
           defaultTab="context"
           hashKey="gate"
-          headerRight={<contextToolbar.Toolbar data={payload.context as JsonValue} />}
+          headerRight={<contextToolbar.Toolbar data={recordedValue(context)} />}
         />
       )}
     </div>

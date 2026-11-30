@@ -10,6 +10,8 @@ import CopyButton from './CopyButton';
 import Tabs from './Tabs';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
+import { NotCapturedNote } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 
 interface MessageDetailViewProps {
   entry: MessageEntry;
@@ -51,6 +53,9 @@ export default function MessageDetailView({ entry }: MessageDetailViewProps) {
   const context = payload.context ?? {};
   const headers = context.headers;
 
+  const dataOption = notCapturedOption(payload, 'data');
+  const responseOption = notCapturedOption(payload, 'response');
+
   const tabs = [
     {
       id: 'data',
@@ -63,6 +68,8 @@ export default function MessageDetailView({ entry }: MessageDetailViewProps) {
             searchBar={dataToolbar.SearchBar}
             maxHeight={400}
           />
+        ) : dataOption ? (
+          <NotCapturedNote option={dataOption} />
         ) : (
           <Empty>No data recorded</Empty>
         ),
@@ -78,6 +85,8 @@ export default function MessageDetailView({ entry }: MessageDetailViewProps) {
             searchBar={responseToolbar.SearchBar}
             maxHeight={400}
           />
+        ) : responseOption ? (
+          <NotCapturedNote option={responseOption} />
         ) : (
           <Empty>
             {payload.kind === 'event' ? 'An event handler answers nothing' : 'No response recorded'}
