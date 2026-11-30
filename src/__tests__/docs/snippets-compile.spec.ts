@@ -66,15 +66,16 @@ declare global {
   const resolvers: { Query: Record<string, () => unknown> };
   const fastify: FastifyInstance;
 
-  // What the pages use from NestLens and Nest without importing it.
-  const NestLensModule: typeof import('nestlens').NestLensModule;
-  const CollectorService: typeof import('nestlens').CollectorService;
-  type CollectorService = import('nestlens').CollectorService;
-  const TagService: typeof import('nestlens').TagService;
-  type TagService = import('nestlens').TagService;
-  const STORAGE: typeof import('nestlens').STORAGE;
-  type StorageInterface = import('nestlens').StorageInterface;
-  type Entry = import('nestlens').Entry;
+  // What the pages use from NestLens and Nest without importing it. NestLens is
+  // named by its source, @/index, which is what nestlens resolves to here.
+  const NestLensModule: typeof import('@/index').NestLensModule;
+  const CollectorService: typeof import('@/index').CollectorService;
+  type CollectorService = import('@/index').CollectorService;
+  const TagService: typeof import('@/index').TagService;
+  type TagService = import('@/index').TagService;
+  const STORAGE: typeof import('@/index').STORAGE;
+  type StorageInterface = import('@/index').StorageInterface;
+  type Entry = import('@/index').Entry;
   const Module: typeof import('@nestjs/common').Module;
   const Injectable: typeof import('@nestjs/common').Injectable;
   const Inject: typeof import('@nestjs/common').Inject;
@@ -87,8 +88,8 @@ declare global {
   const Query: typeof import('@nestjs/common').Query;
 
   // Instances a page calls into, as the application would hold them.
-  const collector: import('nestlens').CollectorService;
-  const storage: import('nestlens').StorageInterface;
+  const collector: import('@/index').CollectorService;
+  const storage: import('@/index').StorageInterface;
   const lazyModuleLoader: import('@nestjs/core').LazyModuleLoader;
 
   // The application's own services, stubbed.
@@ -97,7 +98,7 @@ declare global {
     canActivate(): boolean;
   }
   const authService: {
-    authenticate(req: import('express').Request): Promise<import('nestlens').AuthUser | undefined>;
+    authenticate(req: import('express').Request): Promise<import('@/index').AuthUser | undefined>;
     verifyAdminToken(
       token: string,
     ): Promise<{ id: string; email: string; roles: string[] } | undefined>;
