@@ -18,7 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { describeThrown } from '../../watchers/thrown-value';
+import { describeThrown, thrownMaskingFor } from '../../watchers/thrown-value';
 
 describe('describing a thrown value', () => {
   describe('a real error', () => {
@@ -76,6 +76,38 @@ describe('describing a thrown value', () => {
   });
 
   describe('a bare object', () => {
+    /**
+     * A thrown pg error's fields, copied into a plain object: its JSON is cut
+     * at 500 characters, and here the cut falls inside the detail's value,
+     * before the text that closes it. Read after the cut, nothing marked it as
+     * a value any more.
+     */
+    describe('a driver error’s value across the 500-character cut', () => {
+      const EMAIL = 'ada@example.com';
+      // `{"note":"` + note + `","detail":"Key (email)=(` puts the value at 495.
+      const thrown = {
+        note: 'x'.repeat(460),
+        detail: `Key (email)=(${EMAIL}) already exists.`,
+      };
+
+      it('keeps none of it where query parameters are not recorded', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        const { message } = describeThrown(thrown, masking);
+
+        expect(JSON.stringify(thrown).indexOf(EMAIL)).toBeLessThan(500);
+        expect(JSON.stringify(thrown).indexOf(') already exists')).toBeGreaterThan(500);
+        expect(message).not.toContain('ada@');
+        expect(message).toContain('Key (email)=(***');
+        expect(message.endsWith('…')).toBe(true);
+      });
+
+      it('keeps it where they are recorded', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: true } } });
+
+        expect(describeThrown(thrown, masking).message).toContain('Key (email)=(ada@');
+      });
+    });
+
     it('shows what it contained rather than [object Object]', () => {
       const described = describeThrown({ code: 'E_LIMIT', detail: 'too many' });
 

@@ -107,6 +107,13 @@ class UsersController {
     throw mysqlMultilineDuplicate();
   }
 
+  @Get('plain-object')
+  plainObject(): never {
+    // A pg error's fields copied into a plain object, the detail's value
+    // straddling the 500 characters a thrown object's JSON is cut at.
+    throw { note: 'x'.repeat(460), detail: `Key (email)=(${EMAIL}) already exists.` };
+  }
+
   @Get('ordinary')
   ordinary(): never {
     const logger = new Logger('Flags');
@@ -269,6 +276,16 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     const failed = entries.find(({ type }) => type === 'request')?.payload as
       { responseBody?: { error?: string } } | undefined;
     expect(failed?.responseBody?.error).toBe(unquoted);
+  });
+
+  it('keeps none of a value a thrown object’s cut would split', async () => {
+    await start('production');
+    const entries = await storedAfter('/users/plain-object');
+    const exception = entries.find(({ type }) => type === 'exception')?.payload as
+      { message: string } | undefined;
+
+    expect(exception?.message).toContain('Key (email)=(***');
+    expect(JSON.stringify(entries)).not.toContain('ada@');
   });
 
   it('leaves an ordinary line as it was, logged or thrown', async () => {

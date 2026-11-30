@@ -1,6 +1,8 @@
 import { createTermMatcher } from '../core/term-matcher';
 import { resolveSensitiveParams } from '../core/data-masker.service';
 import { DEFAULT_MASK_REPLACEMENT, maskReplacementOf } from '../core/mask-replacement';
+import { recordsQueryParameters } from '../core/query-parameters';
+import { mayQuoteErrorValues, redactErrorValues } from './query/error-values';
 import type { NestLensConfig } from '../nestlens.config';
 
 /**
@@ -68,6 +70,14 @@ function describeValue(value: unknown): string {
 export interface ThrownMasking {
   readonly matches: (fieldName: string) => boolean;
   readonly replacement: string;
+  /**
+   * Where query parameters are not recorded, the rendering with the values a
+   * driver's error in it quotes taken out — before it is cut to 500
+   * characters. The collector reads the same formats, but after the cut: a
+   * `Key (email)=(ada@example.com) already exists.` the cut split had lost
+   * the text that marks its value, and was stored with the value's start.
+   */
+  readonly unquote?: (rendered: string) => string;
 }
 
 let defaultMasking: ThrownMasking | undefined;
@@ -88,11 +98,18 @@ export const thrownMaskingFor = (config: NestLensConfig | undefined): ThrownMask
   const known = maskingByConfig.get(config);
   if (known) return known;
 
+  const replacement = maskReplacementOf(config.security?.dataMasking?.maskReplacement);
   const masking: ThrownMasking = {
     matches: createTermMatcher(
       resolveSensitiveParams(config.security?.dataMasking?.sensitiveParams),
     ),
-    replacement: maskReplacementOf(config.security?.dataMasking?.maskReplacement),
+    replacement,
+    ...(recordsQueryParameters(config)
+      ? {}
+      : {
+          unquote: (rendered: string): string =>
+            mayQuoteErrorValues(rendered) ? redactErrorValues(rendered, replacement) : rendered,
+        }),
   };
   maskingByConfig.set(config, masking);
   return masking;
@@ -129,8 +146,9 @@ function describeObject(value: Record<string, unknown>, masking: ThrownMasking):
     const serialised = JSON.stringify(value);
     if (serialised === undefined) return describeValue(value);
 
-    const json = JSON.stringify(maskKeys(JSON.parse(serialised), masking, new Set()));
-    if (json && json !== '{}') {
+    const masked = JSON.stringify(maskKeys(JSON.parse(serialised), masking, new Set()));
+    if (masked && masked !== '{}') {
+      const json = masking.unquote?.(masked) ?? masked;
       return json.length > 500 ? `${json.slice(0, 500)}…` : json;
     }
   } catch {
