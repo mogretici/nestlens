@@ -79,7 +79,8 @@ export interface RequestEntry extends BaseEntry {
     path: string;
     query: Record<string, unknown>;
     params: Record<string, unknown>;
-    headers: Record<string, string>;
+    /** Absent where `captureHeaders` is off. */
+    headers?: Record<string, string>;
     body?: unknown;
     ip?: string;
     userAgent?: string;

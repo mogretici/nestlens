@@ -549,7 +549,7 @@ describe('request replay refusals', () => {
 
   describe('masked values', () => {
     it('refuses the masked authorization the entry was recorded with', async () => {
-      const recordedAuthorization = Object.entries(original.payload.headers).find(
+      const recordedAuthorization = Object.entries(original.payload.headers ?? {}).find(
         ([name]) => name.toLowerCase() === 'authorization',
       );
       expect(recordedAuthorization?.[1]).toBe('***REDACTED***');

@@ -1479,4 +1479,55 @@ describe('RequestWatcher', () => {
       );
     });
   });
+
+  // ============================================================================
+  // Request Headers Capture
+  // ============================================================================
+
+  describe('request headers capture', () => {
+    const watcherWith = async (request: Record<string, unknown>): Promise<RequestWatcher> => {
+      const module = await Test.createTestingModule({
+        providers: [
+          RequestWatcher,
+          { provide: CollectorService, useValue: mockCollector },
+          httpAdapterHostProvider,
+          {
+            provide: NESTLENS_CONFIG,
+            useValue: { path: '/nestlens', watchers: { request: { enabled: true, ...request } } },
+          },
+        ],
+      }).compile();
+
+      return module.get<RequestWatcher>(RequestWatcher);
+    };
+
+    const aPost = (): ExecutionContext =>
+      createMockContext({
+        request: {
+          method: 'POST',
+          headers: { 'user-agent': 'test-agent', authorization: 'Bearer x' },
+          body: { name: 'ada' },
+          user: { id: 1, name: 'Ada' },
+          session: { cart: 3 },
+        },
+        response: {
+          statusCode: 201,
+          setHeader: vi.fn(),
+          getHeaders: vi.fn().mockReturnValue({ 'content-type': 'application/json' }),
+        },
+      });
+
+    const recorded = (): Record<string, unknown> =>
+      mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+
+    it('records no headers when captureHeaders is off, which it used to ignore', async () => {
+      const watcher = await watcherWith({ captureHeaders: false });
+
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+
+      expect(recorded().headers).toBeUndefined();
+      // The client is still described: it is read before the headers are dropped.
+      expect(recorded().userAgent).toBe('test-agent');
+    });
+  });
 });

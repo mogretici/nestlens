@@ -154,7 +154,8 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     this.httpAdapterHost.httpAdapter.setHeader(response, REQUEST_ID_HEADER, requestId);
 
     // Capture headers (filtered)
-    const headers = this.captureHeaders(request.headers);
+    const headers =
+      this.config.captureHeaders !== false ? this.captureHeaders(request.headers) : undefined;
 
     // Capture body
     const body = this.config.captureBody !== false ? this.captureBody(request.body) : undefined;
