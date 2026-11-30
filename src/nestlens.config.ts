@@ -714,7 +714,7 @@ export interface SecurityConfig {
   /**
    * Stack trace sanitization mode.
    * - 'none': Show full stack traces
-   * - 'partial': Show simplified traces (default in production)
+   * - 'partial': the default; in production — the variable `authorization.environmentVariable` names — drops absolute paths and keeps ten lines
    * - 'full': Hide stack traces completely
    */
   stackTraceSanitization?: 'none' | 'partial' | 'full';

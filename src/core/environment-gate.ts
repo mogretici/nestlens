@@ -18,6 +18,22 @@ export interface EnvironmentGate {
 }
 
 /**
+ * The environment NestLens is running in: the value of the variable
+ * `authorization.environmentVariable` names, `NODE_ENV` by default, and
+ * `development` when it is unset — read the one way everywhere that asks.
+ */
+export const currentEnvironment = (
+  config: Pick<NestLensConfig, 'authorization'>,
+): Pick<EnvironmentGate, 'environment' | 'variable'> => {
+  const variable = config.authorization?.environmentVariable || 'NODE_ENV';
+  return { environment: process.env[variable] || 'development', variable };
+};
+
+/** Whether that environment is `production`, where `stackTraceSanitization: 'partial'` acts. */
+export const isProductionEnvironment = (config: Pick<NestLensConfig, 'authorization'>): boolean =>
+  currentEnvironment(config).environment === 'production';
+
+/**
  * Whether an action may run in the current environment.
  *
  * Read the way `NestLensGuard` reads `authorization.allowedEnvironments`: from
@@ -30,8 +46,7 @@ export const environmentGate = (
   config: NestLensConfig,
   allowedEnvironments: readonly string[] | null | undefined,
 ): EnvironmentGate => {
-  const variable = config.authorization?.environmentVariable || 'NODE_ENV';
-  const environment = process.env[variable] || 'development';
+  const { environment, variable } = currentEnvironment(config);
   const allowed =
     allowedEnvironments === undefined ? DEFAULT_ACTION_ENVIRONMENTS : allowedEnvironments;
 

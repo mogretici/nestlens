@@ -317,7 +317,9 @@ NestLensModule.forRoot({
     },
 
     // Stack trace handling: 'none' | 'partial' | 'full'
-    // 'partial' is the default behavior in production
+    // 'partial', the default, acts in production: where the variable
+    // `authorization.environmentVariable` names (NODE_ENV by default) reads
+    // `production`, as query parameters and query plans read it
     stackTraceSanitization: 'partial',
   },
 })

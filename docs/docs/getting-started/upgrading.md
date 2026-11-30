@@ -235,6 +235,12 @@ cause kept every absolute path. It is now sanitised as the exception's own is,
 and the detail page shows it under **Cause Stack Trace**. Entries stored before
 0.21.1 keep what they stored; prune them if a trace there should not be read.
 
+`partial` also reads production where the rest of NestLens does: from the
+variable `authorization.environmentVariable` names. It read `NODE_ENV` alone,
+so a deployment that sets `APP_ENV=production` and leaves `NODE_ENV` at its
+build's value kept every absolute path in every stack; one with
+`NODE_ENV=production` and `APP_ENV=staging` now keeps them.
+
 ### A rate beside `failures-only` keeps what it picks
 
 `preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures

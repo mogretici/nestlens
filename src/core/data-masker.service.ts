@@ -6,6 +6,7 @@ import { PayloadShape } from './entry-payload-shapes';
 import { structureOf } from './payload-structure';
 import { createTermMatcher } from './term-matcher';
 import { maskReplacementOf } from './mask-replacement';
+import { isProductionEnvironment } from './environment-gate';
 
 /**
  * Configuration for data masking behavior.
@@ -34,6 +35,12 @@ export interface DataMaskerConfig {
    * frames, `full` removes it. Overrides `sanitizeStackTraces` when given.
    */
   stackTraceSanitization?: StackTraceSanitization;
+  /**
+   * Whether this is production, where `partial` acts: read from
+   * `authorization.environmentVariable` by `NestLensModule`. Without it, from
+   * `NODE_ENV`.
+   */
+  production?: boolean;
 }
 
 /**
@@ -376,7 +383,7 @@ export class DataMaskerService {
     this.sanitizeStackTraces = config?.sanitizeStackTraces ?? true;
     this.stackTraceSanitization =
       config?.stackTraceSanitization ?? (this.sanitizeStackTraces ? 'partial' : 'none');
-    this.isProduction = process.env.NODE_ENV === 'production';
+    this.isProduction = config?.production ?? isProductionEnvironment({});
   }
 
   /**
