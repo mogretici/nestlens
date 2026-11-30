@@ -36,6 +36,13 @@ import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
 import { InternalLogger } from '../../core/internal-logger';
+import { resolveSensitiveParams } from '../../core/data-masker.service';
+import { maskReplacementOf } from '../../core/mask-replacement';
+import { recordsQueryParameters } from '../../core/query-parameters';
+import { createTermMatcher } from '../../core/term-matcher';
+import { cachedParameterColumns } from './parameter-columns';
+import { redactErrorValues } from './error-values';
+import { cachedRemoveSqlLiterals, SqlDialect } from './sql-literals';
 
 export interface QueryData {
   query: string;
@@ -46,7 +53,52 @@ export interface QueryData {
   requestId?: string;
   success?: boolean;
   error?: unknown;
+  /** The SQL the connection speaks, where it is known: how its literals are read. */
+  dialect?: SqlDialect;
 }
+
+/** TypeORM's `type`s, by the SQL they speak. */
+const TYPEORM_DIALECTS: Record<string, SqlDialect> = {
+  postgres: 'postgres',
+  cockroachdb: 'postgres',
+  'aurora-postgres': 'postgres',
+  mysql: 'mysql',
+  mariadb: 'mysql',
+  'aurora-mysql': 'mysql',
+  // better-sqlite3 is built with SQLITE_DQS=0: a double-quoted run is a name.
+  'better-sqlite3': 'sqlite',
+  // The rest are not measured, so a double-quoted run may be a string.
+  sqlite: 'sqlite-dqs',
+  sqljs: 'sqlite-dqs',
+  capacitor: 'sqlite-dqs',
+  cordova: 'sqlite-dqs',
+  expo: 'sqlite-dqs',
+  'react-native': 'sqlite-dqs',
+  nativescript: 'sqlite-dqs',
+};
+
+/** Prisma's `activeProvider`s, by the SQL they speak. */
+const PRISMA_DIALECTS: Record<string, SqlDialect> = {
+  postgresql: 'postgres',
+  postgres: 'postgres',
+  cockroachdb: 'postgres',
+  mysql: 'mysql',
+  // Prisma 6's Rust query engine takes `SELECT "x"` as a string (measured);
+  // on `@prisma/adapter-better-sqlite3` it is a name — see `prismaDialectOf`.
+  sqlite: 'sqlite-dqs',
+};
+
+/** The SQL a Prisma client speaks, from its engine configuration. */
+const prismaDialectOf = (client: unknown): SqlDialect | undefined => {
+  const config = (
+    client as { _engineConfig?: { activeProvider?: string; adapter?: { adapterName?: string } } }
+  )._engineConfig;
+  const dialect = PRISMA_DIALECTS[config?.activeProvider ?? ''];
+  return dialect === 'sqlite-dqs' &&
+    config?.adapter?.adapterName === '@prisma/adapter-better-sqlite3'
+    ? 'sqlite'
+    : dialect;
+};
 
 /** A query event's parameters arrive as JSON text: `'["x",-1,0]'`. */
 const parseQueryParams = (params: string | undefined): unknown[] | undefined => {
@@ -100,10 +152,15 @@ const MAX_ERROR_LENGTH = 500;
  * argument values included — a password in a `create()` among them — between
  * its `Invalid \`prisma.user.create()\` invocation` header and the line that
  * says what failed, and a driver's message is free text of any length. The
- * line kept can still quote a value (MySQL's `Duplicate entry '<value>' for
- * key`), as the query's `parameters` record them, unmasked.
+ * line kept can quote a value (MySQL's `Duplicate entry '<value>' for key`):
+ * `redact`, where parameters are not recorded, takes it out before the line is
+ * cut, so a cut cannot leave half of one.
  */
-const errorSummary = (error: unknown, source: string | undefined): string => {
+const errorSummary = (
+  error: unknown,
+  source: string | undefined,
+  redact: (line: string) => string = (line) => line,
+): string => {
   const lines = messageOf(error ?? 'The query failed')
     .split('\n')
     .map((line) => line.trim())
@@ -114,8 +171,9 @@ const errorSummary = (error: unknown, source: string | undefined): string => {
   // the only one free of the arguments.
   const line = (source === 'prisma' ? lines[lines.length - 1] : lines[0]) ?? 'The query failed';
   const code = (error as { code?: unknown } | null | undefined)?.code;
+  const said = redact(line);
   const summary =
-    source === 'prisma' && typeof code === 'string' && code !== '' ? `${code}: ${line}` : line;
+    source === 'prisma' && typeof code === 'string' && code !== '' ? `${code}: ${said}` : said;
 
   // Cut on code points: a UTF-16 cut can split a surrogate pair and leave half
   // an emoji or CJK extension character at the end.
@@ -208,6 +266,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   /** What it handed the explain service, taken back when it closes. */
   private readonly explainable: (() => void)[] = [];
   private readonly mongo = new MongoCommandMonitor((data) => this.handleQuery(data), this.logger);
+  /** `captureParameters`, or by default whether this is an environment a plan may be asked in. */
+  private readonly recordsParameters: boolean;
+  /** Whether a column's name is one a body or query parameter would be masked under. */
+  private readonly isSensitiveColumn: (column: string) => boolean;
+  private readonly maskReplacement: string;
 
   constructor(
     private readonly collector: CollectorService,
@@ -221,6 +284,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const watcherConfig = nestlensConfig.watchers?.query;
     this.config = resolveWatcherConfig(watcherConfig, { slowThreshold: 100 });
     this.releaseStartupReport = statusService?.holdStartupReport() ?? (() => undefined);
+
+    const masking = nestlensConfig.security?.dataMasking;
+    this.recordsParameters = recordsQueryParameters(nestlensConfig);
+    this.isSensitiveColumn = createTermMatcher(resolveSensitiveParams(masking?.sensitiveParams));
+    this.maskReplacement = maskReplacementOf(masking?.maskReplacement);
   }
 
   watcherStatus(): WatcherStatus {
@@ -497,7 +565,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     // Installed before the mark names this watcher, so a DataSource that
     // refuses the subscriber is not left marked as held by it.
-    const failures = new OneRecordPerQuery((data) => this.handleQuery(data), ds.options?.type);
+    const dialect = TYPEORM_DIALECTS[ds.options?.type ?? ''];
+    const failures = new OneRecordPerQuery(
+      (data) => this.handleQuery(dialect ? { ...data, dialect } : data),
+      ds.options?.type,
+    );
     const subscriber = new NestLensQuerySubscriber(failures.broadcast, connectionName);
     if (Array.isArray(ds.subscribers)) {
       ds.subscribers.push(subscriber as unknown);
@@ -710,7 +782,9 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
   /** Installed once per client; records through whichever watcher owns it at the time. */
   private installPrismaRecording(client: PrismaClient, attachment: PrismaAttachment): void {
-    const record = (data: QueryData): void => attachment.owner?.handleQuery(data);
+    const dialect = prismaDialectOf(client);
+    const record = (data: QueryData): void =>
+      attachment.owner?.handleQuery(dialect ? { ...data, dialect } : data);
 
     if (client.$use) {
       this.attachPrismaMiddleware(client.$use.bind(client), record);
@@ -812,17 +886,31 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const slowThreshold = this.config.slowThreshold ?? 100;
     const isSlow = data.duration > slowThreshold;
 
+    // Without its parameters a query keeps no value in the two other places
+    // one reaches it: the statement's own literals, and the value a failure
+    // quotes. With them — development — both stay as they ran.
+    const sanitised =
+      this.recordsParameters || data.source === 'mongodb'
+        ? undefined
+        : cachedRemoveSqlLiterals(data.query, data.dialect);
+    const redact = this.recordsParameters
+      ? undefined
+      : (line: string) => redactErrorValues(line, this.maskReplacement);
+
     const payload: QueryEntry['payload'] = {
-      query: this.formatQuery(data.query),
-      parameters: data.parameters,
+      query: this.formatQuery(sanitised?.text ?? data.query),
+      ...(this.recordsParameters ? { parameters: this.parametersOf(data) } : {}),
+      ...(sanitised?.removed ? { literalsRemoved: true } : {}),
       duration: data.duration,
       slow: isSlow,
       source: data.source,
       connection: data.connection,
-      ...(data.success === false ? { error: errorSummary(data.error, data.source) } : {}),
+      ...(data.success === false ? { error: errorSummary(data.error, data.source, redact) } : {}),
     };
 
-    const onSaved = this.countRepeat(data);
+    // The N+1 finding names the statement on the request's entry, so it is
+    // read from the same sanitised text where parameters are not recorded.
+    const onSaved = this.countRepeat(data, sanitised?.text ?? data.query);
     if (onSaved) this.collector.collect('query', payload, data.requestId, onSaved);
     else this.collector.collect('query', payload, data.requestId);
   }
@@ -832,7 +920,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
    * what to call once its entry is saved. A failed one is not counted: Prisma
    * records a failure as an entry of its own beside the statement's.
    */
-  private countRepeat(data: QueryData): ((entryId: number) => void) | undefined {
+  private countRepeat(data: QueryData, statement: string): ((entryId: number) => void) | undefined {
     if (!this.nPlusOne?.enabled || data.success === false) return undefined;
 
     const requestId = data.requestId ?? currentRequestId();
@@ -841,7 +929,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     // A MongoDB command is recorded as its shape, values already taken out:
     // that shape is its fingerprint, and the SQL reading would misread a
     // field name such as `a--b` as a comment.
-    const fingerprint = data.source === 'mongodb' ? data.query : cachedSqlFingerprint(data.query);
+    const fingerprint = data.source === 'mongodb' ? data.query : cachedSqlFingerprint(statement);
     if (
       data.source === 'mongodb'
         ? NOT_A_MONGODB_QUERY.test(fingerprint)
@@ -851,6 +939,48 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     }
 
     return this.nPlusOne.observe(requestId, fingerprint, data.duration);
+  }
+
+  /**
+   * The parameters as they are recorded.
+   *
+   * Parameters are positional, so the collector's masking, which goes by
+   * name, could not reach any of them — `INSERT INTO "user" ("email",
+   * "password") VALUES ($1, $2)` stored the hash beside the address. The
+   * statement names the column beside most placeholders, and a value bound to
+   * a column a masking term covers is masked. One no column is read beside —
+   * `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1` — is
+   * masked whenever the statement mentions a name a term covers, as is every
+   * value of such a statement that could not be read: what could not be
+   * analysed is not recorded in the clear next to a sensitive name. Every
+   * value of a statement on a table a term covers is masked, whatever its
+   * column is called. A
+   * statement naming nothing sensitive keeps its values. A MongoDB command
+   * document and a Prisma middleware's arguments have names of their own,
+   * which the collector masks.
+   */
+  private parametersOf(data: QueryData): unknown[] | undefined {
+    const { parameters } = data;
+    if (data.source === 'mongodb' || !Array.isArray(parameters) || parameters.length === 0) {
+      return parameters;
+    }
+
+    const read = cachedParameterColumns(data.query);
+    // An operation name, `User.create`, has no placeholders to bind.
+    if (read.complete && read.placeholders === 0) return parameters;
+
+    // A table a term covers holds secrets under any column name — a reset
+    // code in `"password_resets"."code"` — so every value of it is masked.
+    if (read.tables.some(this.isSensitiveColumn)) return parameters.map(() => this.maskReplacement);
+
+    const sensitiveStatement = read.names.some(this.isSensitiveColumn);
+    if (!sensitiveStatement && read.columns.size === 0) return parameters;
+
+    return parameters.map((value, index) => {
+      const columns = read.columns.get(index);
+      const masked = columns ? columns.some(this.isSensitiveColumn) : sensitiveStatement;
+      return masked ? this.maskReplacement : value;
+    });
   }
 
   private formatQuery(query: string): string {

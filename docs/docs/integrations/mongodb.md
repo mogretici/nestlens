@@ -121,6 +121,7 @@ One entry per command, when its reply arrives:
   type: 'query',
   payload: {
     query: 'users.find({ email: ?, age: { $gt: ? } })', // collection, command, shape
+    // Only where captureParameters is on: by default development, local and test.
     parameters: [{ find: 'users', filter: { email: 'ada@example.com', age: { $gt: 30 } }, limit: 1 }],
     duration: 3,                    // the driver's measurement, in ms
     slow: false,                    // duration > slowThreshold
@@ -148,7 +149,10 @@ One entry per command, when its reply arrives:
   | `getMore`, `createIndexes`, `drop`, … | `users.getMore` |
   | anything else | its name: `dropDatabase`, `listCollections` |
 
-- **`parameters`** is the command document as the driver sent it, without what
+- **`parameters`** is recorded only where
+  [`watchers.query.captureParameters`](../watchers/query.md#parameters) is on —
+  by default `development`, `local` and `test` — and is then the command
+  document as the driver sent it, without what
   the driver adds to every command — the session (`lsid`), the cluster time and
   its signature, the transaction number, `$db`, the read preference and the
   server API. A BSON value is written as the shell writes it —
@@ -215,7 +219,8 @@ NestLensModule.forRoot({
 
 ## Masking
 
-The command document is your application's data, so `parameters` is a
+The command document is your application's data. It is recorded only where
+`watchers.query.captureParameters` is on, and there `parameters` is a
 container and every field in it is masked by name, at any depth, as a request
 body is: the `password` of an inserted document is stored as `***REDACTED***`
 by default, and a term you add to `sensitiveParams` — `email`, say — masks that
@@ -226,7 +231,13 @@ field in every filter, update and document. See
 field: only the term `query` itself masks it. A field name built from data —
 `{ ['prefs.' + email]: 1 }` — is a field name all the same, and stays in it. `error` is the server's text and
 can quote a value — a duplicate key error names the key it refused,
-`dup key: { email: "ada@example.com" }` — as SQL drivers' messages do.
+`dup key: { email: "ada@example.com" }` — as SQL drivers' messages do. Where
+[parameters are not recorded](../watchers/query.md#parameters) — by default
+outside `development`, `local` and `test` — the command document is left out,
+and the duplicate key keeps its index and field names and loses its values:
+`index: tenant_1_email_1 dup key: { tenant: ***REDACTED***, email: ***REDACTED*** }`,
+a string, a number, an `ObjectId(…)` or a nested document alike (measured on
+MongoDB through the native driver 6).
 
 ## Supported versions
 

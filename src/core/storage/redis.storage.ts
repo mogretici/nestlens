@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import type { Redis } from 'ioredis';
+import type { ChainableCommander, Redis } from 'ioredis';
 import {
   Entry,
   StoredEntry,
@@ -31,16 +31,24 @@ import { countsOfEveryType } from './type-counts';
  * - {prefix}entries:{id} - Hash storing entry data
  * - {prefix}entries:all - Sorted set of all entry IDs (score = id)
  * - {prefix}entries:type:{type} - Sorted set of entry IDs by type (score = id)
+ * - {prefix}entries:type:request:rest - Sorted set of requests that are not
+ *   GraphQL operations (score = id)
  * - {prefix}entries:createdAt - Sorted set of entry IDs by save time, for pruning
  * - {prefix}entries:request:{requestId} - Set of entry IDs for a request
  * - {prefix}entries:sequence - Counter for entry IDs
  * - {prefix}schema - Index layout version, so an upgrade rescores once
  * - {prefix}tags:{entryId} - Set of tags for an entry
  * - {prefix}tags:index:{tag} - Set of entry IDs with this tag
- * - {prefix}tags:counts - Hash of tag -> count
+ * - {prefix}tags:names - Set of every tag name written; counts are read from tags:index
  * - {prefix}monitored - Hash of monitored tags
  * - {prefix}monitored:sequence - Counter for monitored tag IDs
  * - {prefix}family:{hash} - Set of entry IDs with this family hash
+ * - {prefix}entries:refs - Hash of `{id}:r`, `{id}:f`, `{id}:t`: the request,
+ *   family and tags each entry is filed under, so they can be let go of when
+ *   the entry's own hash and tag set were evicted
+ * - {prefix}repair - Hash of the background reference repair's progress
+ *   (`phase`, then `after`, or `pattern` and `cursor`); `phase` is `done`
+ *   once it has finished
  */
 /**
  * Bumped when the meaning of an index changes, so an existing database is
@@ -49,12 +57,99 @@ import { countsOfEveryType } from './type-counts';
  *   4  entries scored by id rather than by save time
  *   5  the set of tag names `getAllTags` reads
  *
+ * `entries:refs`, added in 0.21.1, is not a schema version: nothing reads an
+ * index differently because of it, so it does not hold up startup. The ids an
+ * earlier version left behind are let go of by a repair in the background —
+ * see {@link RedisStorage.repairReferences}.
+ *
  * Five exists because four did not: the tag list moved from a counts hash to a
  * set of names without a bump, so a store written by the version before it
  * skipped the migration and answered with no tags at all — a dashboard whose
  * tag filter was empty while every entry still carried its tags.
  */
 const INDEX_SCHEMA_VERSION = '5';
+
+/**
+ * Adds tags to an entry's `{id}:t` reference in one step.
+ *
+ * Read, merged and written back from Node, two `addTags` on one entry — the
+ * collector's tags right after a save, and an N+1 tag from the detector —
+ * each wrote its own list over the other's, and the tag that lost kept the
+ * id in its index once the entry was evicted. A script runs whole, with
+ * nothing in between.
+ */
+const ADD_TAG_REFERENCE = `
+local seen, tags = {}, {}
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+if current then
+  for tag in string.gmatch(current, '[^\\n]+') do
+    if not seen[tag] then seen[tag] = true; tags[#tags + 1] = tag end
+  end
+end
+for i = 2, #ARGV do
+  if not seen[ARGV[i]] then seen[ARGV[i]] = true; tags[#tags + 1] = ARGV[i] end
+end
+redis.call('HSET', KEYS[1], ARGV[1], table.concat(tags, '\\n'))
+return #tags
+`;
+
+/** The name {@link ADD_TAG_REFERENCE} is defined under, on each client. */
+const ADD_TAG_REFERENCE_COMMAND = 'nestlensAddTagReference';
+
+type TagReferenceWriter = Record<
+  typeof ADD_TAG_REFERENCE_COMMAND,
+  (key: string, field: string, ...tags: string[]) => unknown
+>;
+
+/** The clients {@link ADD_TAG_REFERENCE} has been defined on. */
+const withTagReference = new WeakSet<object>();
+
+/**
+ * Defines {@link ADD_TAG_REFERENCE} on a client, once: ioredis then sends it
+ * as EVALSHA and falls back to EVAL. A pipeline takes the client's commands
+ * when it is created, so this comes first.
+ */
+const defineTagReference = (client: Redis): Redis => {
+  if (!withTagReference.has(client)) {
+    client.defineCommand(ADD_TAG_REFERENCE_COMMAND, { numberOfKeys: 1, lua: ADD_TAG_REFERENCE });
+    withTagReference.add(client);
+  }
+  return client;
+};
+
+/** Queues {@link ADD_TAG_REFERENCE} on a pipeline of a client it is defined on. */
+const addTagReference = (
+  pipeline: ChainableCommander,
+  key: string,
+  field: string,
+  tags: string[],
+): void => {
+  (pipeline as unknown as TagReferenceWriter)[ADD_TAG_REFERENCE_COMMAND](
+    key,
+    field,
+    ...tags.map(encodeURIComponent),
+  );
+};
+
+/** Separates the tags in an entry's `{id}:t` reference. */
+const TAG_SEPARATOR = '\n';
+
+/**
+ * The tags an `{id}:t` reference names.
+ *
+ * Each is written URI-encoded, so no tag can hold the separator: a tag is
+ * data — an event's name, whatever a `tags` callback built — and one holding a
+ * line break was read back as two, leaving its own index holding the id. A
+ * value that does not decode is taken as it is.
+ */
+const tagsInReference = (reference: string | null | undefined): string[] =>
+  (reference ? reference.split(TAG_SEPARATOR) : []).map((tag) => {
+    try {
+      return decodeURIComponent(tag);
+    } catch {
+      return tag;
+    }
+  });
 
 /**
  * How many ids one pipeline carries.
@@ -128,6 +223,10 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
    */
   private readonly limitCheckEvery: number;
   private readonly config: RedisStorageConfig;
+  private repair: Promise<void> = Promise.resolve();
+  private initializing: Promise<void> | undefined;
+  /** Set by a full `clear()`: there is nothing left to repair. */
+  private repairStopped = false;
 
   constructor(config: RedisStorageOptions = {}) {
     this.config = config;
@@ -224,6 +323,14 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
   }
 
   async initialize(): Promise<void> {
+    // Once. A second call replaced the client and left the first one open — a
+    // socket nothing would close, and a process that then never ended.
+    if (this.initializing) return this.initializing;
+    this.initializing = this.connect();
+    return this.initializing;
+  }
+
+  private async connect(): Promise<void> {
     const client = await this.loadRedisClient();
 
     // Closed while this was still running, which is what happens when a caller
@@ -243,15 +350,21 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // sends — and the first chance for an unreachable Redis to throw. NestLens
     // is a debugging tool: it does not get to stop the application it is
     // watching from starting. The rescore is retried on the next boot.
+    let reachable = false;
     try {
       await this.migrateIndexScores();
+      reachable = true;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Could not prepare the entry indexes: ${reason}`);
     }
 
-    // And again, because the await above is the long one: a five-second command
-    // timeout is five seconds in which a shutdown can arrive.
+    // Asked only of a server that answered: one that did not would spend
+    // another command timeout of the application's startup saying nothing.
+    if (reachable) await this.warnAboutEviction(client);
+
+    // And again, because the awaits above are the long ones: a five-second
+    // command timeout is five seconds in which a shutdown can arrive.
     if (this.closed) {
       client.disconnect();
       this.client = null;
@@ -259,6 +372,60 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     }
 
     this.logger.log('Redis storage initialized');
+
+    // Not awaited: the application is served while it runs. Reads already
+    // skip an id whose entry is gone, so all the repair changes is how soon
+    // the counts and the sets stop including them.
+    if (reachable) {
+      this.repair = this.repairReferences(client).catch((error: unknown) => {
+        if (this.closed || this.repairStopped) return;
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Could not finish repairing the entry references: ${reason}`);
+      });
+    }
+  }
+
+  /** The background repair started by `initialize()`; settled once it has stopped. */
+  get repaired(): Promise<void> {
+    return this.repair;
+  }
+
+  /**
+   * Says so when the server evicts keys that have no expiry.
+   *
+   * Under an `allkeys-*` policy an instance over `maxmemory` evicts whatever
+   * the policy picks, and NestLens's keys carry no TTL: an entry's hash is
+   * read once, when it is listed, which makes it the first thing LRU takes.
+   * The dashboard then lists less than it counts, and `storage.maxEntries`
+   * stops being what bounds the store — the memory limit is, silently. Seen
+   * on a 128 MB `allkeys-lru` instance holding `maxEntries: 100_000` of
+   * entries measured at 3.7 to 6.2 KB, which is five hundred megabytes.
+   *
+   * `volatile-*` policies evict only keys with a TTL, so they never touch an
+   * entry; under them, as under `noeviction`, a full instance refuses the
+   * write instead, and the collector says so. `CONFIG` is disabled on many
+   * managed services, and then there is nothing to say.
+   */
+  private async warnAboutEviction(client: Pick<Redis, 'config'>): Promise<void> {
+    let policy: string | undefined;
+    let maxmemory = 0;
+    try {
+      [, policy] = (await client.config('GET', 'maxmemory-policy')) as string[];
+      maxmemory = Number(((await client.config('GET', 'maxmemory')) as string[])[1] ?? 0);
+    } catch {
+      return;
+    }
+
+    if (!policy?.startsWith('allkeys-')) return;
+
+    const limit = maxmemory > 0 ? ` at ${Math.round(maxmemory / 1024 / 1024)} MB` : '';
+    this.logger.warn(
+      `This Redis evicts keys without an expiry when it is full (maxmemory-policy ${policy}${limit}), ` +
+        "and NestLens's entries are such keys: evicted ones vanish from the dashboard and " +
+        'storage.maxEntries no longer bounds what is kept — the memory limit does. Give NestLens ' +
+        'an instance with maxmemory-policy noeviction or a volatile-* policy, or keep ' +
+        'storage.maxEntries small enough to fit in maxmemory.',
+    );
   }
 
   /**
@@ -278,7 +445,9 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     const client = this.getClient();
     const schemaKey = this.key('schema');
 
-    if ((await client.get(schemaKey)) === INDEX_SCHEMA_VERSION) {
+    // At or past it: a 0.21.1 pre-release wrote `6` for what is now the
+    // background repair, and rewriting such a store would gain nothing.
+    if (Number(await client.get(schemaKey)) >= Number(INDEX_SCHEMA_VERSION)) {
       return;
     }
 
@@ -333,6 +502,137 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     await this.rebuildTagNames();
 
     await client.set(schemaKey, INDEX_SCHEMA_VERSION);
+  }
+
+  /**
+   * Gives every entry its `entries:refs`, and takes the id of every entry
+   * that is gone out of every structure that holds one.
+   *
+   * What an earlier version left: no references, so an evicted entry's
+   * request, family and tag sets could not be found from its id and kept it —
+   * on CekuApp's staging, 118 MB of them. Done once per store, in the
+   * background: inside `initialize()` it held a 100,000-entry store's startup
+   * for 15 s on loopback, and since the schema was written only at the end, a
+   * start killed by a health probe before then did it all again, every time.
+   *
+   * Resumable: progress is written to `{prefix}repair` after every batch —
+   * the last entry id read, then which kind of set and the SCAN cursor — so a
+   * restart carries on where the last one stopped. Bounded: five hundred
+   * entries, or one SCAN page of sets with their members checked in two
+   * pipelines, per step. It stops between steps once the storage is closed.
+   */
+  private async repairReferences(client: Redis): Promise<void> {
+    defineTagReference(client);
+    const marker = this.key('repair');
+    const progress = await client.hgetall(marker);
+    if (progress.phase === 'done') return;
+
+    let released = 0;
+
+    if (progress.phase !== 'sets') {
+      let after = Number(progress.after ?? 0) || 0;
+      for (;;) {
+        if (this.closed || this.repairStopped) return;
+        const ids = await client.zrangebyscore(
+          this.key('entries', 'all'),
+          `(${after}`,
+          '+inf',
+          'LIMIT',
+          0,
+          PIPELINE_CHUNK,
+        );
+        if (ids.length === 0) break;
+
+        const reader = client.pipeline();
+        for (const id of ids) {
+          reader.hmget(this.key('entries', id), 'type', 'requestId', 'familyHash');
+          reader.smembers(this.key('tags', id));
+        }
+        const read = (await reader.exec()) ?? [];
+
+        const gone: string[] = [];
+        const writer = client.pipeline();
+        ids.forEach((id, index) => {
+          const [error, fields] = read[index * 2] ?? [];
+          const [tagError, tags] = read[index * 2 + 1] ?? [];
+          if (error) return;
+          const [type, requestId, familyHash] = (fields as (string | null)[]) ?? [];
+          if (!type) {
+            gone.push(id);
+            return;
+          }
+          if (requestId) writer.hset(this.refsKey(), `${id}:r`, requestId);
+          if (familyHash) writer.hset(this.refsKey(), `${id}:f`, familyHash);
+          const tagList = tagError ? [] : ((tags as string[] | undefined) ?? []);
+          if (tagList.length > 0) {
+            addTagReference(writer, this.refsKey(), `${id}:t`, tagList);
+          }
+        });
+        await writer.exec();
+        await this.deleteEntries(gone);
+        released += gone.length;
+
+        after = Number(ids[ids.length - 1]);
+        await client.hset(marker, 'phase', 'entries', 'after', String(after));
+      }
+    }
+
+    const patterns = [
+      this.key('entries', 'request', '*'),
+      this.key('family', '*'),
+      this.key('tags', 'index', '*'),
+    ];
+    let pattern = progress.phase === 'sets' ? Number(progress.pattern ?? 0) || 0 : 0;
+    let cursor = progress.phase === 'sets' ? (progress.cursor ?? '0') : '0';
+
+    for (; pattern < patterns.length; pattern += 1, cursor = '0') {
+      do {
+        if (this.closed || this.repairStopped) return;
+        const [next, keys] = await client.scan(cursor, 'MATCH', patterns[pattern], 'COUNT', 500);
+        cursor = next;
+        released += await this.releaseGoneMembers(client, keys);
+        await client.hset(marker, 'phase', 'sets', 'pattern', String(pattern), 'cursor', cursor);
+      } while (cursor !== '0');
+    }
+
+    await client.hset(marker, 'phase', 'done');
+    if (released > 0) {
+      this.logger.log(`Let go of ${released} ids of entries that were gone`);
+    }
+  }
+
+  /** Removes from each set the ids whose entry is gone: two pipelines for the page. */
+  private async releaseGoneMembers(client: Redis, keys: string[]): Promise<number> {
+    if (keys.length === 0) return 0;
+
+    const reader = client.pipeline();
+    for (const key of keys) reader.smembers(key);
+    const members = ((await reader.exec()) ?? []).map(([error, value]) =>
+      error ? [] : ((value as string[] | undefined) ?? []),
+    );
+
+    const unique = [...new Set(members.flat())];
+    const present = new Set<string>();
+    for (const chunk of inChunks(unique, PIPELINE_CHUNK * 4)) {
+      const checks = client.pipeline();
+      for (const id of chunk) checks.exists(this.key('entries', id));
+      const replies = (await checks.exec()) ?? [];
+      chunk.forEach((id, index) => {
+        const [error, found] = replies[index] ?? [];
+        if (error || Number(found) !== 0) present.add(id);
+      });
+    }
+
+    let released = 0;
+    const writer = client.pipeline();
+    keys.forEach((key, index) => {
+      const gone = (members[index] ?? []).filter((id) => !present.has(id));
+      if (gone.length === 0) return;
+      writer.srem(key, ...gone);
+      released += gone.length;
+    });
+    await writer.exec();
+    return released;
   }
 
   /**
@@ -434,6 +734,10 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // Add to request index if applicable
     if (entry.requestId) {
       writes.sadd(this.key('entries', 'request', entry.requestId), String(id));
+      writes.hset(this.refsKey(), `${id}:r`, entry.requestId);
+    }
+    if (entry.familyHash) {
+      writes.hset(this.refsKey(), `${id}:f`, entry.familyHash);
     }
 
     if (isPlainRequest(entry)) {
@@ -489,6 +793,10 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
 
       if (entry.requestId) {
         pipeline.sadd(this.key('entries', 'request', entry.requestId), String(id));
+        pipeline.hset(this.refsKey(), `${id}:r`, entry.requestId);
+      }
+      if (entry.familyHash) {
+        pipeline.hset(this.refsKey(), `${id}:f`, entry.familyHash);
       }
 
       if (isPlainRequest(entry)) {
@@ -787,6 +1095,12 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
 
       return ids.length;
     }
+
+    // A repair still running would write its progress back after the keys
+    // are gone, so a cleared store was not empty. Its steps are short, and an
+    // empty store has nothing to repair.
+    this.repairStopped = true;
+    await this.repair;
 
     const client = this.getClient();
     let cursor = '0';
@@ -1121,7 +1435,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
   // ==================== Tag Methods ====================
 
   async addTags(entryId: number, tags: string[]): Promise<void> {
-    const client = this.getClient();
+    const client = defineTagReference(this.getClient());
 
     // An entry that is not there cannot be tagged — the same rule the other
     // two backends follow. The collector tags an entry just after saving it,
@@ -1132,6 +1446,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     }
 
     const pipeline = client.pipeline();
+    const reference = new Set<string>();
 
     for (const rawTag of tags) {
       // Normalize tags to uppercase for consistent storage
@@ -1141,9 +1456,23 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
       // The tag's name, so `getAllTags` knows which sets to measure. How many
       // entries carry it is not recorded here — see `getAllTags`.
       pipeline.sadd(this.key('tags', 'names'), tag);
+      reference.add(tag);
+    }
+
+    // Copied into `entries:refs`, which outlives the entry's tag set: that is
+    // read when the entry is shown and seldom after, so under `allkeys-lru`
+    // it goes with the hash — and with it the only record of which tag
+    // indexes still hold the id.
+    if (reference.size > 0) {
+      addTagReference(pipeline, this.refsKey(), `${entryId}:t`, [...reference]);
     }
 
     await pipeline.exec();
+  }
+
+  /** The hash naming what each entry is filed under. */
+  private refsKey(): string {
+    return this.key('entries', 'refs');
   }
 
   async removeTags(entryId: number, tags: string[]): Promise<void> {
@@ -1158,6 +1487,10 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
       pipeline.srem(this.key('tags', 'index', tag), String(entryId));
     }
 
+    // The reference keeps a removed tag: it only has to name every index that
+    // may hold the id, and removing an id that is not there does nothing.
+    // Rewriting it here was a read and a write another `addTags` could fall
+    // between.
     await pipeline.exec();
   }
 
@@ -1285,6 +1618,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     const client = this.getClient();
     await client.hset(this.key('entries', String(id)), 'familyHash', familyHash);
     await client.sadd(this.key('family', familyHash), String(id));
+    await client.hset(this.refsKey(), `${id}:f`, familyHash);
   }
 
   async findByFamilyHash(familyHash: string, limit = 50): Promise<Entry[]> {
@@ -1436,37 +1770,57 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
       for (const id of chunk) {
         reader.hgetall(this.key('entries', id));
         reader.smembers(this.key('tags', id));
+        reader.hmget(this.refsKey(), `${id}:r`, `${id}:f`, `${id}:t`);
       }
       const read = (await reader.exec()) ?? [];
 
       const writer = client.pipeline();
 
       chunk.forEach((id, index) => {
-        const [hashError, hashValue] = read[index * 2] ?? [];
-        const [tagError, tagValue] = read[index * 2 + 1] ?? [];
+        const [hashError, hashValue] = read[index * 3] ?? [];
+        const [tagError, tagValue] = read[index * 3 + 1] ?? [];
+        const [refsError, refsValue] = read[index * 3 + 2] ?? [];
+        const [requestRef, familyRef, tagsRef] = refsError
+          ? []
+          : ((refsValue as (string | null)[] | undefined) ?? []);
 
         const hash = hashError ? undefined : (hashValue as Record<string, string> | undefined);
-        if (!hash?.type) return;
+        // A hash that is gone was evicted — `allkeys-lru` takes the least
+        // recently read keys, and an entry's hash is read once — or removed
+        // by another worker. Its id is taken out of the indexes all the same:
+        // skipped, it stayed in every sorted set for good, each one counted
+        // as an entry and chosen again by the ceiling as the oldest, so the
+        // count grew past `maxEntries` with every eviction. Which type index
+        // held it is not known any more, so it goes from every one; its
+        // request, family and tags are read from `entries:refs`, which is
+        // written on every save and so is never the least recently used.
+        const types = hash?.type ? [hash.type] : ENTRY_TYPES;
+        const requestId = hash?.requestId || requestRef;
+        const familyHash = hash?.familyHash || familyRef;
 
         writer.del(this.key('entries', id));
         writer.zrem(this.key('entries', 'all'), id);
-        writer.zrem(this.key('entries', 'type', hash.type), id);
+        for (const type of types) writer.zrem(this.key('entries', 'type', type), id);
         writer.zrem(this.key('entries', 'createdAt'), id);
         writer.zrem(this.key('entries', 'type', 'request', 'rest'), id);
 
-        if (hash.requestId) {
-          writer.srem(this.key('entries', 'request', hash.requestId), id);
+        if (requestId) {
+          writer.srem(this.key('entries', 'request', requestId), id);
         }
 
-        if (hash.familyHash) {
-          writer.srem(this.key('family', hash.familyHash), id);
+        if (familyHash) {
+          writer.srem(this.key('family', familyHash), id);
         }
 
-        const tags = tagError ? [] : ((tagValue as string[]) ?? []);
+        // Redis removes a set when its last member goes, so nothing is left
+        // behind empty.
+        const tags = new Set(tagError ? [] : ((tagValue as string[]) ?? []));
+        for (const tag of tagsInReference(tagsRef)) tags.add(tag);
         for (const tag of tags) {
           writer.srem(this.key('tags', 'index', tag), id);
         }
         writer.del(this.key('tags', id));
+        writer.hdel(this.refsKey(), `${id}:r`, `${id}:f`, `${id}:t`);
       });
 
       await writer.exec();

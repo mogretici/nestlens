@@ -20,14 +20,14 @@ masking and stack-trace sanitisation exist for one deployment: production.
 NestLensModule.forRoot({
   preset: 'failures-only',
   // A socket of its own on a private interface, not a path on your public one.
-  server: { host: process.env.NESTLENS_HOST, port: 3001 },
+  server: { host: process.env.NESTLENS_HOST!, port: 3001 },
   storage: {
     driver: 'redis',
     redis: { url: process.env.REDIS_URL, db: 1 },
   },
   alerting: {
     enabled: true,
-    webhooks: [{ url: process.env.ALERT_WEBHOOK, type: 'slack', events: 'failures' }],
+    webhooks: [{ url: process.env.ALERT_WEBHOOK!, type: 'slack', events: 'failures' }],
   },
 })
 ```
@@ -36,7 +36,9 @@ Four things are doing the work:
 
 - **`preset: 'failures-only'`** records nothing that went right. Everything
   else on this page is about protecting data NestLens holds; this is about not
-  holding it.
+  holding it. A `sampling.rate` beside it keeps that share of requests, whole,
+  as well as every failure. An exception answered below 500 — a bad request,
+  a refused session — is not a failure, and is not kept.
 - **`server`** binds the dashboard to an address you choose. On a VPN address
   or a container network it is not merely protected from the internet but
   absent from it — see [Network isolation](./network-isolation.md).
@@ -95,7 +97,7 @@ NestLensModule.forRoot({
     allowedIps: process.env.NESTLENS_ALLOWED_IPS?.split(',') || [],
 
     // Strong authentication
-    canAccess: async (req: Request) => {
+    canAccess: async (req) => {
       const token = req.headers.authorization?.replace('Bearer ', '');
 
       if (!token) {
@@ -143,12 +145,12 @@ NestLensModule.forRoot({
       ignorePaths: [
         '/health',
         '/metrics',
-        '/auth/*',
+        '/auth/',                    // a prefix: '/auth/login' and the rest
       ],
     },
     query: {
       enabled: true,
-      slowThreshold: 1000,          // Only very slow queries
+      slowThreshold: 1000,          // marks queries slower than this; every query is still recorded
       ignorePatterns: [
         /SELECT.*FROM.*system/,
       ],
@@ -283,6 +285,8 @@ NestLensModule.forRoot({
 
 Track NestLens impact:
 
+{/* snippet: skip */}
+
 ```typescript
 // Before enabling in production
 console.log('Memory before:', process.memoryUsage());
@@ -299,6 +303,8 @@ setInterval(() => {
 ### Buffer Settings (Fixed)
 
 The collector's `BUFFER_SIZE` (100) and `FLUSH_INTERVAL` (1000ms) are `private readonly` constants in `CollectorService`. They are **not** configurable through `NestLensModule.forRoot(...)`:
+
+{/* snippet: skip */}
 
 ```typescript
 // In CollectorService — hard-coded, not a config option
@@ -340,6 +346,8 @@ pruning: {
 
 Clear data regularly:
 
+{/* snippet: skip */}
+
 ```typescript
 @Cron('0 */6 * * *') // Every 6 hours
 async cleanupNestLens() {
@@ -377,21 +385,25 @@ Before enabling in production, verify:
 ### Log Access Attempts
 
 ```typescript
-canAccess: async (req) => {
-  const user = await authService.authenticate(req);
+NestLensModule.forRoot({
+  authorization: {
+    canAccess: async (req) => {
+      const user = await authService.authenticate(req);
 
-  // Log all access attempts
-  await securityLog.create({
-    event: 'nestlens_access_attempt',
-    userId: user?.id,
-    success: !!user,
-    ip: req.ip,
-    userAgent: req.headers['user-agent'],
-    timestamp: new Date(),
-  });
+      // Log all access attempts
+      await securityLog.create({
+        event: 'nestlens_access_attempt',
+        userId: user?.id,
+        success: !!user,
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+        timestamp: new Date(),
+      });
 
-  return user;
-}
+      return user ?? false;
+    },
+  },
+})
 ```
 
 ### Set Up Alerts
@@ -401,6 +413,8 @@ Monitor for:
 - High request volume
 - Unusual access patterns
 - Data extraction attempts
+
+{/* snippet: skip */}
 
 ```typescript
 // Example alert logic
@@ -465,6 +479,8 @@ NestLensModule.forRoot({
 
 Use enhanced logging instead:
 
+{/* snippet: skip */}
+
 ```typescript
 // Replace NestLens with structured logging
 logger.debug('Request', {
@@ -515,19 +531,10 @@ enabled: new Date() < enabledUntil
 
 ### 4. Audit Everything
 
-```typescript
-// Log all NestLens operations
-middleware: (req, res, next) => {
-  if (req.path.startsWith('/nestlens')) {
-    auditLog.create({
-      path: req.path,
-      user: req.user,
-      timestamp: new Date(),
-    });
-  }
-  next();
-}
-```
+Every request to the dashboard, its API and its event stream that passes the
+host, environment and IP checks is handed to `authorization.canAccess`, so that is
+where to log it — as in [Log Access Attempts](#log-access-attempts), with
+`req.path` beside the user. NestLens has no `middleware` option.
 
 ### 5. Regular Security Reviews
 

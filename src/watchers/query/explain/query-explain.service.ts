@@ -83,6 +83,7 @@ export interface ExplainPrismaClient extends PrismaRaw {
 export type ExplainRefusal =
   | 'not-a-query'
   | 'masked-query'
+  | 'literals-removed'
   | 'not-select'
   | 'writes'
   | 'several-statements'
@@ -135,6 +136,8 @@ export class ExplainError extends Error {
 const REFUSALS: Record<ExplainRefusal, string> = {
   'not-a-query': 'Only a query entry has a plan.',
   'masked-query': 'The query text was masked when it was recorded, so there is nothing to plan.',
+  'literals-removed':
+    'The statement was recorded with its literals replaced by ?, as it is where watchers.query.captureParameters is off, so the text that ran is not there to plan.',
   'not-select': 'Only a SELECT is planned: EXPLAIN is sent to your own database.',
   writes:
     'The statement writes, creates or locks something (a data-modifying WITH, SELECT … INTO, or FOR UPDATE), so it is not planned.',
@@ -162,7 +165,7 @@ const REFUSALS: Record<ExplainRefusal, string> = {
   'unprepared-statement':
     'On the client engine Prisma sends a raw statement without parameters unprepared, and Postgres runs every statement in it; a plan is asked only for a statement with parameters, where Postgres refuses a second one.',
   'missing-parameters':
-    'The statement has placeholders and no parameters were recorded for them, and this database has no generic plan.',
+    'The statement has placeholders and no parameters were recorded for them, and this database has no generic plan. Parameters are recorded where watchers.query.captureParameters is on: by default in development, local and test.',
 };
 
 const refused = (reason: ExplainRefusal, message = REFUSALS[reason]): ExplainError =>
@@ -401,10 +404,11 @@ export class QueryExplainService {
     }
     if (entry.type !== 'query') throw refused('not-a-query');
 
-    const { query, parameters, source, connection } = entry.payload;
+    const { query, parameters, source, connection, literalsRemoved } = entry.payload;
     if (typeof query !== 'string' || query.includes(this.maskReplacement)) {
       throw refused('masked-query');
     }
+    if (literalsRemoved === true) throw refused('literals-removed');
 
     const target = this.targetFor(source, connection);
     const checked = explainableStatement(query, dialectOf(target.database));

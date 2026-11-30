@@ -38,7 +38,7 @@ import request from 'supertest';
 import { NestLensModule } from '../../nestlens.module';
 import { CollectorService } from '../../core/collector.service';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
-import { RequestEntry } from '../../types';
+import { ExceptionEntry, RequestEntry } from '../../types';
 
 /** The application's own catch-all: every exception answered as it decides. */
 @Catch()
@@ -137,6 +137,28 @@ describe('failures-only under an application catch-all filter', () => {
 
     const [entry] = await kept('/shop/upstream');
     expect(entry?.payload).toMatchObject({ statusCode: 422, failed: true });
+  });
+
+  // Exceptions go by the rule a failures webhook pages by: kept when the
+  // request was answered 5xx. A handler's throw the filter answered 422 is
+  // kept as its request — `failed: true`, with the error's name and message —
+  // and its exception, like a deliberate 400's, is not.
+  it('keeps no exception a request was answered below 500 for', async () => {
+    await request(app.getHttpServer()).get('/shop/throws').expect(422);
+    await request(app.getHttpServer()).get('/shop/bad-request').expect(400);
+    await app.get(CollectorService).flush();
+
+    const exceptions = (await app
+      .get<StorageInterface>(STORAGE)
+      .find({ type: 'exception', limit: 100 })) as ExceptionEntry[];
+    expect(exceptions.map((entry) => entry.payload.request?.url)).toEqual([]);
+
+    const [thrown] = await kept('/shop/throws');
+    expect(thrown?.payload).toMatchObject({
+      statusCode: 422,
+      failed: true,
+      responseBody: { error: 'the payment provider timed out', name: 'Error' },
+    });
   });
 
   it('leaves out a request that succeeded, and a deliberate 4xx', async () => {

@@ -15,6 +15,7 @@ import { AddressableRequest, resolveClientIp } from '../core/client-ip';
 import { AuthUser, AuthorizationConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from '../core/thenable';
 import { InternalLogger } from '../core/internal-logger';
+import { currentEnvironment } from '../core/environment-gate';
 import { HostedRequest, isHostAllowed } from './loopback-host';
 
 /**
@@ -304,8 +305,7 @@ export class NestLensGuard implements CanActivate, OnModuleDestroy {
    * Get current environment from configured variable
    */
   private getCurrentEnvironment(authConfig: AuthorizationConfig): string {
-    const envVar = authConfig.environmentVariable || 'NODE_ENV';
-    return process.env[envVar] || 'development';
+    return currentEnvironment({ authorization: authConfig }).environment;
   }
 
   /**

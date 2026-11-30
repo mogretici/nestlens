@@ -44,7 +44,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
 }
 ```
 
-Each query is then recorded with its SQL, its parameters and how long it took.
+Each query is then recorded with its SQL, how long it took and — where
+[`captureParameters`](../watchers/query.md#parameters) is on, by default in
+development, local and test — its parameters.
 `log: ['query']` works as well, and also prints every query. A client built
 without query logging is still subscribed to, records nothing, and NestLens says
 so once at startup, with the line to add:

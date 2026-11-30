@@ -9,7 +9,8 @@ The Query Watcher monitors database queries executed by your application, suppor
 ## What Gets Captured
 
 - SQL query, operation name, or MongoDB command with its values left out
-- Query parameters, or the MongoDB command document
+- Query parameters, or the MongoDB command document — by default only in
+  `development`, `local` and `test`; see [Parameters](#parameters)
 - Execution duration (milliseconds)
 - Slow query flag (configurable threshold)
 - Source (TypeORM, Prisma or MongoDB)
@@ -42,11 +43,154 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable query tracking |
 | `slowThreshold` | number | `100` | Threshold in ms to mark queries as slow |
 | `ignorePatterns` | RegExp[] | `[]` | Patterns to exclude from tracking |
+| `captureParameters` | boolean | on in `development`, `local`, `test` | Record each statement's [parameters](#parameters), or a MongoDB command's document; `true` everywhere, `false` nowhere |
 | `nPlusOne` | boolean \| object | `true` | [N+1 detection](#n1-detection); `false` turns it off |
 | `nPlusOne.minRepeats` | number | `5` | Runs of one statement in one request that make an N+1; at least 2 |
 | `nPlusOne.minTotalDuration` | number | `50` | Milliseconds those runs have to take between them |
 | `explain` | boolean \| object | on in `development`, `local`, `test` | [Query plans](#query-plans-explain) on request; `false` turns it off |
 | `explain.allowedEnvironments` | string[] \| null | `['development', 'local', 'test']` | Where plans may be asked for, as `replay.allowedEnvironments`; `null` everywhere |
+
+## Parameters
+
+The values a statement ran with are user data: an email in a lookup, a password
+hash in an `INSERT`, a token in a session query. They are recorded where a plan
+may be asked for by default — `development`, `local` and `test`, read from the
+variable `authorization.environmentVariable` names (`NODE_ENV` by default, and
+`development` when it is unset) — and left out everywhere else. The statement is
+recorded either way, with its placeholders.
+
+:::caution An unset variable counts as development
+A deployment that does not set `NODE_ENV` (or the variable
+`authorization.environmentVariable` names) is `development` to NestLens, as it
+is to the dashboard's own environment gate and to query plans, and records
+parameters. Set `NODE_ENV=production`, or `captureParameters: false`.
+:::
+
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: {
+      // Staging, where the data is not real: record them there too.
+      captureParameters: process.env.APP_ENV === 'staging',
+    },
+  },
+})
+```
+
+This is the default [OpenTelemetry's database conventions](https://opentelemetry.io/docs/specs/semconv/database/database-spans/)
+set: a parameterised statement is recorded, and its parameter values
+(`db.query.parameter.<key>`) are opt-in, "since values may contain PII or
+sensitive details". Sentry's SDKs leave SQL bindings out unless asked
+(`sql_bindings: false` in sentry-laravel). Laravel Telescope, a development
+tool, records them — which is what the default does in development.
+
+Where they are recorded, a value bound to a column a masking term covers is
+masked — `"password" = $1`, `INSERT INTO "user" ("email", "password") VALUES
+($1, $2)` — and so is a value no column is read beside, in a statement that
+mentions such a name (`crypt($1, …)` next to `"password"`), and every value
+of a statement on a table a term covers (`"password_resets"."code" = $1`), as
+[Data Masking](../security/data-masking.md#query-parameters) describes. A MongoDB command's document holds
+its values, so it follows the same setting; the command's shape, values taken
+out, is always recorded.
+
+Without parameters a [plan](#query-plans-explain) of a statement with
+placeholders can only be the generic one, which Postgres 12 and later make;
+MySQL, MariaDB and SQLite refuse it with `missing-parameters`. Turn
+`captureParameters` on where you ask for plans there.
+
+### Where parameters are not recorded
+
+The values do not reach storage by the two other ways they used to:
+
+- **Inlined literals.** The statement is recorded with each literal replaced
+  by `?`, as OpenTelemetry sanitises `db.query.text`: strings (`'…'`, `N'…'`,
+  `E'…'`, `$$…$$`) and numbers. A comment keeps its place and loses what is in
+  it, as `/* ? */` whichever kind it was — a `--` or MySQL `#` line comment
+  too, since the statement is shown on one line and a line comment there would
+  read as if the rest were commented out — because a comment carries values as readily
+  as a string does (`/* user=ada@example.com */`, sqlcommenter's tags).
+  Identifiers, keywords and placeholders stay, so a parameterised statement —
+  what TypeORM and Prisma send — is unchanged but for its inlined numbers
+  (Prisma's `1=1` reads `?=?`).
+
+  The statement is read in its connection's dialect, which the watcher takes
+  from the TypeORM `type` or the Prisma provider:
+
+  | Dialect | `"…"` | `#` | `\` in `'…'` |
+  | --- | --- | --- | --- |
+  | Postgres | a name, kept | an operator | a character |
+  | SQLite on better-sqlite3 (TypeORM `better-sqlite3`, `@prisma/adapter-better-sqlite3`) | a name, kept | a character | a character |
+  | Other SQLite (Prisma 6's Rust engine, TypeORM `sqlite`, `sqljs`, …) | a value | a character | a character |
+  | MySQL, MariaDB | a value | starts a comment | an escape |
+  | Not known (a custom integration) | the rest is `?` | the rest is `?` | the rest is `?` |
+
+  better-sqlite3 is built with `SQLITE_DQS=0`, where `"…"` can only be a name;
+  Prisma 6's Rust engine takes `SELECT "x"` as the string `x` (both measured).
+  From an unterminated quote or comment the rest of the statement is one `?`.
+  The entry says `literalsRemoved: true` when anything was replaced, and a plan
+  of it is refused with `literals-removed`: the text that ran is not there to
+  plan. N+1 detection counts the statement as it ran, and the N+1 a request's
+  entry names is read from the sanitised statement, so it carries no value
+  either.
+- **The value a failure quotes.** The error line keeps names and loses values:
+  `Duplicate entry '***REDACTED***' for key 'users.email'`, `Incorrect integer
+  value: '***REDACTED***' for column 'age'`, `invalid input syntax for type
+  integer: "***REDACTED***"`, `invalid input value for enum role:
+  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.` (and
+  `… is still referenced from table`, both keys of `… conflicts with existing
+  key …`), `Failing row contains (***REDACTED***).`,
+  `value "***REDACTED***" is out of range for type integer`, `column
+  "***REDACTED***" does not exist` — a column named in double quotes is often a
+  value someone meant as a string; one a constraint's message names, as in
+  `null value in column "name" of relation "users"`, stays — SQL Server's `The duplicate key value
+  is (***REDACTED***).`, and MongoDB's `E11000 … dup key: { email:
+  ***REDACTED*** }`, its field names kept. SQLite and Prisma (`Unique constraint failed on the
+  fields: (`email`)`) quote none. Formats other than these are kept as the
+  driver wrote them. `value "…"`, `column "…"` and `Key (…)=(…)` are words an
+  application logs too, and are read only with the text Postgres follows them
+  with — `" is out of range for type`, `" does not exist`, `) already exists`
+  — so `Feature flag value "checkout_v2" is now enabled` is kept as it was.
+  The other openings are a driver's alone: in a message cut before its value
+  ends, the rest of the line goes with the value. A value holding a newline is
+  taken out to the line where it closes, four lines below at most.
+- **The same error, wherever else it is recorded.** A failed query's message
+  reaches more entries than the query's: the exception the request ended in
+  (its message, its stack, its cause's), the failed request's
+  `responseBody.error`, every log line (the one Nest's ExceptionsHandler logs
+  for it among them), a GraphQL operation's errors and their `extensions` —
+  Apollo's `stacktrace` — a batch's `errors`, and a job's or a schedule's
+  `error`. The collector takes the same values out of each, by the same
+  setting. Nest 11 logs the error as `util.inspect` prints it, with its own
+  fields after the stack, and a thrown plain object is recorded as its JSON;
+  in either form a statement field — TypeORM's `query`, mysql2's `sql`, pg's
+  `internalQuery` and `where` — reads with its literals replaced by `?`, the
+  values it was bound with — TypeORM's `parameters`, Knex's `bindings` — read
+  `***REDACTED***`, and pg's `detail` loses its value too. Those fields are
+  read only in a text that is a database's error: one holding
+  `QueryFailedError`, `driverError`, `sqlMessage`, `sqlState`, `errno`, an
+  error `code` (mysql2's `ER_…` or a five-character SQLSTATE such as `23505`),
+  Prisma's invocation header, or a driver message of the formats above. An
+  application's own `{ query: "red shoes size 42", where: "Berlin" }` stays
+  as it was. A thrown object's
+  JSON is read before it is cut to 500 characters, so a value the cut would
+  split goes whole. A Prisma message
+  prints the call it refused, argument values included, between its
+  ``Invalid `prisma.user.create()` invocation`` header and the line that says
+  what failed: the call is replaced by `***REDACTED***` there, and the header
+  and that line stay. A log's `metadata` is the application's data and is
+  left to [masking by name](../security/data-masking.md#how-a-field-name-is-matched):
+  a driver's message logged as `{ sqlMessage: e.message }` keeps its value
+  unless the key is a masking term.
+
+Where they are recorded, both stay as they ran.
+
+The dashboard says so on a query's page: a statement whose literals were
+replaced reads *Values removed — parameters are not recorded in this
+environment*, and its **Explain** button is off with the reason. One recorded
+without parameters keeps it, and says that Postgres 12 and later plan it
+generically while MySQL, MariaDB and SQLite refuse a statement with
+placeholders.
 
 ## Payload Structure
 
@@ -55,7 +199,8 @@ interface QueryEntry {
   type: 'query';
   payload: {
     query: string;              // SQL query or operation name
-    parameters?: unknown[];     // Query parameters
+    parameters?: unknown[];     // Query parameters, when captureParameters is on
+    literalsRemoved?: boolean;  // true when the statement's literals were replaced with ?
     duration: number;           // Execution time (ms)
     slow: boolean;              // True if duration > slowThreshold
     source?: string;            // 'typeorm', 'prisma' or 'mongodb'
@@ -77,7 +222,7 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 - A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
 - A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
 - Each execution is recorded once, whichever of its reports arrive: the broadcast, `logQuerySlow` past `maxQueryExecutionTime`, `logQueryError` on a failure. Drivers report in different orders — better-sqlite3, CockroachDB and sql.js log a slow query before the broadcast; MySQL and SQLite log it as slow before they look at its error, so a slow failure (on MySQL, every timeout) reports slow, error, failed broadcast; PostgreSQL, Oracle, SAP, SQL Server, Spanner and the mobile drivers broadcast first — and the watcher reads each DataSource's reports in its driver's order. Two executions, even of the same SQL with the same parameters run concurrently, are two records, and one never takes the other's failure. TypeORM broadcasts a failure without an execution time, so a failed query's duration is the slow report's when there is one, else 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`. TypeORM 0.3's SQL Server driver broadcasts a failed query as a success and logs its error after an `await`, so there it is recorded as both — every `afterQuery` subscriber sees the same two events; TypeORM 1.x broadcasts success only once the query has succeeded, so upgrading removes it; so is a SAP 0.3 INSERT whose `CURRENT_IDENTITY_VALUE()` follow-up fails. On Expo, which awaits between the broadcast and `logQuerySlow`, a slow query can be recorded twice when another query reports in between.
-- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can still quote a value (MySQL's `Duplicate entry '…' for key`), as `parameters` do: query parameters are recorded as they are, unmasked. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
+- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can quote a value (MySQL's `Duplicate entry '…' for key`); where [parameters](#parameters) are not recorded, the value is [taken out](#where-parameters-are-not-recorded). The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).
@@ -85,6 +230,8 @@ Multiple DataSources are supported transparently — each one is detected and tr
 **Driver caveat.** TypeORM 0.3.x's `better-sqlite3` driver raises prepare-statement failures (e.g. "no such table") outside its `try` block, so neither the broadcast nor `logQueryError` fires for that specific class of error. Runtime errors (a unique constraint, say) and every successful query are captured normally; the gap is upstream in TypeORM 0.3's better-sqlite3 driver, and TypeORM 1.x moved the prepare inside the `try`.
 
 **Usage:**
+
+{/* snippet: skip */}
 
 ```typescript
 // Your entities and repositories work as normal
@@ -127,6 +274,8 @@ client has to be built with query logging, and is then recorded as SQL; on
 Prisma 6.13 and earlier there is nothing to set up, and operations are recorded
 by name.
 
+{/* snippet: skip */}
+
 ```typescript
 // prisma.service.ts — the constructor is what Prisma 6.14+ and 7 need
 @Injectable()
@@ -161,6 +310,8 @@ NestLens says so once at startup with the option to add. See
 
 Mongoose and the native driver are recorded from the driver's command
 monitoring, which the client has to be created with:
+
+{/* snippet: skip */}
 
 ```typescript
 MongooseModule.forRoot('mongodb://localhost:27017/app', { monitorCommands: true })
@@ -365,17 +516,30 @@ so what reaches it is narrow:
   `false` switches plans off everywhere; the startup line says
   `query plans on` where they are on.
 
+  [`captureParameters`](#parameters) follows the default environments, not
+  `explain.allowedEnvironments`: widening one does not widen the other. With
+  plans allowed in production and parameters not recorded there, a statement
+  whose literals were removed is refused with `literals-removed`, a statement
+  with placeholders on MySQL, MariaDB and SQLite with `missing-parameters`, and
+  Postgres plans only parameterised statements, generically. To plan with the
+  values, record them there too:
+
   ```typescript
   NestLensModule.forRoot({
     authorization: { allowedEnvironments: ['production'], canAccess: isAdmin },
-    watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+    watchers: {
+      query: {
+        explain: { allowedEnvironments: ['production'] },
+        captureParameters: true, // plans need the values; the default leaves them out here
+      },
+    },
   })
   ```
 
 A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
 `several-statements`, `line-comment`, `executable-comment`,
 `backslash-in-quotes`, `unterminated`, `mixed-placeholders`, `not-a-query`,
-`masked-query`, `masked-parameters`, `missing-parameters`,
+`masked-query`, `literals-removed`, `masked-parameters`, `missing-parameters`,
 `parameters-mismatch`, `unreadable-parameters`, `unknown-connection`,
 `several-prisma-clients`, `unsupported-database`, `unprepared-statement`,
 `several-statements-allowed` — and its message says it in
@@ -467,6 +631,8 @@ Use the Query Watcher to identify performance bottlenecks:
 
 [N+1 detection](#n1-detection) names them on the request that ran them:
 
+{/* snippet: skip */}
+
 ```typescript
 // BAD: N+1 query problem — the request is tagged N+1, and so is each lookup
 async getPostsWithAuthors() {
@@ -517,6 +683,8 @@ NestLensModule.forRoot({
 
 When using multiple TypeORM connections, queries are tagged with the connection name:
 
+{/* snippet: skip */}
+
 ```typescript
 // app.module.ts
 TypeOrmModule.forRoot({
@@ -535,6 +703,8 @@ TypeOrmModule.forRoot({
 
 On Prisma 6.14 and later a query is recorded as the SQL Prisma ran, with its
 parameters. On Prisma 6.13 and earlier it is recorded as an operation name:
+
+{/* snippet: skip */}
 
 ```typescript
 // Raw SQL has no model

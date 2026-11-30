@@ -15,11 +15,12 @@ export type AlertingWebhookType = 'slack' | 'discord' | 'generic';
  * What a webhook is told about.
  *
  * A list of entry types, or `'failures'` — which is what most destinations are
- * for and takes a list plus an entry filter to say otherwise: exceptions, 5xx
- * requests, failed operations, failed jobs, schedules, mail and notifications,
- * and error logs. A 4xx is deliberately not among them: a malformed query is
- * the caller's mistake, and a webhook anyone with curl can ring is a pager
- * anyone with curl can ring.
+ * for and takes a list plus an entry filter to say otherwise: exceptions whose
+ * request was answered 5xx (or that no request ran), 5xx requests, failed
+ * GraphQL operations that stand for a 5xx, failed jobs, schedules, mail and
+ * notifications, and `error` and `fatal` logs. A 4xx is deliberately not
+ * among them: a malformed query is the caller's mistake, and a webhook anyone
+ * with curl can ring is a pager anyone with curl can ring.
  */
 export type AlertingEvents = EntryType[] | 'failures';
 
@@ -176,6 +177,23 @@ export interface QueryWatcherConfig {
   /** N+1 detection. Default: on, with five runs taking 50 ms in all. */
   nPlusOne?: boolean | QueryNPlusOneConfig;
   /**
+   * Record the values each statement was run with — its parameters, or a
+   * MongoDB command's document. Default: in `development`, `local` and `test`
+   * (read from `authorization.environmentVariable`, as `explain` is), not
+   * elsewhere: values are user data, and OpenTelemetry's database
+   * conventions leave them out unless an operator opts in. The statement is
+   * recorded either way. Where they are recorded, a value bound to a column,
+   * or in a statement on a table, that a body or query masking term covers
+   * (built in or from `security.dataMasking.sensitiveParams`) is masked, and
+   * so is a value no column is read beside in a statement that names one.
+   * Where they are not, the statement's literals and comments and the values a
+   * failed query's error quotes are left out too.
+   *
+   * It does not follow `explain.allowedEnvironments`: to plan statements with
+   * their values in an environment plans were opened to, set it there too.
+   */
+  captureParameters?: boolean;
+  /**
    * Let the dashboard and the API ask the database for a recorded SELECT's
    * plan (`EXPLAIN`, never `EXPLAIN ANALYZE`), on the connection that ran it.
    * Default: on in `development`, `local` and `test`; `false` turns it off.
@@ -202,6 +220,11 @@ export interface QueryExplainConfig {
 
 export interface RequestWatcherConfig {
   enabled?: boolean;
+  /**
+   * Requests left out: one is skipped when its path starts with an entry. A
+   * plain prefix, not a pattern, so `'/auth/'` covers `/auth/login` and
+   * `'/auth/*'` matches nothing.
+   */
   ignorePaths?: string[];
   maxBodySize?: number; // bytes, default: 64KB; 0 captures none
   captureHeaders?: boolean;
@@ -276,8 +299,8 @@ export interface HttpClientWatcherConfig {
   ignorePaths?: string[];
   // Sensitive data masking (Telescope-like feature)
   sensitiveHeaders?: string[]; // headers to mask on outgoing calls, added to security.dataMasking.sensitiveHeaders (e.g., ['accesskey'])
-  sensitiveRequestParams?: string[]; // request body params to mask (e.g., ['password', 'credit_card'])
-  sensitiveResponseParams?: string[]; // response body params to mask (e.g., ['access_token', 'api_key'])
+  sensitiveRequestParams?: string[]; // request body fields to mask, added to a built-in list (password, card_number, cvv, pin, secret, …)
+  sensitiveResponseParams?: string[]; // response body fields to mask, added to a built-in list (access_token, refresh_token, api_key, token, …)
   diagnosticsChannels?: boolean; // default: true - record fetch and node:http(s) calls through Node's diagnostics channels
 }
 
@@ -308,8 +331,8 @@ export interface OpenTelemetryConfig {
 
 export interface CommandWatcherConfig {
   enabled?: boolean;
-  capturePayload?: boolean; // default: true
-  captureResult?: boolean; // default: true
+  capturePayload?: boolean; // default: true - the message, and the metadata read from it
+  captureResult?: boolean; // default: capturePayload's value - what a command or query returned
   maxPayloadSize?: number; // bytes, default: 64KB; 0 captures none
 }
 
@@ -702,10 +725,13 @@ export interface SecurityConfig {
   };
 
   /**
-   * Stack trace sanitization mode.
-   * - 'none': Show full stack traces
-   * - 'partial': Show simplified traces (default in production)
-   * - 'full': Hide stack traces completely
+   * How much of a stack trace is stored: an entry's `stack`, its `cause`'s,
+   * and that of any `Error` a payload carries.
+   * - 'partial': the default. In production — where the variable
+   *   `authorization.environmentVariable` names reads `production` — the first
+   *   ten lines with absolute paths replaced; anywhere else the whole stack
+   * - 'none': the whole stack, in every environment
+   * - 'full': no stack at all
    */
   stackTraceSanitization?: 'none' | 'partial' | 'full';
 }
@@ -771,19 +797,23 @@ export interface NestLensConfig {
    * `'failures-only'` is the production stance: record nothing ordinary, keep
    * the failures whole, and stop paying for payload capture nothing will keep.
    * It sets `sampling.rate: 0` with the failing types in `sampling.always`, a
-   * filter that narrows those types to their failures, and turns off GraphQL
-   * response capture and resolver tracing.
+   * filter that narrows those types to their failures, plus whatever a
+   * `sampling.rate` of your own picks, and turns off GraphQL response capture
+   * and resolver tracing.
    *
    * Everything the application writes wins over it, except `filter`, which
-   * composes: under a preset, a filter of your own means "the failures, and
-   * this too".
+   * composes: a filter of your own is asked only about what the preset keeps,
+   * and narrows it.
    *
    * ```ts
    * NestLensModule.forRoot({
    *   preset: 'failures-only',
    *   server: { host: '0.0.0.0', port: 3001 },
    *   storage: { driver: 'redis', redis: { url: process.env.REDIS_URL, db: 1 } },
-   *   alerting: { webhooks: [{ url: process.env.ALERT_WEBHOOK, type: 'slack' }] },
+   *   alerting: {
+   *     enabled: true,
+   *     webhooks: [{ url: process.env.ALERT_WEBHOOK!, type: 'slack', events: 'failures' }],
+   *   },
    * })
    * ```
    */

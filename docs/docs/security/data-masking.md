@@ -47,6 +47,8 @@ NestLens automatically masks sensitive data across different watchers.
 
 Sensitive headers are automatically masked:
 
+{/* snippet: skip */}
+
 ```typescript
 // Original request
 headers: {
@@ -129,6 +131,8 @@ unless configured:
 
 ### Example
 
+{/* snippet: skip */}
+
 ```typescript
 // Command: redis.set('user:token:abc', 'secret-value')
 
@@ -159,6 +163,8 @@ replaced with `maskReplacement` — `***REDACTED***` unless configured.
 Adding a term to `sensitiveParams` therefore masks it in entities too.
 
 ### Example
+
+{/* snippet: skip */}
 
 ```typescript
 // User entity
@@ -192,6 +198,54 @@ NestLensModule.forRoot({
 })
 ```
 
+## Query Parameters
+
+A statement's parameters are positional — `["ada@example.com", "$2b$10$…"]` —
+so no field name marks them. The statement does, beside each placeholder, and
+the query watcher masks a value bound to a column that a
+[body and query term](#default-masked-bodyquery-parameters) — built in, or from
+`sensitiveParams` — covers, before the entry is stored:
+
+```text
+INSERT INTO "user" ("email", "password") VALUES ($1, $2)
+parameters  ["ada@example.com", "***REDACTED***"]
+```
+
+The column is read where an ORM writes it: a comparison either way round
+(`=`, `<>`, `<`, `LIKE`, `ILIKE`, `NOT LIKE` …), `IN (…)`, `= ANY(…)`,
+`BETWEEN … AND …`, `SET column = …` and an `INSERT`'s column list against its
+`VALUES` rows, with a qualified name (`"public"."User"."email"`) read as its
+last part and a cast (`$1::text`) allowed after the placeholder. A value after
+`LIMIT` or `OFFSET` is a row count and is kept.
+
+A placeholder no column is read beside — `crypt($1, …)`, `lower(password) =
+$1`, `password = lower($1)`, `data->>'password' = $1`, `(email, password) =
+($1, $2)`, `INSERT … SELECT $1`, an `INSERT` without a column list, `CASE …
+THEN $2` — is masked whenever the statement mentions a name a term covers: an
+identifier, quoted or not, or a key-like string literal such as `'password'`.
+So is every value of a statement that cannot be read — placeholder styles
+mixed, named ones (`:name`, `@name`), a quote left open, or longer than 64 KB —
+when its text mentions such a name. Every value of a statement whose table —
+the name after `FROM`, `JOIN`, `INTO` or `UPDATE` — a term covers is masked,
+whatever the column is called: `"password_resets"."code" = $1`,
+`INSERT INTO "user_secrets" ("kind", "value")`. A statement that mentions
+none keeps its values, and a placeholder read beside a column follows that
+column:
+
+```text
+UPDATE "user" SET "password" = crypt($1, gen_salt('bf')) WHERE "id" = $2
+parameters  ["***REDACTED***", 7]
+```
+
+A MongoDB command document and the arguments Prisma's middleware recorded have
+field names of their own, which are masked like any other.
+
+Where a value must never be stored, do not rely on the statement being
+readable: parameters are recorded only in `development`, `local` and `test` by
+default — an unset `NODE_ENV` counts as `development` — and
+`watchers.query.captureParameters: false` stops them everywhere. See
+[Query Watcher: parameters](../watchers/query.md#parameters).
+
 ## What Masking Cannot Reach
 
 Masking works from field names. Where a value carries no name of its own,
@@ -199,12 +253,12 @@ nothing here can decide about it, and these watchers record what they are shown:
 
 | Watcher | Field | Why it cannot be masked |
 | --- | --- | --- |
-| Query | `query` | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field. Parameterised queries keep values in `parameters`, which is also unnamed: masking it would blank every value a slow query is read for. |
+| Query | `query` and `parameters`, where parameters are recorded | A literal embedded in SQL text — `WHERE token = 'abc'` — is inside a string, not a named field; where parameters are not recorded, every literal is [replaced with `?`](../watchers/query.md#where-parameters-are-not-recorded). A parameter is masked by the column the statement binds it to — see [Query parameters](#query-parameters). |
 | Command | positional arguments | `seed hunter2` marks nothing. Values passed to a **named flag** *are* masked: `--password hunter2` and `--token=abc` both lose their value and keep the flag. |
 | Redis | command arguments | `SET session:1 <value>` is positional in the same way. |
 | Cache | `value` | Seeing what was cached is the reason the watcher exists. |
 | Mail | `text`, `html` | Free text. A token pasted into an email body reads like any other sentence. |
-| Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. |
+| Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. A database's own messages are the exception: where query parameters are not recorded, the value a failed query quotes — `Duplicate entry '…'`, `invalid input syntax for type integer: "…"`, `Key (email)=(…)`, the call a Prisma error prints — is [taken out](../watchers/query.md#where-parameters-are-not-recorded) of the exception, its cause, the failed request, every log line and the GraphQL errors as well as the query's entry; an application's own line is kept as it was. |
 
 Three things do get masked wherever they appear, because their shape is
 unambiguous:
@@ -268,12 +322,28 @@ NestLensModule.forRoot({
       sensitiveUrlPaths: [/\/hooks\/([a-f0-9]{32})/],
     },
 
-    // Stack trace handling: 'none' | 'partial' | 'full'
-    // 'partial' is the default behavior in production
+    // Stack trace handling: 'none' | 'partial' | 'full' — see Stack Traces below
     stackTraceSanitization: 'partial',
   },
 })
 ```
+
+### Stack Traces
+
+`security.stackTraceSanitization` decides how much of a stack trace is stored:
+an entry's `stack`, its `cause`'s, and that of any `Error` a payload carries.
+
+| Value | What is stored |
+| --- | --- |
+| `'partial'` (default) | In production, the first ten lines, each absolute path replaced — `at handler (/srv/app/dist/orders.js:42:11)` reads `at handler (...)`, a bare `at /srv/app/main.js:10:5` reads `at ...`. Anywhere else, the whole stack. |
+| `'none'` | The whole stack, in every environment. |
+| `'full'` | No stack at all. |
+
+Production is where the variable
+[`authorization.environmentVariable`](../configuration/authorization.md#environmentvariable)
+names (`NODE_ENV` by default) reads `production` — the variable query
+parameters, query plans and request replay read. Before 0.21.1 `partial` read
+`NODE_ENV` alone.
 
 ### Masking Only What You Name
 
@@ -372,6 +442,8 @@ that names them exactly, compared the same way (case, underscores and dashes
 ignored). So a word that happens to be inside one of them does not reach it,
 and a term you wrote to hide one still does:
 
+{/* snippet: skip */}
+
 ```typescript
 security: {
   dataMasking: {
@@ -464,6 +536,8 @@ A field is masked when any of these covers its name
 - `social_security`
 - `private_key`
 - `privatekey`
+- `cookie` — since 0.21.1; `cookiePolicy` and other descriptive names stay
+  readable
 
 ### Default Masked User Fields
 
@@ -481,6 +555,8 @@ you add, covers its name:
 - `apiKey`
 - `api_key`
 - `secret`
+
+{/* snippet: skip */}
 
 ```typescript
 security: {
@@ -623,9 +699,9 @@ Mask data before storage:
 ```typescript
 NestLensModule.forRoot({
   filter: (entry) => {
-    if (entry.type === 'request' && entry.payload.body) {
+    if (entry.type === 'request' && typeof entry.payload.body === 'object' && entry.payload.body) {
       // Mask sensitive body fields
-      const body = { ...entry.payload.body };
+      const body: Record<string, unknown> = { ...entry.payload.body };
 
       if (body.password) body.password = '********';
       if (body.credit_card) body.credit_card = '********';
@@ -671,6 +747,8 @@ NestLensModule.forRoot({
 ```
 
 Bodies exceeding this size are truncated:
+
+{/* snippet: skip */}
 
 ```typescript
 {
@@ -858,13 +936,13 @@ WHERE payload LIKE '%password%'
 
 Verify masking is working:
 
-```typescript
-// Make request with auth
+```bash
+# Make request with auth
 curl -H "Authorization: Bearer secret-token" \
      http://localhost:3000/api/users
 
-// Check dashboard
-// Authorization header should show: ***REDACTED***
+# Check dashboard
+# Authorization header should show: ***REDACTED***
 ```
 
 ## Best Practices

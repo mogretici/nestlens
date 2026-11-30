@@ -684,6 +684,30 @@ describe('RedisStorage cursor pagination', () => {
    * A monitoring tool does not get to stop the application it is watching from
    * starting, which is what CI caught when this went out without a guard.
    */
+  /**
+   * A second `initialize()` replaced the client and left the first one open:
+   * a socket nothing would ever close, and a process that then never ended —
+   * a measuring script sat idle for three and a half hours after its last line.
+   */
+  it('opens one connection however often it is initialised', async () => {
+    const RedisMock = (await import('ioredis-mock')).default;
+    const storage = new RedisStorage({ keyPrefix: 'twice:' });
+    const opened: unknown[] = [];
+    (storage as unknown as { loadRedisClient: () => Promise<unknown> }).loadRedisClient =
+      async () => {
+        const client = new RedisMock();
+        opened.push(client);
+        return client;
+      };
+
+    await storage.initialize();
+    await storage.initialize();
+    await storage.repaired;
+    await storage.close();
+
+    expect(opened).toHaveLength(1);
+  });
+
   it('starts even when Redis cannot answer', async () => {
     const storage = new RedisStorage({ keyPrefix: 'unreachable:' });
     const unreachable = {

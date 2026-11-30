@@ -275,7 +275,7 @@ NestLensModule.forRoot({
     },
     query: {
       enabled: true,
-      slowThreshold: 100, // Log queries slower than 100ms
+      slowThreshold: 100, // Mark queries slower than 100ms as slow
       ignorePatterns: [/^SELECT 1$/],
     },
     exception: {

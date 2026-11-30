@@ -1,5 +1,8 @@
 import { Entry, EntryType } from './types';
 import { NestLensConfig } from './nestlens.config';
+import { DEFAULT_ALWAYS, rateKeeps } from './core/sampling';
+import { isThenable } from './core/thenable';
+import { exceptionIsFailure, operationIsFailure } from './core/failures';
 
 /**
  * A configuration written out for a job people keep having to write themselves.
@@ -28,17 +31,17 @@ const FAILURE_TYPES: EntryType[] = ['exception', 'graphql', 'request', 'job', 's
 /**
  * Whether an entry is a failure, for the preset's own filter.
  *
- * Exceptions are failures by definition. The rest are kept only when they went
- * wrong — and a 4xx is deliberately not among them: a malformed query or a bad
- * request is the caller's mistake, and since the same entries drive an alerting
- * webhook, keeping them lets anyone with curl page whoever is on call.
+ * Each is kept only when it went wrong — and a 4xx is deliberately not among
+ * them: a malformed query, a bad request or a refused session is the caller's
+ * mistake. Exceptions and operations go by the rule a failures webhook pages
+ * by (`core/failures.ts`), so what is kept and what pages are the same.
  */
 const isFailure = (entry: Entry): boolean => {
   switch (entry.type) {
     case 'exception':
-      return true;
+      return exceptionIsFailure(entry);
     case 'graphql':
-      return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
+      return operationIsFailure(entry);
     case 'request':
       // A request whose handler threw is a failure however the application's
       // own exception filter answered it — a catch-all filter can turn any
@@ -60,7 +63,6 @@ const isFailure = (entry: Entry): boolean => {
  */
 const FAILURES_ONLY: NestLensConfig = {
   sampling: { rate: 0, always: FAILURE_TYPES },
-  filter: isFailure,
   watchers: {
     graphql: { enabled: true, captureResponse: false, traceFieldResolvers: false },
   },
@@ -75,19 +77,49 @@ const PRESETS: Record<NestLensPreset, NestLensConfig> = {
  *
  * `filter` is the one that composes rather than replaces: an application that
  * writes its own filter under `failures-only` means "the failures, and this
- * too" — replacing the preset's would quietly record everything again.
+ * too" — replacing the preset's would quietly record everything again. It is
+ * asked only about what the preset keeps, and awaited when it answers with a
+ * promise: compared with `false` unawaited, a promise kept everything.
+ *
+ * A rate the application writes keeps what it picks. The preset's filter
+ * narrows the types `always` names to their failures, and it used to do so to
+ * the requests the rate had picked as well: `sampling: { rate: 0.05 }` beside
+ * the preset kept no request that worked, so the setting did nothing. Now the
+ * rate means what it means without a preset — one request in twenty, whole —
+ * and the failures are kept on top.
+ *
+ * The rate is asked here only about the types `always` names, which the
+ * sampler passed without asking it. Every other type the sampler has already
+ * decided, and an entry no request owns is decided by a coin flip: asked
+ * again, it flipped a second one, and a rate of 0.05 kept one cron job in four
+ * hundred.
  */
 export const applyPreset = (config: NestLensConfig): NestLensConfig => {
   if (!config.preset) return config;
 
   const preset = PRESETS[config.preset];
+  const sampling = { ...preset.sampling, ...config.sampling };
+  const sampled = rateKeeps(sampling.rate ?? 1);
+  const always = new Set<EntryType>(sampling.always ?? DEFAULT_ALWAYS);
   const own = config.filter;
+
+  const kept = (entry: Entry): boolean =>
+    !always.has(entry.type) || (sampled?.(entry) ?? true) || isFailure(entry);
+  const filter = own
+    ? (entry: Entry): boolean | Promise<boolean> => {
+        if (!kept(entry)) return false;
+        const answer = own(entry);
+        return isThenable(answer)
+          ? Promise.resolve(answer).then((value) => value !== false)
+          : answer !== false;
+      }
+    : kept;
 
   return {
     ...preset,
     ...config,
-    sampling: { ...preset.sampling, ...config.sampling },
-    filter: own ? (entry: Entry) => isFailure(entry) && own(entry) !== false : preset.filter,
+    sampling,
+    filter,
     watchers: {
       ...preset.watchers,
       ...config.watchers,

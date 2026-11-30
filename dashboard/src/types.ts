@@ -183,7 +183,13 @@ export interface ReplayResult {
 
 export interface QueryPayload {
   query: string;
+  /** Absent where parameters are not recorded: by default outside development, local and test. */
   parameters?: JsonValue[];
+  /**
+   * The statement's inlined literals were replaced with `?`, as they are where
+   * parameters are not recorded, so `query` is not the text that ran.
+   */
+  literalsRemoved?: boolean;
   duration: number;
   slow: boolean;
   source?: string;
@@ -199,6 +205,8 @@ export interface ExceptionPayload {
   stack?: string;
   code?: string | number;
   context?: string;
+  /** The status the request was answered with; for a resolver's error, the status it stands for. */
+  status?: number;
   /** What this exception replaced: the handler's error, mapped to this one before the filter. */
   cause?: {
     name: string;

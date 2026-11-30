@@ -29,6 +29,324 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.21.0 → 0.21.1
+
+Check these, in this order:
+
+1. **Query parameters are no longer recorded outside `development`, `local`
+   and `test`.** If you read them on staging or production, set
+   `watchers.query.captureParameters: true` there. An unset `NODE_ENV` (or
+   whichever variable `authorization.environmentVariable` names) counts as
+   `development` and records them: set `NODE_ENV=production` or
+   `captureParameters: false` on a deployment that leaves it unset. Query plans
+   in an environment you opened them to with `explain.allowedEnvironments`
+   need `captureParameters: true` there as well to be planned with values.
+2. Where they are recorded, a parameter bound to a column a masking term covers
+   reads `***REDACTED***`; so does every parameter no column is read beside in
+   a statement that mentions such a name, and every parameter of a statement
+   whose table — the name after `FROM`, `JOIN`, `INTO` or `UPDATE` — a term
+   covers (`password_resets`, `api_keys`, `user_secrets`). A query plan of a
+   statement with such a value is refused on MySQL, MariaDB and SQLite, as for
+   any masked parameter.
+3. Where query parameters are not recorded, a statement's inlined literals
+   read `?` and every comment `/* ? */` (the entry says `literalsRemoved: true`,
+   the dashboard says *Values removed*, and a plan of it is refused), and a
+   failed query's error loses the value it quotes in the
+   [formats listed](../watchers/query.md#where-parameters-are-not-recorded) —
+   MySQL's and MariaDB's, Postgres's, SQL Server's duplicate key and MongoDB's
+   `E11000 … dup key: { … }` — in the query's entry and in every field of
+   another entry that carries an error as text: every log line's message and
+   stack (the line Nest's ExceptionsHandler logs among them), an exception's
+   message and stack and its cause's, the failed request's
+   `responseBody.error`, a GraphQL operation's errors and their `extensions`,
+   a batch's `errors`, a job's or schedule's `error`. There, and in a thrown
+   plain object's JSON before it is cut to 500 characters, a statement field
+   (TypeORM's `query`, mysql2's `sql`, pg's `internalQuery` and `where`) reads
+   with `?` and a bound-values field (TypeORM's `parameters`, Knex's
+   `bindings`) reads `***REDACTED***` — only in a text that is a database's
+   error (`QueryFailedError`, `driverError`, `sqlMessage`, `sqlState`,
+   `errno`, an `ER_…` or SQLSTATE `code`, Prisma's header, or one of those
+   driver messages), so an application's own `query` or `where` field is
+   kept. Only those formats are read, and an ordinary
+   line is stored as it was: `value "…"`, `column "…"` and `Key (…)=(…)` count
+   only with the text Postgres follows them with, so `Feature flag value
+   "checkout_v2" is now enabled` keeps its value. A log's `metadata` is left
+   to masking by name. A Prisma error there keeps its header and the line that
+   says what failed, and loses the call it printed between them, argument
+   values and all. A search or alert matching the value in those finds it only
+   in older entries. On SQLite drivers other than better-sqlite3, a
+   double-quoted name reads `?` too.
+4. **Production is read from `authorization.environmentVariable` by
+   `stackTraceSanitization: 'partial'` and by NestLens's own API**, as it
+   already was by the dashboard's gate, query plans and replay. If you set that
+   option to a variable other than `NODE_ENV`, stacks are trimmed where it reads
+   `production`, whatever `NODE_ENV` says.
+5. A command entry has no `metadata` with `capturePayload: false` or
+   `maxPayloadSize: 0`, and no `result` with `capturePayload: false` unless
+   `captureResult: true` is set.
+6. On Redis, check the eviction policy NestLens now warns about at startup.
+   The first start does not wait for anything new: a repair runs in the
+   background afterwards and lets go of every id of an entry that is already
+   gone.
+7. Under `preset: 'failures-only'`, an exception answered below 500 is no
+   longer kept. If you read them, write the preset's settings out with a filter
+   that keeps every exception. A `sampling.rate` of your own beside the preset
+   now keeps the requests it picks, whole, so expect more entries than on
+   0.21.0.
+8. A `'failures'` webhook pages once for a failed request, whichever of its
+   entries arrives first, and not for an exception answered below 500 — an
+   HTTP 4xx or a resolver's `UnauthorizedException`. A list of types, such as
+   `events: ['exception']`, pages as before.
+9. A field named `cookie` — or `sessionCookie`, `cookie_value` — reads
+   `***REDACTED***` in bodies, query strings, variables and payloads, not only
+   in headers.
+
+### Query parameters are recorded only in development, local and test, by default
+
+The values a statement ran with — an email in a lookup, a password hash in an
+`INSERT` — were stored as they were sent, in every environment, and no masking
+term could reach them because parameters have no names. They are now recorded
+by default only in `development`, `local` and `test`, read from
+`authorization.environmentVariable`; the statement itself is recorded
+everywhere, with its placeholders. A MongoDB command's document, which holds
+its values, follows the same setting. This is the default of OpenTelemetry's
+database conventions, where parameter values are opt-in.
+
+```typescript
+NestLensModule.forRoot({
+  watchers: {
+    query: { captureParameters: true }, // record them in this environment too
+  },
+});
+```
+
+The default list is the one query plans start from, but the two settings are
+apart: `explain.allowedEnvironments: ['production']` opens plans in production
+and leaves parameters out there. Without them, a plan of a statement with
+placeholders on MySQL, MariaDB or SQLite is refused with `missing-parameters`,
+Postgres 12 and later plan it generically, and a statement whose literals were
+removed is refused with `literals-removed`.
+
+Where they are recorded, a value bound to a column that a body or query masking
+term covers is masked: with the built-in terms a `password` or `token` column,
+and whatever `security.dataMasking.sensitiveParams` adds. A value no column is
+read beside — `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1`
+— is masked whenever the statement mentions such a name, as is every value of a
+statement NestLens cannot read that does. A secret kept under a harmless column
+name in a sensitive table is masked too: every value of a statement whose table
+a term covers — `"password_resets"."code" = $1`, `INSERT INTO "user_secrets"
+("kind", "value")` — whatever its column is called. See
+[Query Watcher: parameters](../watchers/query.md#parameters) and
+[Data Masking: query parameters](../security/data-masking.md#query-parameters).
+
+### No value in a query's statement or error where parameters are left out
+
+Turning parameters off left two ways for a value in: a literal written into
+the SQL (a raw query, an ORM's inlined `LIMIT`), and the value a failure
+quotes (`Duplicate entry 'ada@example.com' for key …`). Where parameters are
+not recorded, the statement's literals and the contents of its comments are
+now replaced with `?`, as OpenTelemetry sanitises `db.query.text`, read in the
+connection's dialect, and the error line keeps the key and column names and
+loses the values. A statement TypeORM or Prisma parameterised is unchanged
+but for inlined numbers. Development keeps both as
+they ran. A query's page on the dashboard says *Values removed — parameters
+are not recorded in this environment* when its literals were replaced, and
+turns **Explain** off with the reason. See
+[Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).
+
+The collector reads the same formats wherever else the error lands — every
+log line, an exception's message and stack, a failed request's error body, a
+GraphQL operation's errors and their extensions, a batch's errors — along
+with the fields an ORM's or a driver's error prints there (TypeORM's `query`
+and `parameters`, mysql2's `sql`, pg's `detail`, `where` and
+`internalQuery`) where the text is a database's error, and reads nothing else
+there: an application's
+own line that happens to say `value "dark"`, `column "status"` or `Key
+(en)=(Welcome)` is stored as it was, because those three are taken out only
+with the text Postgres follows them with. A value that holds a newline is
+taken out to the line where it closes. What a log carries in its `metadata`
+is masked by name, as any other field is.
+
+### Production is read from one variable everywhere
+
+`stackTraceSanitization: 'partial'` decided production from `NODE_ENV` alone,
+and so did NestLens's own API, which answers a failure of its own with the
+error's message and stack outside production. The dashboard's gate, query
+parameters, query plans and request replay read the variable
+`authorization.environmentVariable` names. Both now read it too.
+
+On a deployment that sets `environmentVariable: 'APP_ENV'`, with
+`APP_ENV=production` and `NODE_ENV` left at its build's value, every stored
+stack kept its absolute paths, and a 500 from NestLens's API sent its stack to
+whoever the dashboard let in; both are now treated as production. One with
+`NODE_ENV=production` and `APP_ENV=staging` now keeps its stacks whole. See
+[Stack Traces](../security/data-masking.md#stack-traces).
+
+### An exception's cause has its stack sanitised, and shown
+
+The stack of the exception an entry replaced — its `cause` — was stored whole
+whatever `security.stackTraceSanitization` said: with `full` the exception kept
+no trace and its cause its whole one, and with `partial` in production the
+cause kept every absolute path. It is now sanitised as the exception's own is,
+and the detail page shows it under **Cause Stack Trace**. Entries stored before
+0.21.1 keep what they stored; prune them if a trace there should not be read.
+
+### A command's metadata follows its payload
+
+`timestamp`, `userId`, `correlationId` and `version` are read out of the
+message, so they are now recorded only when the message is: not with
+`capturePayload: false`, and not with `maxPayloadSize: 0`. They were stored
+either way, which put the user a command named on every entry of a deployment
+that had turned the payload off.
+
+What the handler returned is the application's content too, and a handler
+that returns the id it acted on put it in `result`. `captureResult` now
+defaults to `capturePayload`'s value: with `capturePayload: false` the result
+is left out as well, and `captureResult: true` keeps it. `maxPayloadSize: 0`
+records the result's size only, as it did.
+
+### Redis: evicted entries, and the eviction policy
+
+Under `maxmemory-policy allkeys-lru` (or any `allkeys-*`) a full instance
+evicts NestLens's entries, and each eviction left the entry's id counted for
+good: `/api/stats` and the badges climbed past `maxEntries` and never came
+back, and its id stayed in its request's, family's and tags' sets too —
+those are written on every entry, so they are never what LRU takes, and they
+grew with every eviction: a 128 MB staging database held 4,383 keys in about
+118 MB. 0.21.1 records what each entry is filed under in `entries:refs`, takes
+an evicted entry's id out of every structure the next time the ceiling or
+pruning reaches it, and lets go of every id an earlier version left behind —
+no action needed. It warns at startup when the server evicts keys without an
+expiry.
+
+**At the first start** `initialize()` returns as quickly as before, and the
+repair runs afterwards, in the background, while the application is served: it
+reads the entries five hundred at a time, writing each one's references and
+deleting the ones whose hash is gone, then sweeps the request, family and tag
+sets a SCAN page at a time. Measured on loopback with 100,000 entries (166,745
+keys, a third evicted): `initialize()` 3 ms — it was 15.4 s with the repair
+inside it — and the repair 7 to 10 s after it; with a tenth evicted (213,411
+keys) 4.7 s. A managed Redis farther away takes longer. Until it finishes,
+counts still include the evicted entries; lists and pages already skip them. Its progress is kept in `{prefix}repair`, so a restart
+carries on where the last one stopped, and it stops between steps when the
+application closes or the store is cleared. Once done, it never runs again
+for that store.
+
+`entries:refs` costs about 140 to 240 bytes per entry — measured 194 and 238
+bytes with a request, a family and two tags — and more with more tags. Allow
+for it when sizing `maxEntries` against `maxmemory`.
+
+If you see the warning, give NestLens an instance with `noeviction` or a
+`volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
+database number of its own does not help, as memory is the instance's. See
+[Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
+
+### `cookie` is a body and query term
+
+`cookie` was masked as a header and nowhere else, so a session cookie an
+application put into a body, a GraphQL variable or a job's data was stored
+readable beside the header that masked it. It is now one of the default body
+and query terms. A descriptive name stays readable (`cookiePolicy`,
+`cookie_expires`); a `replace` list masks only what it names, as before.
+
+### A failed request pages once, and a 4xx does not page
+
+On 0.21.0 a `'failures'` webhook sent two alerts for one HTTP 5xx — the
+request entry and the exception entry — and sent one for a
+`BadRequestException`, because every exception entry counted as a failure. An
+application with its own catch-all exception filter saw both start with 0.21.0,
+which records the exception past that filter; one without saw both on 0.20.3
+as well.
+
+An HTTP exception entry now carries `status`, the status its request was
+answered with, and `'failures'` reads it: below 500 is not a failure. A failed
+request and its exception are one failure, and the webhook sends whichever
+arrives first — usually the exception, with its message. What the client was
+answered decides: an error your own filter answers with a 404, such as a
+missing record, does not page, and neither does one a catch-all filter turns
+into a 422, though both are still recorded. A list of types is unchanged:
+`events: ['exception']` still pages for every exception. See
+[Choosing what to alert on](../configuration/alerting.md#choosing-what-to-alert-on).
+
+An HTTP exception the request watcher saw is now written once the answer is
+out, rather than as the filter is handed it, so that it carries that status.
+
+A GraphQL resolver's exception carries `status` too: what its error stands
+for, read the way 0.21.0 reads a failed subscription's — `extensions.http.status`,
+an `HttpException`'s status, Apollo's `extensions.code`, else 500. Under
+`'failures'` an `UnauthorizedException`, `ForbiddenException`,
+`NotFoundException` or `BAD_USER_INPUT` in a resolver no longer pages, and a
+`TypeError` still does. One request pages once however many of its resolvers
+fail; on 0.21.0 each distinct error paged, so an operation two of whose fields
+failed paged twice. A `filter` that dropped 4xx resolver exceptions to keep
+them off the pager can go; the Exceptions page still lists them.
+
+Error log lines are paired too. With an application logger NestLens records —
+pino, winston, nestjs-pino, any logger object rather than `logger: false` —
+Nest's `ExceptionsHandler` logs every 5xx it answers at `error`, and so does a
+catch-all filter that logs, under the request's id; that line paged a second
+time, as *New log entry*. An `error` or `fatal` line logged by a request is now
+part of that request's one failure. Whichever of a request's entries arrives
+first is the page — often that line, since the exception is written once the
+answer is out — so each now says what failed: a log line gives its level,
+context and first line (`Error: <message>` for Nest's), a request its method,
+path and status, an operation its name, status and first error. A message adds
+at most 500 characters to a page. A request that answered fine but logged an
+error still pages once; a line logged outside any request pages as before.
+
+### `failures-only` keeps the exceptions a failures webhook pages for
+
+The preset kept every exception entry. It now keeps one by the rule a
+`'failures'` webhook pages by, shared in the code so the two cannot drift:
+when the request it ended was answered 5xx, when a GraphQL resolver's error
+stands for a 5xx, and always outside a request. You stop seeing, on the
+Exceptions page and in `/api/stats`, a `BadRequestException`, a failed
+validation, a resolver's `UnauthorizedException`, `ForbiddenException` or
+`NotFoundException`, and the exception of a handler your own catch-all
+answered below 500. That last request is still kept, with `failed: true` and
+the error's name and message.
+
+A filter of your own under the preset narrows what it keeps and cannot bring
+these back. To keep them, write the preset's settings out instead of naming it,
+with `exception` kept whatever its status — see
+[the production stance](../advanced/performance.md#the-production-stance-in-one-setting).
+
+### A rate beside `failures-only` keeps what it picks
+
+`preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures
+and no request that worked: the preset's filter dropped every success,
+including the ones the rate had picked. The rate now keeps what it picks — one
+request in twenty, whole — and the failures on top. Without a rate of your own
+the preset records what it did. A `filter` of your own under the preset is now
+awaited when it answers with a promise; compared with `false` unawaited, a
+promise kept every entry.
+
+An entry no request owns — a job, a schedule — of a type `sampling.always` does
+not name was asked the rate twice, once by the sampler and once by the preset's
+filter, and kept at its square: with `rate: 0.05` and `always: ['exception']`,
+one completed job in four hundred. It is asked once, and kept at the rate.
+
+### A request whose caller left is recorded when it fails
+
+A request whose caller gave up before its handler threw was held about five
+seconds before it was recorded: the connection had closed before the watcher
+began waiting for the answer. It is recorded at once, with the status the
+exception carries, or 500.
+
+### Fixed
+
+- The exception watcher's status counts an application's request-scoped
+  `APP_FILTER` as tried ahead of NestLens's filter, as Nest tries it; with
+  such a catch-all it reported *Installed as a global exception filter* with
+  nothing ahead, and `recording` with the request watcher off, while nothing
+  reached it.
+- A tag holding a line break is stored whole in a Redis entry's reference, so
+  its index lets go of the entry when it is evicted.
+- A second `initialize()` of a Redis storage waits for the first instead of
+  opening a second connection that kept the process from exiting, and
+  `clear()` stops the background repair before deleting, so a cleared store
+  is empty.
+
 ## 0.20.3 → 0.21.0
 
 Most applications need nothing. Check these, in this order:
@@ -120,11 +438,16 @@ plans two at a time (a third gets `429`).
 
 On in `development`, `local` and `test`, and gated like request replay
 everywhere else: in `production` or `staging` it answers `403` until the
-environment is listed. `false` switches it off everywhere:
+environment is listed. `false` switches it off everywhere. From 0.21.1 a plan
+with values also needs `captureParameters` there, which does not follow
+`explain.allowedEnvironments`
+([Query plans](../watchers/query.md#query-plans-explain)):
 
 ```typescript
 NestLensModule.forRoot({
-  watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+  watchers: {
+    query: { explain: { allowedEnvironments: ['production'] }, captureParameters: true },
+  },
 })
 ```
 

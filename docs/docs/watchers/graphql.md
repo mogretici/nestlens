@@ -14,7 +14,10 @@ The GraphQL Watcher tracks all GraphQL operations (queries, mutations, and subsc
 - Response data (optional)
 - GraphQL errors — and, for what a resolver threw, an `exception` entry beside
   the operation, so the Exceptions page, `stats`, `sampling.always` and alerting
-  work here as they do for HTTP (see `recordExceptions`)
+  work here as they do for HTTP (see `recordExceptions`). It carries the
+  `status` the error stands for, read as a subscription's error is (see
+  [Subscription Tracking](#subscription-tracking)): a resolver's `UnauthorizedException` is
+  401, a `TypeError` 500
 - Execution timing (parsing, validation, execution)
 - Field-level resolver traces (optional)
 - N+1 query detection
@@ -81,6 +84,8 @@ NestLensModule.forRoot({
 | `captureVariables` | boolean | `true` | Capture operation variables |
 | `maxVariablesSize` | number | `65536` | Maximum size of the recorded variables (bytes) |
 | `sensitiveVariables` | string[] \| `{ replace: string[] }` | `['password', 'token', ...]` | Variable names to mask, added to the defaults and to `security.dataMasking.sensitiveParams` |
+| `captureHeaders` | boolean | `true` | Record the operation's request headers, masked as every entry's headers are |
+| `sensitiveHeaders` | string[] | `[]` | Header names to mask on GraphQL operations, added to `security.dataMasking.sensitiveHeaders` and its defaults |
 | `ignoreIntrospection` | boolean | `true` | Ignore introspection queries |
 | `ignoreOperations` | string[] | `[]` | Operation names to ignore |
 | `recordExceptions` | boolean | `true` | Also record what a resolver threw as an `exception` entry |
@@ -355,6 +360,8 @@ as Apollo answers it (`BAD_USER_INPUT` 400, `UNAUTHENTICATED` 401, `FORBIDDEN`
 403, `NOT_FOUND` 404), and 500 for an error that says nothing. The code is kept
 in the recorded error's `extensions`. A refusal mid-stream is then a 4xx, not a
 server failure, for `failures-only` and the failures webhook as for the reader.
+The `exception` entry for a resolver's error takes its `status` by the same
+rule, reading what the resolver threw as well as the error.
 
 Messages are off by default because a busy subscription produces a great many
 of them. `captureMessageData` additionally stores the message body, which goes

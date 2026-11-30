@@ -31,6 +31,7 @@ import { QueryExplainService } from './watchers/query/explain/query-explain.serv
 import { STORAGE } from './core/storage';
 import { RequestContextMiddleware } from './core/request-context.middleware';
 import { DataMaskerService } from './core/data-masker.service';
+import { isProductionEnvironment } from './core/environment-gate';
 import { assertTraceUrl, traceUrlTemplate } from './core/trace-context';
 import { createStorage } from './core/storage/storage.factory';
 import {
@@ -107,6 +108,7 @@ class NestLensCoreModule {
           new DataMaskerService({
             ...config.security?.dataMasking,
             stackTraceSanitization: config.security?.stackTraceSanitization,
+            production: isProductionEnvironment(config),
           }),
       },
       TagService,

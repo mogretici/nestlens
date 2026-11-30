@@ -18,7 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { describeThrown } from '../../watchers/thrown-value';
+import { describeThrown, thrownMaskingFor } from '../../watchers/thrown-value';
 
 describe('describing a thrown value', () => {
   describe('a real error', () => {
@@ -76,6 +76,61 @@ describe('describing a thrown value', () => {
   });
 
   describe('a bare object', () => {
+    /**
+     * A thrown pg error's fields, copied into a plain object: its JSON is cut
+     * at 500 characters, and here the cut falls inside the detail's value,
+     * before the text that closes it. Read after the cut, nothing marked it as
+     * a value any more.
+     */
+    describe('a driver error’s value across the 500-character cut', () => {
+      const EMAIL = 'ada@example.com';
+      // `{"note":"` + note + `","detail":"Key (email)=(` puts the value at 495.
+      const thrown = {
+        note: 'x'.repeat(460),
+        detail: `Key (email)=(${EMAIL}) already exists.`,
+      };
+
+      it('keeps none of it where query parameters are not recorded', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        const { message } = describeThrown(thrown, masking);
+
+        expect(JSON.stringify(thrown).indexOf(EMAIL)).toBeLessThan(500);
+        expect(JSON.stringify(thrown).indexOf(') already exists')).toBeGreaterThan(500);
+        expect(message).not.toContain('ada@');
+        expect(message).toContain('Key (email)=(***');
+        expect(message.endsWith('…')).toBe(true);
+      });
+
+      it('keeps no literal of a statement the cut splits', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        // The SQLSTATE a pg error carries says the fields are a driver's.
+        const statement = {
+          code: '23505',
+          note: 'x'.repeat(424),
+          query: `SELECT * FROM users WHERE email = '${EMAIL}'`,
+          parameters: [EMAIL],
+        };
+        const json = JSON.stringify(statement);
+
+        expect(json.indexOf(EMAIL)).toBeLessThan(500);
+        expect(json.indexOf(`${EMAIL}'"`)).toBeGreaterThan(490);
+        expect(describeThrown(statement, masking).message).not.toContain('ada@');
+      });
+
+      it('leaves an object of the application’s own fields as it was', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        const search = { query: 'red shoes size 42', where: 'Berlin 10115', parameters: ['a', 1] };
+
+        expect(describeThrown(search, masking).message).toBe(JSON.stringify(search));
+      });
+
+      it('keeps it where they are recorded', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: true } } });
+
+        expect(describeThrown(thrown, masking).message).toContain('Key (email)=(ada@');
+      });
+    });
+
     it('shows what it contained rather than [object Object]', () => {
       const described = describeThrown({ code: 'E_LIMIT', detail: 'too many' });
 

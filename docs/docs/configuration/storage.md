@@ -70,6 +70,20 @@ reasonable choice where the volume is known; it is a choice worth making
 deliberately.
 :::
 
+The ceiling is held on the write path, not by the pruning timer: each process
+checks it every hundred entries it saves (every `maxEntries`, when that is
+fewer), so a store can sit up to that far past it per writing process, and two
+processes trimming at once can leave it a little under. Measured with four
+processes writing 20,000 entries into one store with `maxEntries: 5000`: 5,000
+in memory, 5,064 on SQLite, 4,991 on Redis.
+
+`maxEntries` counts entries, not bytes. What one costs is its payload, which is
+what the application handed over: a log line is around 100 bytes, a GraphQL
+operation carrying a mobile client's headers about 2.3 KB, an exception with
+[`stackTraceSanitization: 'none'`](../security/data-masking.md#stack-traces)
+1.8 KB for a shallow stack and more for a deep one. Size the store — a Redis
+instance's `maxmemory` above all — for `maxEntries` times what yours measure.
+
 `storage.memory.maxEntries` still works and still means the same thing. Where
 both are given, the driver-specific one wins.
 
@@ -258,15 +272,47 @@ interface RedisStorageConfig {
 :::caution Give NestLens a database of its own
 `REDIS_URL` usually points at the database the application already uses, and
 that is database 0. `keyPrefix` keeps the keys distinct; it does not keep them
-safe. A `FLUSHDB` meant for the cache takes the entries with it, and under an
-eviction policy such as `allkeys-lru` the entries and the application's own data
-compete for the same memory and evict each other — the debugging tool then
-shortens the history of the thing it is watching.
+safe. A `FLUSHDB` meant for the cache takes the entries with it.
 
 `db` decides the database whether or not a `url` is given: NestLens puts it into
 the URL, which is the one place ioredis reads it from. Set both and they must
 agree, or the disagreement is reported at startup.
 :::
+
+### Memory, and the eviction policy
+
+`maxmemory` and `maxmemory-policy` belong to the instance, not to a database:
+a database of its own does not give NestLens memory of its own. Under an
+`allkeys-*` policy a full instance evicts keys whether or not they expire, and
+NestLens's do not: an entry is read when it is listed and seldom after, so it
+is what LRU takes first, and the application's cache and NestLens evict each
+other. NestLens says so at startup when it can read the policy:
+
+```text
+This Redis evicts keys without an expiry when it is full (maxmemory-policy allkeys-lru at 128 MB) …
+```
+
+An evicted entry is gone from the dashboard, and its id is taken out of every
+structure that holds it — the sorted sets, its request's set, its family's set
+and its tags' sets, read from `entries:refs` — the next time the ceiling or
+pruning reaches it. Before 0.21.1 it was not: the id stayed counted for good,
+so a 128 MB `allkeys-lru` instance reported about 190,000 entries against
+`maxEntries: 100_000`, and its sets held 118 MB of ids of entries that no
+longer existed. A store an earlier version wrote is repaired once, in the
+background after startup, resuming where it stopped if the application
+restarts first.
+
+`entries:refs` costs about 140 to 240 bytes per entry — 194 and 238 measured
+with a request, a family and two tags, in stores of 20,000 and 90,000 — and
+more with more tags; count it when
+sizing `maxEntries` against `maxmemory`.
+
+Give NestLens an instance whose policy is `noeviction`, or a `volatile-*` one
+(which only evicts keys with an expiry, so never an entry) — a full instance
+then refuses the write and NestLens logs it — or keep `maxEntries` small
+enough that the entries fit in what the instance can spare. `CONFIG` is
+disabled on many managed services; there NestLens cannot read the policy and
+says nothing, so check it with the provider.
 
 ### Redis Key Structure
 
@@ -276,16 +322,19 @@ NestLens uses the following Redis key patterns:
 {prefix}entries:{id}           # Entry data (Hash)
 {prefix}entries:all            # All entry IDs (Sorted Set, score = id)
 {prefix}entries:type:{type}    # Entry IDs by type (Sorted Set, score = id)
+{prefix}entries:type:request:rest # Requests that are not GraphQL operations (Sorted Set)
+{prefix}entries:refs           # {id}:r, {id}:f, {id}:t — each entry's request, family and tags (Hash)
 {prefix}entries:createdAt      # Entry IDs by save time (Sorted Set), used for pruning
 {prefix}entries:request:{id}   # Entry IDs by request (Set)
 {prefix}entries:sequence       # Counter for entry IDs
 {prefix}schema                 # Index layout version; an upgrade rescores once
 {prefix}tags:{entryId}         # Tags for entry (Set)
 {prefix}tags:index:{tag}       # Entry IDs by tag (Set)
-{prefix}tags:counts            # Hash of tag -> count
+{prefix}tags:names             # Every tag name written, for the tag list (Set; counts are read from tags:index)
 {prefix}family:{hash}          # Entry IDs by family hash (Set)
 {prefix}monitored              # Hash of monitored tags
 {prefix}monitored:sequence     # Counter for monitored tag IDs
+{prefix}repair                 # Progress of the one-time background reference repair (Hash); phase 'done' once finished
 ```
 
 ### When to Use

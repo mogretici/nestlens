@@ -35,7 +35,7 @@ export interface Sampler {
 }
 
 /** Types that are recorded whatever the rate says, unless configured otherwise. */
-const DEFAULT_ALWAYS: EntryType[] = ['exception'];
+export const DEFAULT_ALWAYS: EntryType[] = ['exception'];
 
 /**
  * FNV-1a, 32-bit.
@@ -58,6 +58,33 @@ function hash(value: string): number {
 const MAX_HASH = 0xffffffff;
 
 /**
+ * Whether the rate alone keeps an entry, `always` aside: its request's hash,
+ * or a coin flip for an entry no request owns. `undefined` at a rate of 1 or
+ * more, where it keeps everything.
+ *
+ * The `failures-only` preset asks this too, so a rate an application writes
+ * beside it keeps the requests it picks, whole, as it does without one.
+ */
+export function rateKeeps(rate: number): ((entry: Entry) => boolean) | undefined {
+  if (rate >= 1) {
+    return undefined;
+  }
+
+  const threshold = Math.max(0, rate) * MAX_HASH;
+
+  return (entry: Entry): boolean => {
+    // No request id means nothing to correlate with, so the entry is sampled
+    // on its own — a coin flip rather than a hash, since there is no key that
+    // has to give the same answer twice.
+    if (entry.requestId === undefined) {
+      return Math.random() * MAX_HASH <= threshold;
+    }
+
+    return hash(entry.requestId) <= threshold;
+  };
+}
+
+/**
  * A sampler for the configured rate, or `undefined` when everything is kept.
  *
  * Returning `undefined` rather than a sampler that always says yes keeps the
@@ -68,31 +95,16 @@ export function createSampler(config?: SamplingConfig): Sampler | undefined {
     return undefined;
   }
 
-  const rate = config.rate ?? 1;
-
-  if (rate >= 1) {
+  // A rate of 0 keeps only what `always` names, which is a coherent thing to
+  // ask for: exceptions and nothing else.
+  const byRate = rateKeeps(config.rate ?? 1);
+  if (!byRate) {
     return undefined;
   }
 
-  // A rate of 0 keeps only what `always` names, which is a coherent thing to
-  // ask for: exceptions and nothing else.
-  const threshold = Math.max(0, rate) * MAX_HASH;
   const always = new Set<EntryType>(config.always ?? DEFAULT_ALWAYS);
 
   return {
-    shouldRecord(entry: Entry): boolean {
-      if (always.has(entry.type)) {
-        return true;
-      }
-
-      // No request id means nothing to correlate with, so the entry is sampled
-      // on its own — a coin flip rather than a hash, since there is no key that
-      // has to give the same answer twice.
-      if (entry.requestId === undefined) {
-        return Math.random() * MAX_HASH <= threshold;
-      }
-
-      return hash(entry.requestId) <= threshold;
-    },
+    shouldRecord: (entry: Entry): boolean => always.has(entry.type) || byRate(entry),
   };
 }

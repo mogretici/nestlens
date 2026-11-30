@@ -15,6 +15,8 @@ interface StackFrame {
 interface StackTraceViewerProps {
   stack: string;
   initialFrames?: number;
+  /** The heading: an exception's own stack, or the one of the exception it replaced. */
+  title?: string;
 }
 
 /**
@@ -106,7 +108,8 @@ function parseStackTrace(stack: string): { message: string; frames: StackFrame[]
 
 export default function StackTraceViewer({
   stack,
-  initialFrames = 5
+  initialFrames = 5,
+  title = 'Stack Trace',
 }: StackTraceViewerProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -134,12 +137,12 @@ export default function StackTraceViewer({
     <div className="card overflow-hidden">
       <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-          Stack Trace
+          {title}
         </h2>
         <button
           onClick={handleCopy}
           className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
-          title="Copy stack trace"
+          title={`Copy ${title.toLowerCase()}`}
         >
           {copied ? (
             <Check className="h-4 w-4 text-green-500" />

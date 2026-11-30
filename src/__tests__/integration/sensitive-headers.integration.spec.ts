@@ -104,12 +104,13 @@ describe('sensitiveHeaders, wherever headers are recorded', () => {
   });
 
   it('does not reach a header name outside a header container', () => {
-    const masked = new DataMaskerService({ sensitiveHeaders: ['cookie'] }).maskPayload(
-      { body: { cookie: 'chocolate chip' }, headers: { cookie: MARKER } },
+    // `cookie` was the example here until it became a body term as well.
+    const masked = new DataMaskerService({ sensitiveHeaders: ['x-flavour'] }).maskPayload(
+      { body: { 'x-flavour': 'chocolate chip' }, headers: { 'x-flavour': MARKER } },
       ENTRY_PAYLOAD_SHAPES.request,
     ) as { body: Record<string, string> };
 
-    expect(masked.body.cookie).toBe('chocolate chip');
+    expect(masked.body['x-flavour']).toBe('chocolate chip');
     expect(JSON.stringify(masked)).not.toContain(MARKER);
   });
 });

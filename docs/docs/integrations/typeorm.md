@@ -19,7 +19,7 @@ No additional setup is needed. NestLens will:
 - Attach query tracking automatically
 - Track query execution times
 - Monitor slow queries
-- Record query parameters
+- Record query parameters, by default in development, local and test ([parameters](../watchers/query.md#parameters))
 
 ## How It Works
 
@@ -366,9 +366,9 @@ TypeORM integration has minimal overhead:
 - **Async Processing**: Logging is non-blocking
 
 For production, consider:
-- Increasing slowThreshold
-- Using ignorePatterns for frequent queries
-- Disabling captureData for models
+- Using ignorePatterns for frequent queries (`slowThreshold` only marks a
+  query slow; it records no fewer of them)
+- Leaving captureData off for models (the default)
 
 ## Next Steps
 

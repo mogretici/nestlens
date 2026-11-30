@@ -52,7 +52,7 @@ NestLensModule.forRoot({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enabled` | boolean | `true` | Enable/disable request tracking |
-| `ignorePaths` | string[] | `[]` | Paths to exclude from tracking |
+| `ignorePaths` | string[] | `[]` | Paths to exclude from tracking: a request is left out when its path starts with one. A plain prefix, so `'/auth/'` covers `/auth/login` and `'/auth/*'` matches nothing |
 | `maxBodySize` | number | `64 * 1024` | Maximum body size to capture (bytes) |
 | `captureHeaders` | boolean | `true` | Capture request headers |
 | `captureBody` | boolean | `true` | Capture request body |
@@ -91,7 +91,8 @@ interface RequestEntry {
     body?: unknown;               // Request body
     ip?: string;                  // Client IP
     userAgent?: string;           // User agent
-    statusCode: number;           // Response status (always present, defaults to 500 on error)
+    statusCode: number;           // The status the response went out with (see below)
+    failed?: true;                // The handler threw anything but an HttpException below 500
     responseBody?: unknown;       // Response body
     responseHeaders?: Record<string, string>;
     duration: number;             // Milliseconds (always present)
@@ -109,6 +110,13 @@ interface RequestEntry {
   };
 }
 ```
+
+When a handler throws, `statusCode` is the status the answer went out with,
+whichever exception filter made it. The watcher sees the exception before any
+filter runs, so it waits for that answer — up to five seconds — and records the
+status the exception carries, or 500, when none goes out: the caller left
+first, or a filter had not answered in time. A caller that has already left is
+not waited for; its request is recorded as soon as the handler fails.
 
 ## Usage Example
 

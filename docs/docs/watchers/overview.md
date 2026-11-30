@@ -253,11 +253,14 @@ interface CommonWatcherConfig {
   captureBody?: boolean;         // Capture request/response bodies
   maxBodySize?: number;          // Maximum body size to capture; 0 captures none
 
-  // Sensitive Data
-  sensitiveHeaders?: string[];   // Headers to mask
-  sensitiveParams?: string[];    // Parameters to mask
+  // Sensitive Data (httpClient, graphql)
+  sensitiveHeaders?: string[];   // Headers to mask, on top of the global ones
 }
 ```
+
+Body, query and parameter masking terms are not a watcher option: they are
+set once for every watcher, under
+[`security.dataMasking`](../security/data-masking.md#global-security-configuration).
 
 ### Performance Options
 

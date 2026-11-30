@@ -20,10 +20,14 @@ bus it went through.
   throws something that is not an `Error` — `undefined` included — is `failed`
 - Duration of a command or a query
 - Payload: the command, query or event itself
-- Result: what the handler of a command or a query returned
+- Result: what the handler of a command or a query returned — with
+  `capturePayload: false`, only if `captureResult: true` says so
 - Error messages
 - Metadata: `timestamp`, `userId`, `correlationId` and `version`, when the
-  message has them
+  message has them. They are copied out of the payload, so they are recorded
+  only when it is — not with `capturePayload: false` or `maxPayloadSize: 0` —
+  and masked by the same terms: `security.dataMasking.sensitiveParams:
+  ['userId']` masks `userId` in both
 - The request that dispatched it, as for every entry
 
 An event is recorded once, when the bus takes it, as `completed` — or `failed`,
@@ -55,9 +59,9 @@ NestLensModule.forRoot({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enabled` | boolean | `false` | Enable/disable command, query and event tracking |
-| `capturePayload` | boolean | `true` | Capture the command, query or event |
-| `captureResult` | boolean | `true` | Capture what a command or query returned |
-| `maxPayloadSize` | number | `64 * 1024` | Max payload size (bytes). `0` records the size only, never the content |
+| `capturePayload` | boolean | `true` | Capture the command, query or event, and the metadata read from it |
+| `captureResult` | boolean | `capturePayload` | Capture what a command or query returned; unset, it follows `capturePayload` |
+| `maxPayloadSize` | number | `64 * 1024` | Max payload size (bytes). `0` records the size only, never the content or the metadata |
 
 ## Payload Structure
 
@@ -73,7 +77,7 @@ interface CommandEntry {
     payload?: unknown;          // The command, query or event
     result?: unknown;           // What the handler returned
     error?: string;             // Error message
-    metadata?: Record<string, unknown>; // Message metadata
+    metadata?: Record<string, unknown>; // Read from the payload; absent when it is not captured
   };
 }
 ```

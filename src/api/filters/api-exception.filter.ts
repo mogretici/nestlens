@@ -1,9 +1,19 @@
-import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  ExceptionFilter,
+  Catch,
+  ArgumentsHost,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Optional,
+} from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { ErrorCode, ERROR_MESSAGES } from '@/api/constants';
 import { ApiResponse, ApiError } from '@/api/dto';
 import { NestLensApiException } from '@/api/exceptions';
 import { InternalLogger } from '../../core/internal-logger';
+import { isProductionEnvironment } from '../../core/environment-gate';
+import { NestLensConfig, NESTLENS_CONFIG } from '../../nestlens.config';
 
 /**
  * Global exception filter for NestLens API.
@@ -12,7 +22,13 @@ import { InternalLogger } from '../../core/internal-logger';
 @Catch()
 export class NestLensApiExceptionFilter implements ExceptionFilter {
   private readonly logger = new InternalLogger('NestLensApi');
-  private readonly isDevelopment = process.env.NODE_ENV !== 'production';
+  /**
+   * Outside production, read as the rest of NestLens reads it: from the
+   * variable `authorization.environmentVariable` names. It read `NODE_ENV`
+   * alone, so a deployment naming its environment in `APP_ENV` sent its
+   * stacks to whoever the dashboard let in.
+   */
+  private readonly isDevelopment: boolean;
 
   /**
    * Whether this response may carry a stack trace.
@@ -28,7 +44,12 @@ export class NestLensApiExceptionFilter implements ExceptionFilter {
     return this.isDevelopment && status >= HttpStatus.INTERNAL_SERVER_ERROR;
   }
 
-  constructor(private readonly httpAdapterHost: HttpAdapterHost) {}
+  constructor(
+    private readonly httpAdapterHost: HttpAdapterHost,
+    @Optional() @Inject(NESTLENS_CONFIG) config?: NestLensConfig,
+  ) {
+    this.isDevelopment = !isProductionEnvironment(config ?? {});
+  }
 
   /**
    * Check if an exception is HttpException-like using duck typing.

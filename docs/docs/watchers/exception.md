@@ -12,7 +12,8 @@ The Exception Watcher captures unhandled exceptions and errors in your NestJS ap
 - Error message
 - Stack trace
 - HTTP status code (for HTTP exceptions)
-- Exception context: always `HTTP` (see [Context Types](#context-types))
+- The status the request was answered with (`status`)
+- Exception context: `HTTP`, `RPC` or `WebSocket`, or where a resolver threw (see [Context Types](#context-types))
 - Request information (method, URL, body)
 - Request correlation ID
 
@@ -68,7 +69,8 @@ interface ExceptionEntry {
     message: string;              // Error message
     stack?: string;               // Stack trace
     code?: string | number;       // HTTP status or error code
-    context?: string;             // 'HTTP', 'RPC' or 'WebSocket'
+    context?: string;             // 'HTTP', 'RPC', 'WebSocket', or 'GraphQL query GetUser user.posts'
+    status?: number;              // The status the request was answered with; for a resolver's error, the status it stands for
     cause?: {                     // What it replaced: the handler's error, mapped
       name: string;               // to this one before the filter, or its own cause
       message: string;
@@ -289,11 +291,21 @@ from. An interceptor of yours that maps errors — Nest's documentation turns
 them into a `BadGatewayException` with `catchError` — may sit outside the
 request watcher, which then sees the handler's error while the filter is handed
 the mapped one. The entry is the mapped one, the exception the client was
-answered with, and the original is its `cause`, shown under **Caused By**. An
+answered with, and the original is its `cause`, shown under **Caused By**,
+with its stack under **Cause Stack Trace** — sanitised by
+[`security.stackTraceSanitization`](../security/data-masking.md#stack-traces)
+as the exception's own is. An
 exception that carries a `cause` of its own records that instead:
 `new BadGatewayException('…', { cause: error })`. With no NestLens filter
-reached, the entry is what the request watcher saw, recorded once the answer
-is out.
+reached, the entry is what the request watcher saw.
+
+`status` is the status the request was answered with: an exception the request
+watcher saw is recorded once the answer is out, whichever filter made it, and
+one only NestLens's filter saw once that filter has answered. When no answer
+went out — the caller left first, or a filter of yours had not answered within
+five seconds — it is the status the exception carries, or 500. A failures
+[alerting webhook](../configuration/alerting.md#choosing-what-to-alert-on)
+reads it: an exception answered below 500 does not page.
 
 NestLens's filter **never decides the answer**. When Nest hands it an exception,
 it records it and passes it to the filter Nest would have chosen had NestLens
@@ -302,6 +314,16 @@ answers as Nest does only when there is none. A catch-all of yours provided as
 `APP_FILTER` in your root module is registered before NestLens's, so Nest tries
 NestLens's first; before 0.21.0 it then answered with Nest's default, a 500,
 where your filter answers otherwise.
+
+A filter of yours provided as `APP_FILTER` with `scope: Scope.REQUEST` (or
+transient) is made per request, and Nest tries it before every global filter,
+NestLens's included. A catch-all of that kind answers every exception a
+handler throws, and NestLens records it through the request watcher, once,
+with the status your filter answered — measured on Express and Fastify. With
+the request watcher off nothing reaches NestLens's filter, and
+`GET …/api/watchers` says so. Nest does not apply such a filter outside a
+controller — a middleware's exception, an unknown route — and NestLens's
+filter answers those as Nest would.
 
 The same holds for a GraphQL resolver's exception and a microservice's: the
 filter Nest would have chosen answers — a `GqlExceptionFilter` of yours with the
@@ -359,7 +381,9 @@ To be told about exceptions as they happen, send them to a webhook: see
 
 `context` says where the exception was thrown: `HTTP` for a route, `RPC` for a
 microservice handler, `WebSocket` for a gateway. One a GraphQL resolver throws
-is recorded by the [GraphQL watcher](./graphql) instead.
+is recorded by the [GraphQL watcher](./graphql) instead, with `GraphQL`, the
+operation's type and name and the field path the error carries:
+`GraphQL query GetUser user.posts`.
 
 ## Microservices and gateways
 
@@ -383,7 +407,7 @@ recorded. The exception watcher switched off records neither.
 
 ## Immediate Collection
 
-Exception entries are collected immediately (not batched) because they're critical for debugging. This ensures exceptions are saved even if the application crashes shortly after.
+Exception entries are collected immediately (not batched) because they're critical for debugging. This ensures exceptions are saved even if the application crashes shortly after. An HTTP exception is written as soon as its answer is out, so that it carries the status that was sent.
 
 ## Related Watchers
 

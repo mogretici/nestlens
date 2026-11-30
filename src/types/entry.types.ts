@@ -133,6 +133,11 @@ export interface QueryEntry extends BaseEntry {
   payload: TraceCorrelation & {
     query: string;
     parameters?: unknown[];
+    /**
+     * The statement's inlined literals were replaced with `?`, as they are
+     * where parameters are not recorded, so `query` is not the text that ran.
+     */
+    literalsRemoved?: boolean;
     duration: number;
     slow: boolean;
     /** `'typeorm'`, `'prisma'` or `'mongodb'` from the watcher; whatever a custom integration sets. */
@@ -154,6 +159,13 @@ export interface ExceptionEntry extends BaseEntry {
     stack?: string;
     code?: string | number;
     context?: string;
+    /**
+     * The status the request was answered with; for a resolver's error, the
+     * status it stands for. On an HTTP request whose answer never went out —
+     * its caller left first — the status it would have been answered with.
+     * Absent outside a request.
+     */
+    status?: number;
     /**
      * What this exception replaced, when something between the handler and
      * the filter mapped one error to another — an interceptor's

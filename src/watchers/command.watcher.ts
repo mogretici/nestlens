@@ -272,6 +272,17 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
 
   private readonly recordEntry: RecordEntry = (kind, status, message, outcome = {}) => {
     const error = outcome.error;
+    const recordsPayload = this.config.capturePayload !== false;
+    // `metadata` is read out of the message, so it is the payload's content
+    // and is recorded only where that is: recorded apart from it,
+    // `capturePayload: false` still stored the user a command named, under
+    // `metadata.userId`, and `maxPayloadSize: 0` — the size, never the
+    // content — stored it too. It is masked by the payload's terms.
+    const recordsContent = recordsPayload && this.config.maxPayloadSize !== 0;
+    // What the handler returned is the application's content too: with the
+    // payload off and nothing said about the result, a raw user id came back
+    // in `result`. It follows `capturePayload` unless `captureResult` is set.
+    const recordsResult = this.config.captureResult ?? recordsPayload;
     const payload: CommandEntry['payload'] = {
       name: this.getMessageName(message, kind),
       kind,
@@ -279,14 +290,12 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
       status,
       duration:
         outcome.duration !== undefined && outcome.duration > 0 ? outcome.duration : undefined,
-      payload: this.config.capturePayload !== false ? this.captureData(message) : undefined,
+      payload: recordsPayload ? this.captureData(message) : undefined,
       result:
-        this.config.captureResult !== false && status === 'completed'
-          ? this.captureData(outcome.result)
-          : undefined,
+        recordsResult && status === 'completed' ? this.captureData(outcome.result) : undefined,
       error:
         error === undefined ? undefined : error instanceof Error ? error.message : String(error),
-      metadata: this.extractMetadata(message),
+      metadata: recordsContent ? this.extractMetadata(message) : undefined,
     };
 
     void this.collector.collect('command', payload);
