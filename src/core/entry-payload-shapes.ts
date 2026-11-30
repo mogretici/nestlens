@@ -95,6 +95,8 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     query: 'content',
     params: 'content',
     headers: 'headers',
+    // The host the request was sent to, which the hostname filter reads.
+    hostname: 'owned',
     body: 'content',
     // The caller's address and client, as it reported them: personal data a
     // reader may have named to hide.

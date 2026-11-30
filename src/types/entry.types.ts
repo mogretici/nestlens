@@ -97,6 +97,12 @@ export interface RequestEntry extends BaseEntry {
     params: Record<string, unknown>;
     /** Absent where `captureHeaders` is off. */
     headers?: Record<string, string>;
+    /**
+     * The Host the request was sent to, as its `Host` header named it, port
+     * included: recorded whatever `captureHeaders` says, for the hostname
+     * filter and for replay. Absent on entries recorded before 0.21.2.
+     */
+    hostname?: string;
     body?: unknown;
     ip?: string;
     userAgent?: string;

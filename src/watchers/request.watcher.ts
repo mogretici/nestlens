@@ -160,6 +160,11 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     // Adapter-agnostic header write (Express: setHeader, Fastify: header)
     this.httpAdapterHost.httpAdapter.setHeader(response, REQUEST_ID_HEADER, requestId);
 
+    // The Host it was sent to, kept apart from the headers: the hostname
+    // filter and replay read it, whatever `captureHeaders` says.
+    const host = request.headers.host;
+    const hostname = typeof host === 'string' && host.length > 0 ? { hostname: host } : {};
+
     // Capture headers (filtered)
     const headers =
       this.config.captureHeaders !== false ? this.captureHeaders(request.headers) : undefined;
@@ -207,6 +212,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             query: request.query as Record<string, unknown>,
             params: request.params as Record<string, unknown>,
             headers,
+            ...hostname,
             body,
             ip: this.getClientIp(request),
             userAgent: request.headers['user-agent'],
@@ -276,6 +282,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
               query: request.query as Record<string, unknown>,
               params: request.params as Record<string, unknown>,
               headers,
+              ...hostname,
               body,
               ip: this.getClientIp(request),
               userAgent: request.headers['user-agent'],

@@ -1546,6 +1546,18 @@ describe('RequestWatcher', () => {
       ]);
     });
 
+    it('records the Host it was sent to as hostname, whatever captureHeaders says', async () => {
+      const off = await watcherWith({ captureHeaders: false });
+      const context = createMockContext({
+        request: { headers: { host: 'shop.example:8080', 'user-agent': 'test-agent' } },
+      });
+
+      await off.intercept(context, createMockHandler()).toPromise();
+
+      expect(recorded().headers).toBeUndefined();
+      expect(recorded().hostname).toBe('shop.example:8080');
+    });
+
     it('records no headers when captureHeaders is off, which it used to ignore', async () => {
       const watcher = await watcherWith({ captureHeaders: false });
 

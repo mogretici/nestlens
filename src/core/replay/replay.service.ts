@@ -204,9 +204,13 @@ export class ReplayService {
       );
     }
 
-    const hostHeader = Object.entries(entry.payload.headers ?? {}).find(
-      ([name]) => name.toLowerCase() === 'host',
-    )?.[1];
+    // Recorded whatever `captureHeaders` says; an entry from before that has
+    // only its header.
+    const hostHeader =
+      entry.payload.hostname ??
+      Object.entries(entry.payload.headers ?? {}).find(
+        ([name]) => name.toLowerCase() === 'host',
+      )?.[1];
     const host = hostHeader && HOST_HEADER.test(hostHeader) ? hostHeader : 'localhost';
 
     this.inFlight += 1;

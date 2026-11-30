@@ -837,3 +837,32 @@ describe('request replay and the HTTP client watcher', () => {
     ]);
   });
 });
+
+describe('replaying a request recorded without its headers', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await build({ ...ENABLED, watchers: { request: { captureHeaders: false } } });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('sends it to the Host it was sent to, which is recorded whatever captureHeaders says', async () => {
+    const original = await recordOriginal(app, (agent) =>
+      agent.get('/orders/echo').set('Host', 'shop.example:8080'),
+    );
+    expect(original.payload.headers).toBeUndefined();
+    expect(original.payload.hostname).toBe('shop.example:8080');
+
+    const response = await replay(app, {
+      entryId: original.id,
+      method: 'GET',
+      path: '/orders/echo',
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body.data.response.body).headers.host).toBe('shop.example:8080');
+  });
+});
