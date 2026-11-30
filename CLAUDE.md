@@ -400,14 +400,15 @@ it is no longer required for Apollo or Mercurius.
   `redis-test-databases.spec.ts` fails on a spec reading `REDIS_URL` that
   names another database number. A suite measured writing into 0, 3, 4, 6, 9,
   10, 11, 14 and 15 before them.
-- The MongoDB suite (`mongodb-real.integration.spec.ts`) is skipped unless
+- The MongoDB suites (`mongodb-real.integration.spec.ts`,
+  `mongodb-values-real.integration.spec.ts`) are skipped unless
   `MONGODB_URL` is set (CI runs a `mongo:7` service). Locally:
   `MONGODB_URL=mongodb://127.0.0.1:27017 npm test`. Each run works in a
-  database of its own, `nestlens_mongodb_test_<pid>_<time>`, and drops it
-  afterwards; it is the only thing that runs Mongoose and the native driver's
-  command monitoring against a server.
-- The real-driver suites (`prisma-real-*`, `explain/sql-explain-real`,
-  `explain/sql-explain-protocol-real`) skip unless their variables name
+  database of its own and drops it afterwards; they are the only thing that
+  runs Mongoose and the native driver's command monitoring, and the `dup key`
+  redaction, against a server.
+- The real-driver suites (`prisma-real-*`, `query-values-real`,
+  `explain/sql-explain-real`, `explain/sql-explain-protocol-real`) skip unless their variables name
   something: `NESTLENS_PRISMA_DIRS` (generated Prisma installs),
   `NESTLENS_SQL_DRIVERS` (a directory with `pg` and `mysql2`),
   `NESTLENS_POSTGRES_URLS` and `NESTLENS_MYSQL_URLS` (`mysql=<url>` or
@@ -417,8 +418,10 @@ it is no longer required for Apollo or Mercurius.
   repository and prints the variables; CI's **Real drivers** job runs it
   against Postgres 14 and 17 and MySQL 8.4 service containers and then
   `npx vitest run src/__tests__/watchers/query`. They are what measured the
-  query-plan smuggling on Postgres 17 and which Prisma engines keep a query's
-  request; nothing else checks those against a server.
+  query-plan smuggling on Postgres 17, which Prisma engines keep a query's
+  request, and that parameter masking, literal removal and error-value
+  redaction hold on the SQL and errors real drivers produce; nothing else
+  checks those against a server.
 - `npm run test:smoke` installs the **published** package into a throwaway
   project, boots a real NestJS application against it and checks the dashboard,
   an asset and the API. `--tarball <path>` runs it against a local
