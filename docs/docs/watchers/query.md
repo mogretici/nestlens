@@ -105,7 +105,9 @@ The values do not reach storage by the two other ways they used to:
 - **Inlined literals.** The statement is recorded with each literal replaced
   by `?`, as OpenTelemetry sanitises `db.query.text`: strings (`'…'`, `N'…'`,
   `E'…'`, `$$…$$`) and numbers. A comment keeps its place and loses what is in
-  it — `/* ? */`, `-- ?`, `# ?` — because a comment carries values as readily
+  it, as `/* ? */` whichever kind it was — a `--` or MySQL `#` line comment
+  too, since the statement is shown on one line and a line comment there would
+  read as if the rest were commented out — because a comment carries values as readily
   as a string does (`/* user=ada@example.com */`, sqlcommenter's tags).
   Identifiers, keywords and placeholders stay, so a parameterised statement —
   what TypeORM and Prisma send — is unchanged but for its inlined numbers

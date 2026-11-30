@@ -12,7 +12,8 @@
  * - numbers: `42`, `3.5e2`, `0x1F` — a sign before one is kept;
  * - the contents of a comment, which carries values as readily as a string
  *   does — `/* user=ada@example.com *\/`, sqlcommenter's tags — and keeps its
- *   place as `/* ? *\/`, `-- ?`, `# ?`.
+ *   place as `/* ? *\/`, a line comment (`--`, MySQL's `#`) included, so the
+ *   statement still reads right once it is shown on one line.
  *
  * Read in the connection's dialect, because what a statement means depends on
  * it:
@@ -122,13 +123,19 @@ export function removeSqlLiterals(sql: string, dialect?: SqlDialect): SanitisedS
     removed = true;
     i = end;
   };
-  /** A comment, kept where it was with nothing in it. */
+  /**
+   * A comment, kept where it was with nothing in it, always as `/* ? *\/`. The
+   * recorded statement is shown on one line, and a line comment there — `-- ?`,
+   * `# ?` — read as if everything after it were commented out. A line comment
+   * is replaced even when empty, for the same reason; the newline that ended it
+   * stays.
+   */
   const comment = (open: string, contentEnd: number, close: string): void => {
     const content = sql.slice(i + open.length, contentEnd);
-    if (content.trim() === '') {
+    if (close !== '' && content.trim() === '') {
       out += sql.slice(i, contentEnd + close.length);
     } else {
-      out += `${open} ?${close === '' ? '' : ` ${close}`}`;
+      out += '/* ? */';
       removed = true;
     }
     i = contentEnd + close.length;

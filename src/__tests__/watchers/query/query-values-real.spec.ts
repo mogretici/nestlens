@@ -221,7 +221,7 @@ describe.runIf(mysqlUrls.length > 0).each(mysqlUrls)('read as MySQL, on %s', (ty
     expect(recorded.map((entry) => entry.query)).toEqual(
       expect.arrayContaining([
         'SELECT * FROM values_account WHERE email = ?',
-        'SELECT * FROM values_account # ? WHERE email = ?',
+        'SELECT * FROM values_account /* ? */ WHERE email = ?',
       ]),
     );
   });

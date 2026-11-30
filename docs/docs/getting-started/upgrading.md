@@ -56,7 +56,7 @@ sections below.
    `***REDACTED***` in bodies, query strings, variables and payloads, not only
    in headers.
 7. Where query parameters are not recorded, a statement's inlined literals
-   and its comments' contents read `?` (the entry says `literalsRemoved: true`,
+   read `?` and every comment `/* ? */` (the entry says `literalsRemoved: true`,
    and a plan of it is refused), and a failed query's error keeps no value it
    quotes. On SQLite drivers other than better-sqlite3, a double-quoted name
    reads `?` too.

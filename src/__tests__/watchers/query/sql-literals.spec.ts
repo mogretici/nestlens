@@ -113,7 +113,7 @@ describe('removeSqlLiterals', () => {
     it('reads # as a comment, whose quote opens nothing', () => {
       expect(
         text("SELECT * FROM t # it's a comment\nWHERE email = 'ada@example.com'", 'mysql'),
-      ).toBe('SELECT * FROM t # ?\nWHERE email = ?');
+      ).toBe('SELECT * FROM t /* ? */\nWHERE email = ?');
     });
   });
 
@@ -151,10 +151,11 @@ describe('removeSqlLiterals', () => {
       ["SELECT 1 /* user=ada@example.com it's */ FROM t", 'SELECT ? /* ? */ FROM t', 'postgres'],
       [
         "SELECT 1 FROM t -- traceparent='00-abc'\nWHERE a = 'b'",
-        'SELECT ? FROM t -- ?\nWHERE a = ?',
+        'SELECT ? FROM t /* ? */\nWHERE a = ?',
         'postgres',
       ],
-      ['SELECT 1 FROM t # user=ada', 'SELECT ? FROM t # ?', 'mysql'],
+      ['SELECT 1 FROM t # user=ada', 'SELECT ? FROM t /* ? */', 'mysql'],
+      ['SELECT 1 FROM t --\nWHERE a = 1', 'SELECT ? FROM t /* ? */\nWHERE a = ?', 'postgres'],
     ])('keep their place and lose their contents: %s', (sql, expected, dialect) => {
       expect(removeSqlLiterals(sql, dialect)).toEqual({ text: expected, removed: true });
     });
