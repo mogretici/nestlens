@@ -241,6 +241,8 @@ export interface ExceptionPayload {
     transport?: string;
     data?: JsonValue;
   };
+  /** `origin.data`, where the message or WebSocket watcher's `captureData` is off. */
+  notCaptured?: NotCaptured<'origin.data'>[];
 }
 
 export interface LogPayload {

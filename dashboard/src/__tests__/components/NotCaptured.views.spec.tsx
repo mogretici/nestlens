@@ -19,6 +19,7 @@ import GateDetailView from '../../components/GateDetailView';
 import MessageDetailView from '../../components/MessageDetailView';
 import WebSocketDetailView from '../../components/WebSocketDetailView';
 import QueryDetailView from '../../components/QueryDetailView';
+import ExceptionDetailView from '../../components/ExceptionDetailView';
 import { Entry } from '../../types';
 
 vi.mock('react-hot-toast', () => ({
@@ -159,6 +160,34 @@ const CASES: Case[] = [
     option: 'watchers.websocket.captureResponse',
     says: 'Not captured — captureResponse is off for the WebSocket watcher',
     tab: 'Response',
+  },
+  {
+    type: 'exception',
+    View: ExceptionDetailView as View,
+    payload: {
+      name: 'RpcException',
+      message: 'out of stock',
+      context: 'RPC',
+      origin: { type: 'message', pattern: 'orders.create', transport: 'tcp' },
+    },
+    field: 'origin.data',
+    option: 'watchers.message.captureData',
+    says: 'Not captured — captureData is off for the Message watcher',
+    tab: 'Message Data',
+  },
+  {
+    type: 'exception',
+    View: ExceptionDetailView as View,
+    payload: {
+      name: 'WsException',
+      message: 'the room is full',
+      context: 'WebSocket',
+      origin: { type: 'websocket', pattern: 'join' },
+    },
+    field: 'origin.data',
+    option: 'watchers.websocket.captureData',
+    says: 'Not captured — captureData is off for the WebSocket watcher',
+    tab: 'Event Data',
   },
   {
     type: 'query',
