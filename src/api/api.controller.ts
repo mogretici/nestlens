@@ -313,7 +313,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      "The database's plan for one recorded SELECT, by query entry id: EXPLAIN (never EXPLAIN ANALYZE) on the DataSource or Prisma client that ran it, with its recorded parameters, read-only and time-limited. Postgres and MySQL answer JSON, SQLite the sqlite3 shell's tree. Refused, with a reason, for anything but one SELECT, for masked parameters the database cannot plan without, and in production unless watchers.query.explain is true.",
+      "The database's plan for one recorded SELECT, by query entry id: EXPLAIN (never EXPLAIN ANALYZE) on the DataSource or Prisma client that ran it, with its recorded parameters, read-only and time-limited. Postgres and MySQL answer JSON, SQLite the sqlite3 shell's tree. Refused, with a reason, for anything but one SELECT, for a statement whose literals were removed, for parameters masked or not recorded where the database cannot plan without them (Postgres 12 and later plan those generically), and outside development, local and test unless watchers.query.explain.allowedEnvironments lists the environment.",
   })
   @Get('queries/:id/explain')
   @UseGuards(SameOriginReadGuard)
