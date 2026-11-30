@@ -291,7 +291,9 @@ from. An interceptor of yours that maps errors — Nest's documentation turns
 them into a `BadGatewayException` with `catchError` — may sit outside the
 request watcher, which then sees the handler's error while the filter is handed
 the mapped one. The entry is the mapped one, the exception the client was
-answered with, and the original is its `cause`, shown under **Caused By**. An
+answered with, and the original is its `cause`, shown under **Caused By**,
+with its stack under **Cause Stack Trace** — sanitised by
+`security.stackTraceSanitization` as the exception's own is. An
 exception that carries a `cause` of its own records that instead:
 `new BadGatewayException('…', { cause: error })`. With no NestLens filter
 reached, the entry is what the request watcher saw.

@@ -186,6 +186,11 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
       {payload.stack && (
         <StackTraceViewer stack={payload.stack} initialFrames={5} />
       )}
+
+      {/* The stack of the exception this one replaced, sanitised as the one above */}
+      {payload.cause?.stack && (
+        <StackTraceViewer stack={payload.cause.stack} initialFrames={5} title="Cause Stack Trace" />
+      )}
     </div>
   );
 }
