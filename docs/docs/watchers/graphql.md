@@ -154,6 +154,13 @@ nothing — reads *Not recorded*.
 A subscription's variables are bounded by `maxVariablesSize` as an operation's
 are.
 
+`captureVariables: false` keeps the variables off every entry NestLens makes of
+the operation. The request watcher records nothing for the GraphQL endpoint —
+Apollo and Mercurius answer it outside Nest's controllers, so its interceptor
+never runs there — so the request body does not carry them either. What a
+resolver does with a value is recorded by the watcher that sees it: a query's
+parameters, a log line, a mail.
+
 ## Payload Structure
 
 ```typescript

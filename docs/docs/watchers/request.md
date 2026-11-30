@@ -93,6 +93,10 @@ an earlier version lists nothing — reads *Not recorded*. `captureMemory` and
 `captureControllerInfo` record measurements rather than content and are not
 listed.
 
+The Host a request was sent to is recorded as `hostname` whatever
+`captureHeaders` says: the hostname filter and request replay read it. An
+exception the request threw keeps its body out by the same `captureBody`.
+
 ## Payload Structure
 
 ```typescript
@@ -105,6 +109,7 @@ interface RequestEntry {
     query: Record<string, unknown>;   // Query parameters
     params: Record<string, unknown>;  // Route parameters
     headers?: Record<string, string>; // Absent with captureHeaders: false
+    hostname?: string;            // The Host header, port included, recorded whatever captureHeaders says
     body?: unknown;               // Request body
     ip?: string;                  // Client IP
     userAgent?: string;           // User agent

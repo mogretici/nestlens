@@ -31,16 +31,19 @@ sections below.
 
 ## 0.21.1 → 0.21.2
 
-Nothing to edit. What is recorded changes in three places:
+Nothing to edit. What is recorded changes in four places:
 
 1. **`watchers.request.captureHeaders: false` now keeps the headers out.** It
    was ignored: every request's headers were recorded. A request recorded
-   with it off has no `headers`.
-2. **`watchers.message.captureData: false` and
-   `watchers.websocket.captureData: false` now keep the data out of the
+   with it off has no `headers`; its Host is kept as `hostname`, so the
+   hostname filter and replay still work.
+2. **An HTTP exception's `request.body` follows the request watcher**: kept
+   out with `watchers.request.captureBody: false` and bounded by
+   `maxBodySize`. It was recorded whole whatever those said.
+3. **`watchers.message.captureData: false` now keeps the data out of the
    exception a failed handler records too**, under `origin.data`, which kept
    it when the exception reached NestLens's filter first.
-3. **`watchers.graphql.captureResponse: true` now records the response on
+4. **`watchers.graphql.captureResponse: true` now records the response on
    Mercurius**, which ignored it. On either server, a failed operation's
    `data: null` is recorded as `null`.
 

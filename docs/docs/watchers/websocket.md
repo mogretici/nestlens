@@ -95,8 +95,8 @@ as `{ field: 'data', option: 'watchers.websocket.captureData' }`. A failed
 handler answered with its error and lists no response. The dashboard's *Data*
 and *Response* tabs say *Not captured — captureData is off for the WebSocket
 watcher*, where they would otherwise read as a handler that returned nothing.
-`captureData: false` keeps the data out of the [exception](./exception) a
-failed handler records as well.
+The [exception](./exception) a failed handler records leaves the data out too,
+and lists it there as `origin.data`.
 
 ## Payload Structure
 

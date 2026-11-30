@@ -79,7 +79,7 @@ interface ExceptionEntry {
     request?: {                   // The request that threw
       method: string;
       url: string;
-      body?: unknown;
+      body?: unknown;             // By the request watcher's captureBody and maxBodySize
     };
     origin?: {                    // The message or gateway event that threw
       type: 'message' | 'websocket';
@@ -87,7 +87,7 @@ interface ExceptionEntry {
       transport?: string;         // 'tcp', 'kafka', ...; absent for a gateway
       data?: unknown;
     };
-    notCaptured?: { field: string; option: string }[]; // 'origin.data', when captureData kept it out
+    notCaptured?: { field: string; option: string }[]; // 'request.body' or 'origin.data', when kept out
   };
 }
 ```
@@ -392,6 +392,12 @@ With the [message watcher](./message) or the [WebSocket watcher](./websocket)
 on, an exception their handlers throw is recorded here, with `origin` naming
 the message or event and the same `requestId` as the message's entry. What the
 caller receives is what it receives without NestLens.
+
+An HTTP exception's `request.body` is recorded as the request's own entry
+records it: left out with `watchers.request.captureBody: false`, listed then
+as `{ field: 'request.body', option: 'watchers.request.captureBody' }`, and
+bounded by `watchers.request.maxBodySize`. The dashboard's *Request Body* tab
+names the option.
 
 The data a handler was handed is recorded under `origin.data` as that
 watcher's `captureData` says. With it off, the entry lists
