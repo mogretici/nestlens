@@ -120,6 +120,33 @@ describe('query parameters', () => {
       expect(payload).not.toHaveProperty('parameters');
     });
 
+    it.each([
+      ['production by default', 'production', { watchers: { query: true } }],
+      [
+        'development with captureParameters: false',
+        'development',
+        {
+          watchers: { query: { captureParameters: false } },
+        },
+      ],
+    ])('names captureParameters when it kept them out, in %s', async (_name, env, config) => {
+      process.env.NODE_ENV = env;
+
+      const payload = await record(config as NestLensConfig);
+
+      expect(payload.notCaptured).toEqual([
+        { field: 'parameters', option: 'watchers.query.captureParameters' },
+      ]);
+    });
+
+    it('lists nothing as not captured where they are recorded', async () => {
+      process.env.NODE_ENV = 'development';
+
+      const payload = await record({ watchers: { query: true } });
+
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it("leaves out a MongoDB command's document, which holds its values", async () => {
       process.env.NODE_ENV = 'production';
 

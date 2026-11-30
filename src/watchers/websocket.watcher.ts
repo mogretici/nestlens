@@ -20,6 +20,7 @@ import { newRequestId } from '../core/request-context';
 import { WebSocketEntry } from '../types';
 import { NestLensConfig, NESTLENS_CONFIG, WebSocketWatcherConfig } from '../nestlens.config';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { ExceptionWatcher } from './exception.watcher';
 import {
@@ -183,6 +184,20 @@ export class WebSocketWatcher implements NestInterceptor, OnModuleDestroy, Repor
           error: failed ? describeThrown(failure, this.masking).message : undefined,
           duration: Date.now() - started,
           ...nPlusOneOf(this.nPlusOne, requestId),
+          ...notCaptured(
+            {
+              field: 'data',
+              option: 'watchers.websocket.captureData',
+              on: this.config.captureData !== false,
+            },
+            {
+              field: 'response',
+              option: 'watchers.websocket.captureResponse',
+              on: this.config.captureResponse !== false,
+              // A failed handler answered with its error.
+              applies: !failed,
+            },
+          ),
         };
 
         this.collector.collect('websocket', payload, requestId);

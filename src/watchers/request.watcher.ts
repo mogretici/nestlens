@@ -24,6 +24,7 @@ import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '.
 import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
+import { CaptureOption, notCaptured } from './not-captured';
 import { markStructure } from '../core/payload-structure';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { REQUEST_ID_HEADER } from './request-id-header';
@@ -58,6 +59,11 @@ const isFailure = (thrown: unknown): boolean => {
 @Injectable()
 export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
   private readonly config: RequestWatcherConfig;
+  /** What the capture options keep out, for an answered request and a failed one. Fixed at startup. */
+  private readonly keptOut: Record<
+    'answered' | 'failed',
+    Pick<RequestEntry['payload'], 'notCaptured'>
+  >;
 
   constructor(
     private readonly collector: CollectorService,
@@ -71,6 +77,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
   ) {
     const watcherConfig = nestlensConfig.watchers?.request;
     this.config = resolveWatcherConfig(watcherConfig);
+    this.keptOut = { answered: this.notCaptured(true), failed: this.notCaptured(false) };
   }
 
   watcherStatus(): WatcherStatus {
@@ -219,6 +226,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             isGraphQL,
             ...nPlusOne,
             ...replayOf,
+            ...this.keptOut.answered,
           };
 
           this.collector.collect('request', payload, requestId);
@@ -295,6 +303,8 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
               isGraphQL,
               ...nPlusOne,
               ...replayOf,
+              // The response recorded is the error, whatever `captureResponse` says.
+              ...this.keptOut.failed,
             };
 
             // Awaited inside the hold: `collect` buffers the entry only after
@@ -321,6 +331,25 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     const socket = (request as { socket?: unknown }).socket;
     const origin = this.replays?.originOf(socket);
     return origin === undefined ? {} : { replayOf: origin };
+  }
+
+  /** What the capture options keep out of this watcher's entries. */
+  private notCaptured(answered: boolean): Pick<RequestEntry['payload'], 'notCaptured'> {
+    const option = (
+      name: Extract<keyof RequestWatcherConfig, `capture${string}`>,
+    ): CaptureOption => ({
+      option: `watchers.request.${name}`,
+      on: this.config[name] !== false,
+    });
+
+    return notCaptured(
+      { field: 'headers', ...option('captureHeaders') },
+      { field: 'body', ...option('captureBody') },
+      { field: 'responseBody', ...option('captureResponse'), applies: answered },
+      { field: 'responseHeaders', ...option('captureResponseHeaders') },
+      { field: 'user', ...option('captureUser') },
+      { field: 'session', ...option('captureSession') },
+    );
   }
 
   /** The statements the query watcher found this request repeating, when there are any. */

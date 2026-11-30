@@ -1481,10 +1481,19 @@ describe('RequestWatcher', () => {
   });
 
   // ============================================================================
-  // Request Headers Capture
+  // What the capture options kept out
   // ============================================================================
 
-  describe('request headers capture', () => {
+  describe('what the capture options kept out', () => {
+    const OFF = {
+      captureHeaders: false,
+      captureBody: false,
+      captureResponse: false,
+      captureResponseHeaders: false,
+      captureUser: false,
+      captureSession: false,
+    };
+
     const watcherWith = async (request: Record<string, unknown>): Promise<RequestWatcher> => {
       const module = await Test.createTestingModule({
         providers: [
@@ -1520,6 +1529,21 @@ describe('RequestWatcher', () => {
     const recorded = (): Record<string, unknown> =>
       mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
 
+    it('names the option that kept each field out', async () => {
+      const watcher = await watcherWith(OFF);
+
+      await watcher.intercept(aPost(), createMockHandler({ id: 7 })).toPromise();
+
+      expect(recorded().notCaptured).toEqual([
+        { field: 'headers', option: 'watchers.request.captureHeaders' },
+        { field: 'body', option: 'watchers.request.captureBody' },
+        { field: 'responseBody', option: 'watchers.request.captureResponse' },
+        { field: 'responseHeaders', option: 'watchers.request.captureResponseHeaders' },
+        { field: 'user', option: 'watchers.request.captureUser' },
+        { field: 'session', option: 'watchers.request.captureSession' },
+      ]);
+    });
+
     it('records no headers when captureHeaders is off, which it used to ignore', async () => {
       const watcher = await watcherWith({ captureHeaders: false });
 
@@ -1528,6 +1552,33 @@ describe('RequestWatcher', () => {
       expect(recorded().headers).toBeUndefined();
       // The client is still described: it is read before the headers are dropped.
       expect(recorded().userAgent).toBe('test-agent');
+    });
+
+    it('lists nothing with the defaults', async () => {
+      const watcher = await watcherWith({});
+
+      await watcher.intercept(aPost(), createMockHandler({ id: 7 })).toPromise();
+
+      expect(recorded()).not.toHaveProperty('notCaptured');
+      expect(recorded().headers).toMatchObject({ 'user-agent': 'test-agent' });
+    });
+
+    it('names them on a failed request too, except the response, which is the error', async () => {
+      const watcher = await watcherWith(OFF);
+
+      await watcher
+        .intercept(aPost(), { handle: () => throwError(() => new Error('boom')) })
+        .toPromise()
+        .catch(() => undefined);
+      await vi.waitFor(() => expect(mockCollector.collect).toHaveBeenCalled());
+
+      expect(recorded().notCaptured).toEqual([
+        { field: 'headers', option: 'watchers.request.captureHeaders' },
+        { field: 'body', option: 'watchers.request.captureBody' },
+        { field: 'responseHeaders', option: 'watchers.request.captureResponseHeaders' },
+        { field: 'user', option: 'watchers.request.captureUser' },
+        { field: 'session', option: 'watchers.request.captureSession' },
+      ]);
     });
   });
 });

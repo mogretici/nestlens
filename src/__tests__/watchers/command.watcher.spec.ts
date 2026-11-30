@@ -688,6 +688,61 @@ describe('CommandWatcher', () => {
       expect((payload as any).result).toBe(expected);
     });
 
+    it.each([
+      [{ capturePayload: false }, ['payload', 'result']],
+      [{ capturePayload: false, captureResult: true }, ['payload']],
+      [{ capturePayload: true, captureResult: false }, ['result']],
+    ])('with %o names what was kept out, and the option', async (settings, fields) => {
+      // Arrange
+      mockConfig.watchers = { command: { enabled: true, ...settings } };
+      const bus = createCommandBus({ execute: vi.fn().mockResolvedValue('user-8f3a') });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute({});
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      const options = {
+        payload: 'watchers.command.capturePayload',
+        result: 'watchers.command.captureResult',
+      } as const;
+      expect((payload as any).notCaptured).toEqual(
+        fields.map((field) => ({ field, option: options[field as keyof typeof options] })),
+      );
+    });
+
+    it('lists nothing with the defaults', async () => {
+      // Arrange
+      const bus = createCommandBus({ execute: vi.fn().mockResolvedValue('user-8f3a') });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute({});
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
+    it('does not name the result of a command that failed, which has none', async () => {
+      // Arrange
+      mockConfig.watchers = { command: { enabled: true, captureResult: false } };
+      const bus = createCommandBus({ execute: vi.fn().mockRejectedValue(new Error('no')) });
+      watcher = await createWatcher(mockConfig, bus);
+      watcher.onModuleInit();
+
+      // Act
+      await bus.execute({}).catch(() => undefined);
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).status).toBe('failed');
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it('records only the size of a result with maxPayloadSize: 0', async () => {
       // Arrange
       mockConfig.watchers = { command: { enabled: true, maxPayloadSize: 0 } };

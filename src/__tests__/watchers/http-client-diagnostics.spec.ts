@@ -234,6 +234,34 @@ describe('HttpClientWatcher through diagnostics channels', () => {
       expect(payload.responseBody).toBeUndefined();
     });
 
+    it('names the options that kept the bodies out', async () => {
+      const { collect } = watch({ captureRequestBody: false, captureResponseBody: false });
+
+      await (await fetch(`${base}/echo`, { method: 'POST', body: '{"a":1}' })).text();
+
+      const payload = await recordedFor(collect, '/echo');
+      expect(payload.notCaptured).toEqual([
+        { field: 'requestBody', option: 'watchers.httpClient.captureRequestBody' },
+        { field: 'responseBody', option: 'watchers.httpClient.captureResponseBody' },
+      ]);
+    });
+
+    it('does not name the response body of a call no answer came back to', async () => {
+      const { collect } = watch({ captureResponseBody: false });
+
+      await expect(fetch(`http://127.0.0.1:${closedPort}/refused`)).rejects.toThrow();
+
+      expect(await recordedFor(collect, '/refused')).not.toHaveProperty('notCaptured');
+    });
+
+    it('lists nothing as not captured when both bodies are kept', async () => {
+      const { collect } = watch();
+
+      await (await fetch(`${base}/echo`, { method: 'POST', body: '{"a":1}' })).text();
+
+      expect(await recordedFor(collect, '/echo')).not.toHaveProperty('notCaptured');
+    });
+
     it('records a refused connection with its error', async () => {
       const { collect } = watch();
 

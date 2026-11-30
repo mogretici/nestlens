@@ -134,6 +134,43 @@ describe('captureResponse', () => {
   });
 });
 
+describe('what the capture options kept out', () => {
+  const query = { query: 'query Q($id: ID!) { order(id: $id) { id } }', variables: { id: '7' } };
+  const allOn = { captureResponse: true, captureVariables: true, captureHeaders: true };
+
+  it('names captureResponse when the response was left out, as it is by default', async () => {
+    const entry = await record({}, query, [], { order: { id: '7' } });
+
+    expect(entry?.notCaptured).toEqual([
+      { field: 'responseData', option: 'watchers.graphql.captureResponse' },
+    ]);
+  });
+
+  it('names it for a response with no data too: the option decided, not the response', async () => {
+    const entry = await record({}, query, [], null);
+
+    expect(entry?.notCaptured).toContainEqual({
+      field: 'responseData',
+      option: 'watchers.graphql.captureResponse',
+    });
+  });
+
+  it('names captureVariables and captureHeaders when they are off', async () => {
+    const entry = await record({ ...allOn, captureVariables: false, captureHeaders: false }, query);
+
+    expect(entry?.notCaptured).toEqual([
+      { field: 'variables', option: 'watchers.graphql.captureVariables' },
+      { field: 'headers', option: 'watchers.graphql.captureHeaders' },
+    ]);
+  });
+
+  it('lists nothing when every one is on', async () => {
+    const entry = await record(allOn, query, [], { order: { id: '7' } });
+
+    expect(entry).not.toHaveProperty('notCaptured');
+  });
+});
+
 describe('maxQuerySize', () => {
   it('truncates a query past the limit', async () => {
     const long = `query Q { ${'field '.repeat(200)} }`;

@@ -5,6 +5,7 @@ import { attachHosts } from './host-token';
 import { GateWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { GateEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
+import { notCaptured } from './not-captured';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
 import { markStructure } from '../core/payload-structure';
@@ -234,6 +235,11 @@ export class GateWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
       duration,
       context:
         this.config.captureContext !== false ? this.captureContext(subject, user) : undefined,
+      ...notCaptured({
+        field: 'context',
+        option: 'watchers.gate.captureContext',
+        on: this.config.captureContext !== false,
+      }),
     };
 
     this.collector.collect('gate', payload);

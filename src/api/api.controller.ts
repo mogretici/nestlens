@@ -242,7 +242,7 @@ export class NestLensApiController {
 
   @NestLensTool({
     description:
-      'One entry in full by id. For a request, a microservice message or a WebSocket message it also returns what handling it produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why it was slow or failed. An entry recorded inside an OpenTelemetry span carries `payload.traceId`; pass it to get_entries_with_cursor as `traceId` for the rest of the trace, and `traceUrl`, when configured, is where the trace opens in the tracing backend.',
+      'One entry in full by id. For a request, a microservice message or a WebSocket message it also returns what handling it produced — its queries, exceptions, logs and outgoing calls — which is the quickest way to see why it was slow or failed. An entry recorded inside an OpenTelemetry span carries `payload.traceId`; pass it to get_entries_with_cursor as `traceId` for the rest of the trace, and `traceUrl`, when configured, is where the trace opens in the tracing backend. A field the configuration of its watcher kept out is listed in `payload.notCaptured` with the option that did, such as `watchers.graphql.captureResponse` for `responseData`: such a field was not recorded, it is not empty.',
   })
   @Get('entries/:id')
   async getEntry(@Param('id', ParseIntPipe) id: number, @Res() _res?: unknown) {

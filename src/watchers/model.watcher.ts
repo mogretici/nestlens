@@ -8,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods } from './wrap-method';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { InternalLogger } from '../core/internal-logger';
 
 /**
@@ -99,6 +100,9 @@ export const NESTLENS_MODEL_SUBSCRIBER = Symbol('NESTLENS_MODEL_SUBSCRIBER');
  * of rows, and one that is too large is recorded as its size.
  */
 const MAX_ENTITY_SIZE = 64 * 1024;
+
+/** An entity as recorded, or the option that kept it out. */
+type EntityData = Pick<ModelEntry['payload'], 'data' | 'notCaptured'>;
 
 /**
  * ModelWatcher tracks ORM operations (TypeORM and Prisma) including
@@ -400,7 +404,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
         'prisma',
         Date.now() - startTime,
         Array.isArray(result) ? result.length : result ? 1 : 0,
-        this.config.captureData ? this.captureEntity(result) : undefined,
+        this.entityData(result),
         args?.where,
       );
 
@@ -412,7 +416,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
         'prisma',
         Date.now() - startTime,
         0,
-        undefined,
+        {},
         args?.where,
         error instanceof Error ? error.message : String(error),
       );
@@ -435,8 +439,6 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       'typeorm',
       0, // Duration not available for afterLoad
       1,
-      undefined,
-      undefined,
     );
   }
 
@@ -456,14 +458,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       return;
     }
 
-    this.collectEntry(
-      'create',
-      entityName,
-      'typeorm',
-      duration,
-      1,
-      this.config.captureData ? this.captureEntity(event.entity) : undefined,
-    );
+    this.collectEntry('create', entityName, 'typeorm', duration, 1, this.entityData(event.entity));
   }
 
   private handleBeforeUpdate(event: EntityEventLike): void {
@@ -482,14 +477,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       return;
     }
 
-    this.collectEntry(
-      'update',
-      entityName,
-      'typeorm',
-      duration,
-      1,
-      this.config.captureData ? this.captureEntity(event.entity) : undefined,
-    );
+    this.collectEntry('update', entityName, 'typeorm', duration, 1, this.entityData(event.entity));
   }
 
   private handleBeforeRemove(event: EntityEventLike): void {
@@ -517,7 +505,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     source: 'typeorm' | 'prisma',
     duration: number,
     recordCount?: number,
-    data?: unknown,
+    content: EntityData = {},
     where?: unknown,
     error?: string,
   ): void {
@@ -527,7 +515,7 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
       source,
       duration,
       recordCount,
-      data,
+      ...content,
       where: this.captureWhere(where),
       error,
     };
@@ -555,9 +543,13 @@ export class ModelWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatch
     return actionMap[action] || 'find';
   }
 
-  /**
-   * Mask sensitive fields in entity data
-   */
+  /** The entity an insert, an update or a Prisma call produced, or the option that kept it out. */
+  private entityData(entity: unknown): EntityData {
+    return this.config.captureData
+      ? { data: this.captureEntity(entity) }
+      : notCaptured({ field: 'data', option: 'watchers.model.captureData', on: false });
+  }
+
   /**
    * An entity as it is recorded.
    *

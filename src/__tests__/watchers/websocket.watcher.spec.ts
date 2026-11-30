@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CallHandler, ExecutionContext, Injectable } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
 import { SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, of, throwError } from 'rxjs';
 import { CollectorService } from '../../core/collector.service';
 import { WebSocketWatcherConfig } from '../../nestlens.config';
 import { WebSocketEntry } from '../../types';
@@ -107,6 +107,40 @@ describe('WebSocketWatcher', () => {
     watcher.onModuleDestroy();
 
     expect(recorded(collect)).toMatchObject({ data: undefined, response: undefined });
+  });
+
+  it('says which option kept the data and the answer out', async () => {
+    const { watcher, collect } = make({ captureData: false, captureResponse: false });
+
+    await firstValueFrom(watcher.intercept(wsContext({}, { room: 1 }), answering('joined')));
+    watcher.onModuleDestroy();
+
+    expect(recorded(collect).notCaptured).toEqual([
+      { field: 'data', option: 'watchers.websocket.captureData' },
+      { field: 'response', option: 'watchers.websocket.captureResponse' },
+    ]);
+  });
+
+  it('lists nothing as not captured when both are on', async () => {
+    const { watcher, collect } = make(true);
+
+    await firstValueFrom(watcher.intercept(wsContext({}, { room: 1 }), answering('joined')));
+    watcher.onModuleDestroy();
+
+    expect(recorded(collect)).not.toHaveProperty('notCaptured');
+  });
+
+  it('does not list the answer of a handler that failed, which has none to keep', async () => {
+    const { watcher, collect } = make({ captureResponse: false });
+
+    await expect(
+      firstValueFrom(
+        watcher.intercept(wsContext({}, {}), { handle: () => throwError(() => new Error('x')) }),
+      ),
+    ).rejects.toThrow('x');
+    watcher.onModuleDestroy();
+
+    expect(recorded(collect)).not.toHaveProperty('notCaptured');
   });
 
   it('records nothing for an ignored event, and the handler still answers', async () => {

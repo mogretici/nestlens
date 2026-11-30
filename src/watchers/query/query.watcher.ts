@@ -43,6 +43,7 @@ import { createTermMatcher } from '../../core/term-matcher';
 import { cachedParameterColumns } from './parameter-columns';
 import { redactErrorValues } from './error-values';
 import { cachedRemoveSqlLiterals, SqlDialect } from './sql-literals';
+import { notCaptured } from '../not-captured';
 
 export interface QueryData {
   query: string;
@@ -906,6 +907,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       source: data.source,
       connection: data.connection,
       ...(data.success === false ? { error: errorSummary(data.error, data.source, redact) } : {}),
+      ...notCaptured({
+        field: 'parameters',
+        option: 'watchers.query.captureParameters',
+        on: this.recordsParameters,
+      }),
     };
 
     // The N+1 finding names the statement on the request's entry, so it is

@@ -1,4 +1,4 @@
-import { Entry, EntryType, TraceCorrelation } from '../types';
+import { Entry, EntryType, NotCaptured, TraceCorrelation } from '../types';
 
 /**
  * What a payload key NestLens defines holds, and so how a masking term treats it.
@@ -78,6 +78,14 @@ const TRACE_FIELDS = {
   traceSampled: 'owned',
 } as const satisfies ShapeOf<TraceCorrelation>;
 
+/**
+ * The fields a watcher's configuration kept out, each with the option that
+ * did. A list of NestLens's own records rather than a map keyed by field: a
+ * key named `session` or `body` would be masked by the terms meant for the
+ * application's own.
+ */
+const NOT_CAPTURED = { field: 'owned', option: 'owned' } as const satisfies ShapeOf<NotCaptured>;
+
 export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadOf<T>> } = {
   request: {
     ...TRACE_FIELDS,
@@ -109,6 +117,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     nPlusOne: { query: 'owned', count: 'owned', duration: 'owned' },
     // NestLens's own link: the id of the entry a replay was sent from.
     replayOf: 'owned',
+    notCaptured: NOT_CAPTURED,
   },
   query: {
     ...TRACE_FIELDS,
@@ -121,6 +130,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     connection: 'content',
     error: 'content',
     stack: 'owned',
+    notCaptured: NOT_CAPTURED,
   },
   exception: {
     ...TRACE_FIELDS,
@@ -206,6 +216,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     responseBody: 'content',
     duration: 'owned',
     error: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   redis: {
     ...TRACE_FIELDS,
@@ -227,6 +238,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     data: 'content',
     where: 'content',
     error: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   notification: {
     ...TRACE_FIELDS,
@@ -238,6 +250,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     status: 'owned',
     duration: 'owned',
     error: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   view: {
     ...TRACE_FIELDS,
@@ -250,6 +263,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     locals: 'content',
     cacheHit: 'owned',
     error: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   command: {
     ...TRACE_FIELDS,
@@ -262,6 +276,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     result: 'content',
     error: 'content',
     metadata: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   gate: {
     ...TRACE_FIELDS,
@@ -273,6 +288,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     reason: 'content',
     duration: 'owned',
     context: 'content',
+    notCaptured: NOT_CAPTURED,
   },
   batch: {
     ...TRACE_FIELDS,
@@ -347,6 +363,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
       startOffset: 'owned',
       duration: 'owned',
     },
+    notCaptured: NOT_CAPTURED,
   },
   message: {
     ...TRACE_FIELDS,
@@ -380,6 +397,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
       headers: 'headers',
       remoteAddress: 'content',
     },
+    notCaptured: NOT_CAPTURED,
   },
   websocket: {
     ...TRACE_FIELDS,
@@ -396,5 +414,6 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     status: 'owned',
     error: 'content',
     duration: 'owned',
+    notCaptured: NOT_CAPTURED,
   },
 };

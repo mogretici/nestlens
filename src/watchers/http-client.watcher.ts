@@ -14,6 +14,7 @@ import {
 import { HttpClientEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { decodeBody, readTextBody } from './http-client-body';
 import { ChannelCall, RedirectListener, subscribeToOutgoingCalls } from './http-client-channels';
@@ -620,6 +621,20 @@ export class HttpClientWatcher implements OnModuleInit, OnModuleDestroy, Reports
           : undefined,
       duration: call.duration,
       error: call.error,
+      ...notCaptured(
+        {
+          field: 'requestBody',
+          option: 'watchers.httpClient.captureRequestBody',
+          on: this.config.captureRequestBody !== false,
+        },
+        {
+          field: 'responseBody',
+          option: 'watchers.httpClient.captureResponseBody',
+          on: this.config.captureResponseBody !== false,
+          // A call that failed before an answer arrived has no body to keep.
+          applies: call.statusCode !== undefined,
+        },
+      ),
     };
 
     if (call.requestId === undefined) {

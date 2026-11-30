@@ -412,6 +412,7 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
           headers,
           user,
           fieldTraces,
+          ...adapter.notCapturedOfOperation(),
         };
 
         // Get custom tags if configured
