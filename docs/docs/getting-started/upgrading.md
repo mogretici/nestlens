@@ -49,6 +49,9 @@ sections below.
    The first start does not wait for anything new: a repair runs in the
    background afterwards and lets go of every id of an entry that is already
    gone.
+5. Under `preset: 'failures-only'`, an exception answered below 500 is no
+   longer kept. If you read them, write the preset's settings out with a filter
+   that keeps every exception.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -172,6 +175,32 @@ context and first line (`Error: <message>` for Nest's), a request its method,
 path and status, an operation its name, status and first error. A message adds
 at most 500 characters to a page. A request that answered fine but logged an
 error still pages once; a line logged outside any request pages as before.
+
+### `failures-only` keeps the exceptions a failures webhook pages for
+
+The preset kept every exception entry. It now keeps one by the rule a
+`'failures'` webhook pages by, shared in the code so the two cannot drift:
+when the request it ended was answered 5xx, when a GraphQL resolver's error
+stands for a 5xx, and always outside a request. You stop seeing, on the
+Exceptions page and in `/api/stats`, a `BadRequestException`, a failed
+validation, a resolver's `UnauthorizedException`, `ForbiddenException` or
+`NotFoundException`, and the exception of a handler your own catch-all
+answered below 500. That last request is still kept, with `failed: true` and
+the error's name and message.
+
+A filter of your own under the preset narrows what it keeps and cannot bring
+these back. To keep them, write the preset's settings out instead of naming it,
+with `exception` kept whatever its status — see
+[the production stance](../advanced/performance.md#the-production-stance-in-one-setting).
+
+### An exception's cause has its stack sanitised, and shown
+
+The stack of the exception an entry replaced — its `cause` — was stored whole
+whatever `security.stackTraceSanitization` said: with `full` the exception kept
+no trace and its cause its whole one, and with `partial` in production the
+cause kept every absolute path. It is now sanitised as the exception's own is,
+and the detail page shows it under **Cause Stack Trace**. Entries stored before
+0.21.1 keep what they stored; prune them if a trace there should not be read.
 
 ### A rate beside `failures-only` keeps what it picks
 

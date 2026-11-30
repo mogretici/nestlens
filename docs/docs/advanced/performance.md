@@ -439,8 +439,39 @@ that narrows those types to their failures, and turns off GraphQL response
 capture and resolver tracing. A request is a failure when it answered 5xx, or
 when its handler threw anything but an `HttpException` below 500 — whatever
 your own exception filter answered: a catch-all `@Catch()` that turns every
-error into a 422 is kept, with `failed: true`, and so is its exception. A
-deliberate 4xx is not kept. A pipe runs inside the handler the interceptors
+error into a 422 is kept, with `failed: true` and the error's name and message.
+A deliberate 4xx is not kept. An exception is kept by the rule a
+[failures webhook](../configuration/alerting.md#choosing-what-to-alert-on) pages
+by: when the request it ended was answered 5xx, when a GraphQL resolver's error
+stands for a 5xx, and always outside a request — so a `BadRequestException`, a
+resolver's `UnauthorizedException` and the exception of that 422 are not kept.
+Their request, or their operation, is kept when it failed, with the error.
+
+A filter of your own under the preset narrows what it keeps and cannot add to
+it, so to keep every exception, write the preset's settings out instead of
+naming it:
+
+```typescript
+NestLensModule.forRoot({
+  sampling: { rate: 0, always: ['exception', 'graphql', 'request', 'job', 'schedule'] },
+  filter: (entry) => {
+    switch (entry.type) {
+      case 'exception':
+        return true; // every exception, a 4xx's too
+      case 'graphql':
+        return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
+      case 'request':
+        return entry.payload.failed === true || (entry.payload.statusCode ?? 0) >= 500;
+      case 'job':
+      case 'schedule':
+        return entry.payload.status === 'failed';
+      default:
+        return true;
+    }
+  },
+  watchers: { graphql: { captureResponse: false, traceFieldResolvers: false } },
+})
+``` A pipe runs inside the handler the interceptors
 wrap, so what it throws is seen like the handler's. A guard or a middleware
 that throws does so before any interceptor runs, so NestLens's request watcher
 does not see it; with your filter ahead of NestLens's, that request is not

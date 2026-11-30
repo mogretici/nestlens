@@ -37,7 +37,8 @@ Four things are doing the work:
 - **`preset: 'failures-only'`** records nothing that went right. Everything
   else on this page is about protecting data NestLens holds; this is about not
   holding it. A `sampling.rate` beside it keeps that share of requests, whole,
-  as well as every failure.
+  as well as every failure. An exception answered below 500 — a bad request,
+  a refused session — is not a failure, and is not kept.
 - **`server`** binds the dashboard to an address you choose. On a VPN address
   or a container network it is not merely protected from the internet but
   absent from it — see [Network isolation](./network-isolation.md).

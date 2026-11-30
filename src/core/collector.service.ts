@@ -425,9 +425,16 @@ export class CollectorService implements OnModuleDestroy {
     const masked = this.dataMasker.maskPayload(entry.payload, shape) as Record<string, unknown>;
 
     // An exception's stack is part of its payload and is the one field the
-    // masker treats by shape rather than by name.
-    if (masked && typeof masked === 'object' && typeof masked.stack === 'string') {
-      masked.stack = this.dataMasker.sanitizeStackTrace(masked.stack);
+    // masker treats by shape rather than by name — and so is the stack of the
+    // exception it replaced, which `full` left whole.
+    if (masked && typeof masked === 'object') {
+      if (typeof masked.stack === 'string') {
+        masked.stack = this.dataMasker.sanitizeStackTrace(masked.stack);
+      }
+      const cause = masked.cause as { stack?: unknown } | null | undefined;
+      if (cause && typeof cause === 'object' && typeof cause.stack === 'string') {
+        masked.cause = { ...cause, stack: this.dataMasker.sanitizeStackTrace(cause.stack) };
+      }
     }
 
     return { ...entry, payload: masked } as E;

@@ -291,7 +291,9 @@ from. An interceptor of yours that maps errors — Nest's documentation turns
 them into a `BadGatewayException` with `catchError` — may sit outside the
 request watcher, which then sees the handler's error while the filter is handed
 the mapped one. The entry is the mapped one, the exception the client was
-answered with, and the original is its `cause`, shown under **Caused By**. An
+answered with, and the original is its `cause`, shown under **Caused By**,
+with its stack under **Cause Stack Trace** — sanitised by
+`security.stackTraceSanitization` as the exception's own is. An
 exception that carries a `cause` of its own records that instead:
 `new BadGatewayException('…', { cause: error })`. With no NestLens filter
 reached, the entry is what the request watcher saw.
@@ -311,6 +313,16 @@ answers as Nest does only when there is none. A catch-all of yours provided as
 `APP_FILTER` in your root module is registered before NestLens's, so Nest tries
 NestLens's first; before 0.21.0 it then answered with Nest's default, a 500,
 where your filter answers otherwise.
+
+A filter of yours provided as `APP_FILTER` with `scope: Scope.REQUEST` (or
+transient) is made per request, and Nest tries it before every global filter,
+NestLens's included. A catch-all of that kind answers every exception a
+handler throws, and NestLens records it through the request watcher, once,
+with the status your filter answered — measured on Express and Fastify. With
+the request watcher off nothing reaches NestLens's filter, and
+`GET …/api/watchers` says so. Nest does not apply such a filter outside a
+controller — a middleware's exception, an unknown route — and NestLens's
+filter answers those as Nest would.
 
 The same holds for a GraphQL resolver's exception and a microservice's: the
 filter Nest would have chosen answers — a `GqlExceptionFilter` of yours with the

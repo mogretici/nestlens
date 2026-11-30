@@ -3,7 +3,9 @@
  *
  * NestLens records one exception per request: the one the client was
  * answered with. When an interceptor mapped the handler's error to another,
- * the original is the entry's `cause`, and the detail page names it.
+ * the original is the entry's `cause`, and the detail page names it and shows
+ * its stack the way it shows the exception's — sanitised on the server by the
+ * same `security.stackTraceSanitization`.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -41,6 +43,47 @@ describe('the exception an entry replaced', () => {
 
     expect(screen.getByText('Caused By')).toBeInTheDocument();
     expect(screen.getByText('TypeError: the upstream answered garbage')).toBeInTheDocument();
+  });
+
+  it("shows the cause's stack as the exception's is shown", () => {
+    render(
+      <MemoryRouter>
+        <ExceptionDetailView
+          entry={entry({
+            name: 'BadGatewayException',
+            message: 'Bad Gateway',
+            stack: 'BadGatewayException: Bad Gateway\n    at ErrorsInterceptor.intercept (errors.interceptor.ts:12:40)',
+            cause: {
+              name: 'TypeError',
+              message: 'the upstream answered garbage',
+              stack:
+                'TypeError: the upstream answered garbage\n    at UpstreamController.fail (upstream.controller.ts:9:11)',
+            },
+          })}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Stack Trace' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Cause Stack Trace' })).toBeInTheDocument();
+    expect(screen.getByText('UpstreamController.fail')).toBeInTheDocument();
+    expect(screen.getByText('ErrorsInterceptor.intercept')).toBeInTheDocument();
+  });
+
+  it('shows no cause stack when the cause has none, as `full` sanitisation leaves it', () => {
+    render(
+      <MemoryRouter>
+        <ExceptionDetailView
+          entry={entry({
+            name: 'BadGatewayException',
+            message: 'Bad Gateway',
+            cause: { name: 'TypeError', message: 'the upstream answered garbage' },
+          })}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('heading', { name: 'Cause Stack Trace' })).toBeNull();
   });
 
   it('has no Caused By row when nothing was replaced', () => {

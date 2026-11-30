@@ -23,7 +23,8 @@ import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import { AddressInfo } from 'net';
 import request from 'supertest';
 import type { App } from 'supertest/types';
-import { NestLensModule } from 'nestlens';
+import { CollectorService, NestLensModule, STORAGE } from 'nestlens';
+import type { StorageInterface } from 'nestlens';
 
 const SENTINEL = 'alerting probe: sentinel';
 const SERVER_FAILURE = 'alerting probe: a resolver failed';
@@ -108,7 +109,9 @@ describe('a failures webhook, on an Apollo GraphQL API', () => {
   });
 
   /** Every page `query` caused, once a sentinel failure sent after it has arrived. */
-  const pagesFor = async (query: string): Promise<string[]> => {
+  const pagesFor = async (
+    query: string | { query: string }[],
+  ): Promise<string[]> => {
     const port = (stub.address() as AddressInfo).port;
 
     @Module({
@@ -131,6 +134,7 @@ describe('a failures webhook, on an Apollo GraphQL API', () => {
         GraphQLModule.forRoot<ApolloDriverConfig>({
           driver: ApolloDriver,
           autoSchemaFile: true,
+          allowBatchedHttpRequests: true,
         }),
       ],
       providers: [ProbeResolver],
@@ -142,7 +146,9 @@ describe('a failures webhook, on an Apollo GraphQL API', () => {
     });
     await app.listen(0, '127.0.0.1');
 
-    await request(app.getHttpServer()).post('/graphql').send({ query });
+    await request(app.getHttpServer())
+      .post('/graphql')
+      .send(typeof query === 'string' ? { query } : query);
     await request(app.getHttpServer())
       .post('/graphql')
       .send({ query: 'query Sentinel { sentinel }' });
@@ -164,6 +170,27 @@ describe('a failures webhook, on an Apollo GraphQL API', () => {
     expect(
       await pagesFor('query Both { serverFailure otherFailure }'),
     ).toHaveLength(1);
+  });
+
+  // A batch is one HTTP request: its operations share its id, and page once.
+  it('pages once for a batch two of whose operations fail', async () => {
+    const pages = await pagesFor([
+      { query: 'query First { serverFailure }' },
+      { query: 'query Second { otherFailure }' },
+    ]);
+
+    expect(pages).toHaveLength(1);
+    await app!.get(CollectorService, { strict: false }).flush();
+    const operations = await app!
+      .get<StorageInterface>(STORAGE)
+      .find({ type: 'graphql', limit: 100 });
+    const batched = operations.filter(({ payload }) =>
+      ['First', 'Second'].includes(
+        (payload as { operationName?: string }).operationName ?? '',
+      ),
+    );
+    expect(batched).toHaveLength(2);
+    expect(new Set(batched.map(({ requestId }) => requestId)).size).toBe(1);
   });
 
   it('pages for the failure and not the refusal when one operation carries both', async () => {

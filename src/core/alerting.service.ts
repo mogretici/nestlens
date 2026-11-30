@@ -9,6 +9,7 @@ import {
 } from '../nestlens.config';
 import { Entry, EntryType } from '../types';
 import { CollectorService } from './collector.service';
+import { exceptionIsFailure, operationIsFailure } from './failures';
 import { withoutRecording } from './unrecorded-calls';
 import { InternalLogger } from './internal-logger';
 
@@ -57,14 +58,9 @@ const announces = (events: AlertingEvents, entry: Entry): boolean => {
 const isFailure = (entry: Entry): boolean => {
   switch (entry.type) {
     case 'exception':
-      // What the HTTP request it ended was answered with, or what a GraphQL
-      // error stands for: an exception answered as the caller's mistake — a
-      // `BadRequestException`, a resolver's `UnauthorizedException`, a missing
-      // record the application's filter mapped to a 404 — is a 4xx like any
-      // other.
-      return (entry.payload.status ?? 500) >= 500;
+      return exceptionIsFailure(entry);
     case 'graphql':
-      return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
+      return operationIsFailure(entry);
     case 'request':
       return (entry.payload.statusCode ?? 0) >= 500;
     case 'job':
