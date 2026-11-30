@@ -18,7 +18,7 @@ import { FILTER_CATCH_EXCEPTIONS_KEY } from '../core/nest-metadata-keys';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { currentRequestId } from '../core/request-context';
-import { capturePayload } from './capture-payload';
+import { captureHttpBody, capturePayload } from './capture-payload';
 import { CaptureOption, notCaptured } from './not-captured';
 import { describeMessage } from './message-context';
 import { sentStatus } from './answered-status';
@@ -176,7 +176,7 @@ export class ExceptionWatcher
   private readonly contextFilters = new Map<string, ContextFilter>();
   private readonly originData: Record<ExceptionOrigin['type'], CaptureOption>;
   /** The request watcher's say over a request's body, which this records too. */
-  private readonly requestBody: CaptureOption & { maxBytes: number };
+  private readonly requestBody: CaptureOption & { maxBytes?: number };
 
   constructor(
     private readonly collector: CollectorService,
@@ -192,7 +192,7 @@ export class ExceptionWatcher
     this.requestBody = {
       option: 'watchers.request.captureBody',
       on: request.captureBody !== false,
-      maxBytes: request.maxBodySize ?? 64 * 1024,
+      maxBytes: request.maxBodySize,
     };
     // The data of a message or an event is the handler's watcher's to keep or
     // leave out, whichever path records its exception.
@@ -488,7 +488,7 @@ export class ExceptionWatcher
         method: request?.method,
         url: request?.originalUrl || request?.url,
         body: this.requestBody.on
-          ? capturePayload(request?.body, this.requestBody.maxBytes)
+          ? captureHttpBody(request?.body, this.requestBody.maxBytes)
           : undefined,
       },
       ...notCaptured({

@@ -23,7 +23,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from './watcher-status';
 import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
-import { capturePayload } from './capture-payload';
+import { captureHttpBody } from './capture-payload';
 import { CaptureOption, copyOf, notCaptured } from './not-captured';
 import { markStructure } from '../core/payload-structure';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
@@ -387,8 +387,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
   }
 
   private captureBody(body: unknown): unknown {
-    // 64KB default; 0 captures nothing.
-    return body ? capturePayload(body, this.config.maxBodySize ?? 64 * 1024) : undefined;
+    return captureHttpBody(body, this.config.maxBodySize);
   }
 
   /**

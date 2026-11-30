@@ -34,3 +34,18 @@ export const capturePayload = (value: unknown, maxBytes: number): unknown => {
     ? markStructure({ _truncated: true, _size: serialized.length }, OMITTED_VALUE)
     : value;
 };
+
+/** How much of a request's body or answer is kept by default: `maxBodySize`. */
+export const DEFAULT_MAX_BODY_SIZE = 64 * 1024;
+
+/**
+ * A request's body, or what its handler answered, as every entry that carries
+ * one records it: the request's own and the exception it ended in.
+ *
+ * Bounded by the request watcher's `maxBodySize`, and `false`, `0` and `''`
+ * kept, as they were sent: the request entry used to drop every falsy value,
+ * so a handler that answered `false` read as one that answered nothing, while
+ * the exception beside it kept the same body.
+ */
+export const captureHttpBody = (value: unknown, maxBodySize?: number): unknown =>
+  capturePayload(value, maxBodySize ?? DEFAULT_MAX_BODY_SIZE);

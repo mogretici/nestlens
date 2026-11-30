@@ -872,6 +872,25 @@ describe('ExceptionWatcher', () => {
         });
       });
 
+      it.each([
+        ['0', 0],
+        ['false', false],
+        ['an empty string', ''],
+      ])('records a body of %s as the request entry does', async (_name, body) => {
+        watcher.catch(new Error('boom'), createMockHost(createMockRequest({ body }), mockResponse));
+
+        expect(recorded().request).toHaveProperty('body', body);
+      });
+
+      it('records no body for null, as the request entry does', async () => {
+        watcher.catch(
+          new Error('boom'),
+          createMockHost(createMockRequest({ body: null }), mockResponse),
+        );
+
+        expect((recorded().request as Record<string, unknown>).body).toBeUndefined();
+      });
+
       it('lists nothing with the defaults', async () => {
         watcher.catch(new Error('boom'), createMockHost(createMockRequest(), mockResponse));
 

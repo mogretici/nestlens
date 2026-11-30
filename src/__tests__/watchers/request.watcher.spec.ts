@@ -1483,6 +1483,41 @@ describe('RequestWatcher', () => {
   });
 
   // ============================================================================
+  // Falsy bodies
+  // ============================================================================
+
+  describe('a body or an answer that is falsy', () => {
+    it.each([
+      ['false', false],
+      ['0', 0],
+      ['an empty string', ''],
+    ])('records an answer of %s as what was sent', async (_name, answer) => {
+      await watcher.intercept(createMockContext(), createMockHandler(answer)).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded).toHaveProperty('responseBody', answer);
+    });
+
+    it('records a body of 0 as what was sent', async () => {
+      const context = createMockContext({ request: { method: 'POST', body: 0 } });
+
+      await watcher.intercept(context, createMockHandler()).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded).toHaveProperty('body', 0);
+    });
+
+    it('records no body for null, which is what a request without one carries', async () => {
+      const context = createMockContext({ request: { method: 'GET', body: null } });
+
+      await watcher.intercept(context, createMockHandler()).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded.body).toBeUndefined();
+    });
+  });
+
+  // ============================================================================
   // What the capture options kept out
   // ============================================================================
 
