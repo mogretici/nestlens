@@ -245,6 +245,12 @@ describeMercurius('Mercurius, running', () => {
     expect(payload.variables).toBeUndefined();
   });
 
+  it('records the response when captureResponse is on', async () => {
+    const payload = await run('{ hello }', { captureResponse: true });
+
+    expect(payload.responseData).toEqual({ hello: 'hello world' });
+  });
+
   it('records that an operation failed', async () => {
     const payload = await run('{ boom }');
 

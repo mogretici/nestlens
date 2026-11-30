@@ -14,7 +14,7 @@ import {
   extractOperationType,
   extractOperationName,
 } from '../utils/query-parser';
-import { sanitizeVariables } from '../utils/variable-sanitizer';
+import { sanitizeResponse, sanitizeVariables } from '../utils/variable-sanitizer';
 import { N1Detector } from '../utils/n1-detector';
 
 /** What Mercurius hands a resolver hook, of which three parts matter here. */
@@ -352,6 +352,19 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
         // Truncate query
         const truncatedQuery = truncateQuery(tracking.query, adapter.config.maxQuerySize);
 
+        // Sanitized and bounded as the Apollo adapter's. `captureResponse` was
+        // never read here, so a Mercurius application that turned it on
+        // recorded no response at all.
+        const responseData =
+          adapter.config.captureResponse && execution.data
+            ? sanitizeResponse(
+                execution.data,
+                adapter.config.sensitiveVariables,
+                adapter.config.maxResponseSize,
+                adapter.config.maskReplacement,
+              )
+            : undefined;
+
         // Get field traces
         const fieldTraces = tracking.fieldTracer?.isActive()
           ? tracking.fieldTracer.getTraces()
@@ -390,6 +403,7 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
                 extensions: e.extensions,
               }))
             : undefined,
+          responseData,
           resolverCount: tracking.resolverCount,
           depthReached: depthResult.maxDepth,
           potentialN1: n1Warnings.length > 0 ? n1Warnings : undefined,
