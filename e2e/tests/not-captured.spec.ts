@@ -44,6 +44,14 @@ test('an operation whose response was not captured says which option to turn on'
   }).toPass({ timeout: 15_000 });
   expect(recorded!.payload.responseData).toBeUndefined();
 
+  // Apollo answers /graphql outside Nest's controllers, so the request watcher
+  // records no entry of the POST — the GraphQL page's claim for
+  // `captureVariables: false`, measured where Apollo runs.
+  const requests = await request.get(`${API}/entries/cursor`, {
+    params: { type: 'request', paths: '/graphql', limit: 10 },
+  });
+  expect(((await requests.json()) as { data: unknown[] }).data).toEqual([]);
+
   await page.goto(`/graphql/${recorded!.id}`);
   const response = page.locator('#tabpanel-response');
   await expect(response).toContainText(
