@@ -340,7 +340,7 @@ NestLensModule.forRoot({
   watchers: {
     query: {
       enabled: true,
-      slowThreshold: 500,     // Higher threshold = fewer entries
+      slowThreshold: 500,     // marks queries slower than this; every query is still recorded
       ignorePatterns: [
         /^SELECT.*FROM sqlite_/,  // Ignore system tables
         /^PRAGMA/,                 // Ignore pragmas
@@ -366,7 +366,7 @@ NestLensModule.forRoot({
         '/health',
         '/metrics',
         '/favicon.ico',
-        '/static/*',
+        '/static/',                // a prefix: no wildcards
       ],
     },
   },
@@ -440,16 +440,21 @@ capture and resolver tracing. A request is a failure when it answered 5xx, or
 when its handler threw anything but an `HttpException` below 500 — whatever
 your own exception filter answered: a catch-all `@Catch()` that turns every
 error into a 422 is kept, with `failed: true` and the error's name and message.
-A deliberate 4xx is not kept. An exception is kept by the rule a
+A deliberate 4xx is not kept. A pipe runs inside the handler the interceptors
+wrap, so what it throws is seen like the handler's. A guard or a middleware
+that throws does so before any interceptor runs, so NestLens's request watcher
+does not see it; with your filter ahead of NestLens's, that request is not
+recorded. An exception is kept by the rule a
 [failures webhook](../configuration/alerting.md#choosing-what-to-alert-on) pages
 by: when the request it ended was answered 5xx, when a GraphQL resolver's error
 stands for a 5xx, and always outside a request — so a `BadRequestException`, a
 resolver's `UnauthorizedException` and the exception of that 422 are not kept.
 Their request, or their operation, is kept when it failed, with the error.
 
-A filter of your own under the preset narrows what it keeps and cannot add to
-it, so to keep every exception, write the preset's settings out instead of
-naming it:
+Anything you write beside the preset wins, except `filter`, which composes: a
+filter of your own is asked only about what the preset keeps, may answer with a
+promise, and narrows what is kept without adding to it. To keep every
+exception, write the preset's settings out instead of naming it:
 
 ```typescript
 NestLensModule.forRoot({
@@ -471,13 +476,7 @@ NestLensModule.forRoot({
   },
   watchers: { graphql: { captureResponse: false, traceFieldResolvers: false } },
 })
-``` A pipe runs inside the handler the interceptors
-wrap, so what it throws is seen like the handler's. A guard or a middleware
-that throws does so before any interceptor runs, so NestLens's request watcher
-does not see it; with your filter ahead of NestLens's, that request is not
-recorded. Anything you write beside it wins — except
-`filter`, which composes: under a preset, a filter of your own means "the
-failures, and this too", and may answer with a promise.
+```
 
 A rate of your own keeps what it picks, as it does without the preset, and the
 failures are kept on top of it:

@@ -52,7 +52,7 @@ NestLensModule.forRoot({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `enabled` | boolean | `true` | Enable/disable request tracking |
-| `ignorePaths` | string[] | `[]` | Paths to exclude from tracking |
+| `ignorePaths` | string[] | `[]` | Paths to exclude from tracking: a request is left out when its path starts with one. A plain prefix, so `'/auth/'` covers `/auth/login` and `'/auth/*'` matches nothing |
 | `maxBodySize` | number | `64 * 1024` | Maximum body size to capture (bytes) |
 | `captureHeaders` | boolean | `true` | Capture request headers |
 | `captureBody` | boolean | `true` | Capture request body |

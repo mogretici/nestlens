@@ -294,9 +294,12 @@ NestLensModule.forRoot({
       return false;
     }
 
-    // Mask passwords in request bodies
-    if (entry.type === 'request' && entry.payload.body?.password) {
-      entry.payload.body.password = '***MASKED***';
+    // Mask a field of your own in request bodies (`password` is masked by default)
+    if (entry.type === 'request') {
+      const { body } = entry.payload;
+      if (body && typeof body === 'object' && 'internalRef' in body) {
+        entry.payload.body = { ...body, internalRef: '***MASKED***' };
+      }
     }
 
     return true;
@@ -453,9 +456,10 @@ fix. The page of a `waiting` watcher in the dashboard says the same. See
 
 1. **Check environment**:
    ```typescript
-   allowedEnvironments: ['development', 'local', 'test']
+   authorization: { allowedEnvironments: ['development', 'local', 'test'] }
    ```
-   Make sure `NODE_ENV` matches
+   Make sure `NODE_ENV` — or the variable `authorization.environmentVariable`
+   names — matches
 
 2. **Check IP whitelist** (inside `authorization`):
    ```typescript
@@ -488,11 +492,12 @@ fix. The page of a `waiting` watcher in the dashboard says the same. See
    }
    ```
 
-2. **Increase slow query threshold**:
+2. **Leave out queries you do not need** (`slowThreshold` only marks a query
+   slow; every query is recorded whatever it is):
    ```typescript
    watchers: {
      query: {
-       slowThreshold: 1000, // 1 second
+       ignorePatterns: [/^PRAGMA/, /^SELECT 1$/],
      },
    }
    ```
@@ -679,7 +684,14 @@ GET /nestlens/__nestlens__/api/tags
 
 # Which watchers are recording, and why the others are not
 GET /nestlens/__nestlens__/api/watchers
+
+# Every other API endpoint, with its method, path and parameters
+GET /nestlens/__nestlens__/api/tools
 ```
+
+`api/tools` is read from the controllers themselves, so it lists every API
+endpoint the installed version has but itself — the list the
+[MCP server](/docs/integrations/mcp) offers an agent.
 
 There is also a Server-Sent Events endpoint that pushes entries as they are
 collected — this is what powers the dashboard's [live tail](/docs/dashboard/live-tail):

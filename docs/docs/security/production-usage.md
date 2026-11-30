@@ -20,14 +20,14 @@ masking and stack-trace sanitisation exist for one deployment: production.
 NestLensModule.forRoot({
   preset: 'failures-only',
   // A socket of its own on a private interface, not a path on your public one.
-  server: { host: process.env.NESTLENS_HOST, port: 3001 },
+  server: { host: process.env.NESTLENS_HOST!, port: 3001 },
   storage: {
     driver: 'redis',
     redis: { url: process.env.REDIS_URL, db: 1 },
   },
   alerting: {
     enabled: true,
-    webhooks: [{ url: process.env.ALERT_WEBHOOK, type: 'slack', events: 'failures' }],
+    webhooks: [{ url: process.env.ALERT_WEBHOOK!, type: 'slack', events: 'failures' }],
   },
 })
 ```
@@ -145,12 +145,12 @@ NestLensModule.forRoot({
       ignorePaths: [
         '/health',
         '/metrics',
-        '/auth/*',
+        '/auth/',                    // a prefix: '/auth/login' and the rest
       ],
     },
     query: {
       enabled: true,
-      slowThreshold: 1000,          // Only very slow queries
+      slowThreshold: 1000,          // marks queries slower than this; every query is still recorded
       ignorePatterns: [
         /SELECT.*FROM.*system/,
       ],
