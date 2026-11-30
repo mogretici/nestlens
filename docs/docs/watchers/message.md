@@ -115,6 +115,15 @@ NestLensModule.forRoot({
 | `maxPayloadSize` | number | `65536` | Bytes of data and of response kept, each; a larger value is recorded as its size. `0` keeps none |
 | `ignorePatterns` | string[] | `[]` | Patterns not to record, written as the entry writes them |
 
+### When an option is off
+
+`captureData: false` and `captureResponse: false` leave `data` and `response`
+out, and the entry lists each under `payload.notCaptured` with the option, such
+as `{ field: 'response', option: 'watchers.message.captureResponse' }`. An
+`@EventPattern` handler answers nothing and a failed handler answered with its
+error, so neither lists a response. The dashboard's *Data* and *Response* tabs
+say *Not captured — captureResponse is off for the Message watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -147,6 +156,7 @@ interface MessageEntry {
       headers?: Record<string, string>;
       remoteAddress?: string;
     };
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

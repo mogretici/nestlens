@@ -37,6 +37,14 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `false` | Enable/disable notification tracking |
 | `captureMessage` | boolean | `false` | Capture message content |
 
+### When an option is off
+
+`captureMessage` is off by default, and every entry then lists the message it
+left out under `payload.notCaptured`:
+`{ field: 'message', option: 'watchers.notification.captureMessage' }`. The
+dashboard's *Message* row says *Not captured — captureMessage is off for the
+Notification watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -51,6 +59,7 @@ interface NotificationEntry {
     status: 'sent' | 'failed';
     duration: number;              // Send time (ms)
     error?: string;                // Error message
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

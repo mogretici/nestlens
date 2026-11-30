@@ -133,6 +133,23 @@ than trusting figures from someone else's.
 | `maxTrackedMessages` | number | `100` | Maximum messages to track per subscription |
 | `trackConnectionEvents` | boolean | `true` | Track connection/disconnection events |
 
+### When an option is off
+
+An option that keeps part of an operation out says so on its entry:
+`payload.notCaptured` lists each field it left out with the option that did,
+such as `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
+`captureVariables` covers `variables`, `captureHeaders` `headers`,
+`captureResponse` `responseData` and, on a subscription's messages,
+`subscriptions.captureMessageData` `responseData`.
+
+The dashboard shows *Not captured — captureResponse is off for the GraphQL
+watcher* in that field's tab, with the option to turn on, instead of an empty
+viewer. `captureResponse` is off by default, and the `failures-only` preset
+turns it off, so that is what most operations show. A response that was
+recorded is shown as it was, `{}` included. A field absent for any other reason
+— a failed operation has no data, and an entry recorded by an earlier version
+lists nothing — reads *Not recorded*.
+
 ## Payload Structure
 
 ```typescript
@@ -183,6 +200,9 @@ interface GraphQLEntry {
 
     // Field traces (opt-in)
     fieldTraces?: GraphQLFieldTrace[];
+
+    // Left out by configuration
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

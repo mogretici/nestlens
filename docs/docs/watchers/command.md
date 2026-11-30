@@ -63,6 +63,16 @@ NestLensModule.forRoot({
 | `captureResult` | boolean | `capturePayload` | Capture what a command or query returned; unset, it follows `capturePayload` |
 | `maxPayloadSize` | number | `64 * 1024` | Max payload size (bytes). `0` records the size only, never the content or the metadata |
 
+### When an option is off
+
+`capturePayload: false` leaves `payload` out, and the metadata read from it
+with it; `captureResult` — which follows `capturePayload` unless set — leaves
+out `result` of a command or query that completed. The entry lists each under
+`payload.notCaptured` with the option, such as
+`{ field: 'result', option: 'watchers.command.captureResult' }`, and the
+dashboard shows a *Payload* or *Result* tab saying *Not captured — captureResult
+is off for the Command watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -78,6 +88,7 @@ interface CommandEntry {
     result?: unknown;           // What the handler returned
     error?: string;             // Error message
     metadata?: Record<string, unknown>; // Read from the payload; absent when it is not captured
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

@@ -29,6 +29,23 @@ removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
 
+## 0.21.1 → 0.21.2
+
+Nothing to edit. Three things read differently:
+
+1. **`watchers.request.captureHeaders: false` now keeps the headers out.** It
+   was documented and ignored: every request's headers were recorded whatever
+   it said. A request recorded with it off has no `headers`.
+2. **`watchers.graphql.captureResponse: true` now records the response on
+   Mercurius.** Only the Apollo integration read it.
+3. **An entry says which option kept a field out.** `payload.notCaptured`
+   lists each field a capture option left out, with the option:
+   `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
+   The dashboard shows *Not captured — captureResponse is off for the GraphQL
+   watcher* where it used to show an empty `{}`, and *Not recorded* for a field
+   an entry lacks for any other reason, entries from earlier versions included.
+   Each watcher's page says which options it covers.
+
 ## 0.21.0 → 0.21.1
 
 Check these, in this order:

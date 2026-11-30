@@ -76,6 +76,23 @@ isolation, which is why the option exists. See
 [Performance](/docs/advanced/performance#request-watcher-memory).
 :::
 
+### When an option is off
+
+`captureHeaders`, `captureBody`, `captureResponse`, `captureResponseHeaders`,
+`captureUser` and `captureSession` each leave their field out of the entry —
+`headers`, `body`, `responseBody`, `responseHeaders`, `user` and `session` — and
+the entry lists it under `payload.notCaptured` with the option, such as
+`{ field: 'body', option: 'watchers.request.captureBody' }`. A failed request's
+`responseBody` is its error, recorded whatever `captureResponse` says, so it is
+not listed there.
+
+The dashboard shows *Not captured — captureBody is off for the Request watcher*
+in the field's tab, and request replay starts that field empty and says why. A
+field absent for any other reason — a GET has no body, and an entry recorded by
+an earlier version lists nothing — reads *Not recorded*. `captureMemory` and
+`captureControllerInfo` record measurements rather than content and are not
+listed.
+
 ## Payload Structure
 
 ```typescript
@@ -87,7 +104,7 @@ interface RequestEntry {
     path: string;                 // Path only
     query: Record<string, unknown>;   // Query parameters
     params: Record<string, unknown>;  // Route parameters
-    headers: Record<string, string>;
+    headers?: Record<string, string>; // Absent with captureHeaders: false
     body?: unknown;               // Request body
     ip?: string;                  // Client IP
     userAgent?: string;           // User agent
@@ -107,6 +124,7 @@ interface RequestEntry {
     session?: Record<string, unknown>;
     tags?: string[];              // Custom tags
     replayOf?: number;            // Entry it replays, when sent by request replay
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```
