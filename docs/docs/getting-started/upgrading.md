@@ -31,35 +31,31 @@ sections below.
 
 ## 0.21.0 → 0.21.1
 
+Check these, in this order:
+
 1. **Query parameters are no longer recorded outside `development`, `local`
    and `test`.** If you read them on staging or production, set
    `watchers.query.captureParameters: true` there. An unset `NODE_ENV` (or
    whichever variable `authorization.environmentVariable` names) counts as
    `development` and records them: set `NODE_ENV=production` or
-   `captureParameters: false` on a deployment that leaves it unset.
+   `captureParameters: false` on a deployment that leaves it unset. Query plans
+   in an environment you opened them to with `explain.allowedEnvironments`
+   need `captureParameters: true` there as well to be planned with values.
 2. Where they are recorded, a parameter bound to a column a masking term covers
-   reads `***REDACTED***`, and so does every parameter no column is read beside
-   in a statement that mentions such a name. A query plan of a statement with
-   such a value is refused on MySQL, MariaDB and SQLite, as for any masked
-   parameter.
-3. A command entry has no `metadata` with `capturePayload: false` or
-   `maxPayloadSize: 0`, and no `result` with `capturePayload: false` unless
-   `captureResult: true` is set.
-4. On Redis, check the eviction policy NestLens now warns about at startup.
-   The first start does not wait for anything new: a repair runs in the
-   background afterwards and lets go of every id of an entry that is already
-   gone.
-5. Under `preset: 'failures-only'`, an exception answered below 500 is no
-   longer kept. If you read them, write the preset's settings out with a filter
-   that keeps every exception.
-6. A field named `cookie` — or `sessionCookie`, `cookie_value` — reads
-   `***REDACTED***` in bodies, query strings, variables and payloads, not only
-   in headers.
-7. Where query parameters are not recorded, a statement's inlined literals
+   reads `***REDACTED***`; so does every parameter no column is read beside in
+   a statement that mentions such a name, and every parameter of a statement
+   whose table — the name after `FROM`, `JOIN`, `INTO` or `UPDATE` — a term
+   covers (`password_resets`, `api_keys`, `user_secrets`). A query plan of a
+   statement with such a value is refused on MySQL, MariaDB and SQLite, as for
+   any masked parameter.
+3. Where query parameters are not recorded, a statement's inlined literals
    read `?` and every comment `/* ? */` (the entry says `literalsRemoved: true`,
-   and a plan of it is refused), and a failed query's error keeps no value it
-   quotes — in the query's entry and in every other entry the same error
-   reaches: the exception and its cause, the failed request's
+   the dashboard says *Values removed*, and a plan of it is refused), and a
+   failed query's error loses the value it quotes in the
+   [formats listed](../watchers/query.md#where-parameters-are-not-recorded) —
+   MySQL's and MariaDB's, Postgres's, SQL Server's duplicate key and MongoDB's
+   `E11000 … dup key: { … }` — in the query's entry and in every other entry the
+   same error reaches: the exception and its cause, the failed request's
    `responseBody.error`, the line Nest's ExceptionsHandler logs (whose `sql:`
    field reads with `?`), a GraphQL operation's errors, a job's or schedule's
    `error`. A Prisma error there keeps its header and the line that says what
@@ -67,17 +63,41 @@ sections below.
    all. A search or alert matching the value in those finds it only in older
    entries. On SQLite drivers other than better-sqlite3, a double-quoted name
    reads `?` too.
+4. **Production is read from `authorization.environmentVariable` by
+   `stackTraceSanitization: 'partial'` and by NestLens's own API**, as it
+   already was by the dashboard's gate, query plans and replay. If you set that
+   option to a variable other than `NODE_ENV`, stacks are trimmed where it reads
+   `production`, whatever `NODE_ENV` says.
+5. A command entry has no `metadata` with `capturePayload: false` or
+   `maxPayloadSize: 0`, and no `result` with `capturePayload: false` unless
+   `captureResult: true` is set.
+6. On Redis, check the eviction policy NestLens now warns about at startup.
+   The first start does not wait for anything new: a repair runs in the
+   background afterwards and lets go of every id of an entry that is already
+   gone.
+7. Under `preset: 'failures-only'`, an exception answered below 500 is no
+   longer kept. If you read them, write the preset's settings out with a filter
+   that keeps every exception. A `sampling.rate` of your own beside the preset
+   now keeps the requests it picks, whole, so expect more entries than on
+   0.21.0.
+8. A `'failures'` webhook pages once for a failed request, whichever of its
+   entries arrives first, and not for an exception answered below 500 — an
+   HTTP 4xx or a resolver's `UnauthorizedException`. A list of types, such as
+   `events: ['exception']`, pages as before.
+9. A field named `cookie` — or `sessionCookie`, `cookie_value` — reads
+   `***REDACTED***` in bodies, query strings, variables and payloads, not only
+   in headers.
 
-### Query parameters are recorded only where plans may be asked for
+### Query parameters are recorded only in development, local and test, by default
 
 The values a statement ran with — an email in a lookup, a password hash in an
 `INSERT` — were stored as they were sent, in every environment, and no masking
 term could reach them because parameters have no names. They are now recorded
 by default only in `development`, `local` and `test`, read from
-`authorization.environmentVariable` as query plans are; the statement itself is
-recorded everywhere, with its placeholders. A MongoDB command's document,
-which holds its values, follows the same setting. This is the default of
-OpenTelemetry's database conventions, where parameter values are opt-in.
+`authorization.environmentVariable`; the statement itself is recorded
+everywhere, with its placeholders. A MongoDB command's document, which holds
+its values, follows the same setting. This is the default of OpenTelemetry's
+database conventions, where parameter values are opt-in.
 
 ```typescript
 NestLensModule.forRoot({
@@ -87,15 +107,63 @@ NestLensModule.forRoot({
 });
 ```
 
+The default list is the one query plans start from, but the two settings are
+apart: `explain.allowedEnvironments: ['production']` opens plans in production
+and leaves parameters out there. Without them, a plan of a statement with
+placeholders on MySQL, MariaDB or SQLite is refused with `missing-parameters`,
+Postgres 12 and later plan it generically, and a statement whose literals were
+removed is refused with `literals-removed`.
+
 Where they are recorded, a value bound to a column that a body or query masking
 term covers is masked: with the built-in terms a `password` or `token` column,
 and whatever `security.dataMasking.sensitiveParams` adds. A value no column is
 read beside — `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1`
 — is masked whenever the statement mentions such a name, as is every value of a
-statement NestLens cannot read that does. Without parameters, a
-plan of a statement with placeholders on MySQL, MariaDB or SQLite is refused
-with `missing-parameters`; Postgres 12 and later plan it generically. See
-[Query Watcher: parameters](../watchers/query.md#parameters).
+statement NestLens cannot read that does. A secret kept under a harmless column
+name in a sensitive table is masked too: every value of a statement whose table
+a term covers — `"password_resets"."code" = $1`, `INSERT INTO "user_secrets"
+("kind", "value")` — whatever its column is called. See
+[Query Watcher: parameters](../watchers/query.md#parameters) and
+[Data Masking: query parameters](../security/data-masking.md#query-parameters).
+
+### No value in a query's statement or error where parameters are left out
+
+Turning parameters off left two ways for a value in: a literal written into
+the SQL (a raw query, an ORM's inlined `LIMIT`), and the value a failure
+quotes (`Duplicate entry 'ada@example.com' for key …`). Where parameters are
+not recorded, the statement's literals and the contents of its comments are
+now replaced with `?`, as OpenTelemetry sanitises `db.query.text`, read in the
+connection's dialect, and the error line keeps the key and column names and
+loses the values. A statement TypeORM or Prisma parameterised is unchanged
+but for inlined numbers. Development keeps both as
+they ran. A query's page on the dashboard says *Values removed — parameters
+are not recorded in this environment* when its literals were replaced, and
+turns **Explain** off with the reason. See
+[Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).
+
+### Production is read from one variable everywhere
+
+`stackTraceSanitization: 'partial'` decided production from `NODE_ENV` alone,
+and so did NestLens's own API, which answers a failure of its own with the
+error's message and stack outside production. The dashboard's gate, query
+parameters, query plans and request replay read the variable
+`authorization.environmentVariable` names. Both now read it too.
+
+On a deployment that sets `environmentVariable: 'APP_ENV'`, with
+`APP_ENV=production` and `NODE_ENV` left at its build's value, every stored
+stack kept its absolute paths, and a 500 from NestLens's API sent its stack to
+whoever the dashboard let in; both are now treated as production. One with
+`NODE_ENV=production` and `APP_ENV=staging` now keeps its stacks whole. See
+[Stack Traces](../security/data-masking.md#stack-traces).
+
+### An exception's cause has its stack sanitised, and shown
+
+The stack of the exception an entry replaced — its `cause` — was stored whole
+whatever `security.stackTraceSanitization` said: with `full` the exception kept
+no trace and its cause its whole one, and with `partial` in production the
+cause kept every absolute path. It is now sanitised as the exception's own is,
+and the detail page shows it under **Cause Stack Trace**. Entries stored before
+0.21.1 keep what they stored; prune them if a trace there should not be read.
 
 ### A command's metadata follows its payload
 
@@ -132,32 +200,20 @@ deleting the ones whose hash is gone, then sweeps the request, family and tag
 sets a SCAN page at a time. Measured on loopback with 100,000 entries (166,745
 keys, a third evicted): `initialize()` 3 ms — it was 15.4 s with the repair
 inside it — and the repair 7 to 10 s after it; with a tenth evicted (213,411
-keys) 4.7 s. A managed Redis farther away takes longer. Until it finishes, counts still include the evicted entries; lists and
-pages already skip them. Its progress is kept in `{prefix}repair`, so a restart
+keys) 4.7 s. A managed Redis farther away takes longer. Until it finishes,
+counts still include the evicted entries; lists and pages already skip them. Its progress is kept in `{prefix}repair`, so a restart
 carries on where the last one stopped, and it stops between steps when the
 application closes or the store is cleared. Once done, it never runs again
 for that store.
 
 `entries:refs` costs about 140 to 240 bytes per entry — measured 194 and 238
-bytes with a request, a family and two tags — and more with more tags. Allow for it when
-sizing `maxEntries` against `maxmemory`.
+bytes with a request, a family and two tags — and more with more tags. Allow
+for it when sizing `maxEntries` against `maxmemory`.
+
 If you see the warning, give NestLens an instance with `noeviction` or a
 `volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
 database number of its own does not help, as memory is the instance's. See
 [Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
-
-### No value in a query's statement or error where parameters are left out
-
-Turning parameters off left two ways for a value in: a literal written into
-the SQL (a raw query, an ORM's inlined `LIMIT`), and the value a failure
-quotes (`Duplicate entry 'ada@example.com' for key …`). Where parameters are
-not recorded, the statement's literals and the contents of its comments are
-now replaced with `?`, as OpenTelemetry sanitises `db.query.text`, read in the
-connection's dialect, and the error line keeps the key and column names and
-loses the values. A statement TypeORM or Prisma
-parameterised is unchanged but for inlined numbers. Development keeps both as
-they ran. See
-[Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).
 
 ### `cookie` is a body and query term
 
@@ -229,23 +285,6 @@ these back. To keep them, write the preset's settings out instead of naming it,
 with `exception` kept whatever its status — see
 [the production stance](../advanced/performance.md#the-production-stance-in-one-setting).
 
-### An exception's cause has its stack sanitised, and shown
-
-The stack of the exception an entry replaced — its `cause` — was stored whole
-whatever `security.stackTraceSanitization` said: with `full` the exception kept
-no trace and its cause its whole one, and with `partial` in production the
-cause kept every absolute path. It is now sanitised as the exception's own is,
-and the detail page shows it under **Cause Stack Trace**. Entries stored before
-0.21.1 keep what they stored; prune them if a trace there should not be read.
-
-`partial` also reads production where the rest of NestLens does: from the
-variable `authorization.environmentVariable` names — and so does NestLens's own
-API, which answers a failure of its own with the message and stack only outside
-production; with `APP_ENV=production` and `NODE_ENV` unset it sent both. It read `NODE_ENV` alone,
-so a deployment that sets `APP_ENV=production` and leaves `NODE_ENV` at its
-build's value kept every absolute path in every stack; one with
-`NODE_ENV=production` and `APP_ENV=staging` now keeps them.
-
 ### A rate beside `failures-only` keeps what it picks
 
 `preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures
@@ -256,12 +295,31 @@ the preset records what it did. A `filter` of your own under the preset is now
 awaited when it answers with a promise; compared with `false` unawaited, a
 promise kept every entry.
 
+An entry no request owns — a job, a schedule — of a type `sampling.always` does
+not name was asked the rate twice, once by the sampler and once by the preset's
+filter, and kept at its square: with `rate: 0.05` and `always: ['exception']`,
+one completed job in four hundred. It is asked once, and kept at the rate.
+
 ### A request whose caller left is recorded when it fails
 
 A request whose caller gave up before its handler threw was held about five
 seconds before it was recorded: the connection had closed before the watcher
 began waiting for the answer. It is recorded at once, with the status the
 exception carries, or 500.
+
+### Fixed
+
+- The exception watcher's status counts an application's request-scoped
+  `APP_FILTER` as tried ahead of NestLens's filter, as Nest tries it; with
+  such a catch-all it reported *Installed as a global exception filter* with
+  nothing ahead, and `recording` with the request watcher off, while nothing
+  reached it.
+- A tag holding a line break is stored whole in a Redis entry's reference, so
+  its index lets go of the entry when it is evicted.
+- A second `initialize()` of a Redis storage waits for the first instead of
+  opening a second connection that kept the process from exiting, and
+  `clear()` stops the background repair before deleting, so a cleared store
+  is empty.
 
 ## 0.20.3 → 0.21.0
 
@@ -354,11 +412,16 @@ plans two at a time (a third gets `429`).
 
 On in `development`, `local` and `test`, and gated like request replay
 everywhere else: in `production` or `staging` it answers `403` until the
-environment is listed. `false` switches it off everywhere:
+environment is listed. `false` switches it off everywhere. From 0.21.1 a plan
+with values also needs `captureParameters` there, which does not follow
+`explain.allowedEnvironments`
+([Query plans](../watchers/query.md#query-plans-explain)):
 
 ```typescript
 NestLensModule.forRoot({
-  watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+  watchers: {
+    query: { explain: { allowedEnvironments: ['production'] }, captureParameters: true },
+  },
 })
 ```
 
