@@ -140,6 +140,19 @@ describe('the hostname of a request recorded without its headers', () => {
     expect(hostnameRow()).toHaveTextContent(/shop\.example:8080/i);
   });
 
+  it('is read from the Host header when the recorded hostname is the mask', () => {
+    draw(request({ hostname: '***REDACTED***', headers: { host: 'shop.example' } }));
+
+    expect(hostnameRow()).toHaveTextContent(/shop\.example/i);
+    expect(hostnameRow()).not.toHaveTextContent('REDACTED');
+  });
+
+  it('shows the mask when both were masked', () => {
+    draw(request({ hostname: '***REDACTED***', headers: { host: '***REDACTED***' } }));
+
+    expect(hostnameRow()).toHaveTextContent(/REDACTED/i);
+  });
+
   it('is read from the Host header of an entry recorded before', () => {
     draw(request({ headers: { host: 'legacy.example' } }));
 

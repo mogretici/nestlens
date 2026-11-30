@@ -38,18 +38,24 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
+/** A host, with an optional port: what a Host header holds, and a mask does not. */
+const HOST = /^[A-Za-z0-9.-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/;
+
 function extractHostname(
   url: string,
   hostname: string | undefined,
   headers: Record<string, string> | undefined,
 ): string {
-  // Recorded whatever `captureHeaders` says; older entries have only the header.
-  if (hostname) return hostname;
-  // Try to get from headers first (case-insensitive lookup)
-  if (headers) {
-    const hostKey = Object.keys(headers).find(k => k.toLowerCase() === 'host');
-    if (hostKey && headers[hostKey]) return headers[hostKey];
-  }
+  // The recorded hostname, kept whatever `captureHeaders` says, then the Host
+  // header, which older entries have alone. A term can mask one and not the
+  // other, so the first that is a host wins, as it does for replay; if
+  // neither is, the mask is shown rather than nothing.
+  const hostKey = headers && Object.keys(headers).find(k => k.toLowerCase() === 'host');
+  const candidates = [hostname, hostKey ? headers[hostKey] : undefined].filter(
+    (candidate): candidate is string => Boolean(candidate),
+  );
+  const found = candidates.find((candidate) => HOST.test(candidate)) ?? candidates[0];
+  if (found) return found;
   // Try to parse from URL
   try {
     const urlObj = new URL(url);
