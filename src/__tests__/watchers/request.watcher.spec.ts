@@ -14,6 +14,8 @@ import { RequestWatcher, REQUEST_ID_HEADER } from '../../watchers/request.watche
 import { CollectorService } from '../../core/collector.service';
 import { DataMaskerService } from '../../core/data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
+import { MemoryStorage } from '../../core/storage/memory.storage';
+import { RequestEntry } from '../../types';
 import { NESTLENS_CONFIG } from '../../nestlens.config';
 
 // Mock HttpAdapterHost whose adapter delegates to the response mock, mirroring
@@ -1561,6 +1563,35 @@ describe('RequestWatcher', () => {
 
       expect(recorded()).not.toHaveProperty('notCaptured');
       expect(recorded().headers).toMatchObject({ 'user-agent': 'test-agent' });
+    });
+
+    it('gives each entry a list of its own, which masking off does not copy', async () => {
+      const storage = new MemoryStorage();
+      await storage.initialize();
+      // No masker: what a watcher hands over is what is stored.
+      const collector = new CollectorService(storage, { watchers: { request: OFF } });
+      const module = await Test.createTestingModule({
+        providers: [
+          RequestWatcher,
+          { provide: CollectorService, useValue: collector },
+          httpAdapterHostProvider,
+          {
+            provide: NESTLENS_CONFIG,
+            useValue: { path: '/nestlens', watchers: { request: { enabled: true, ...OFF } } },
+          },
+        ],
+      }).compile();
+      const watcher = module.get<RequestWatcher>(RequestWatcher);
+
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+      await collector.flush();
+      const [first, second] = (await storage.find({ type: 'request' })) as RequestEntry[];
+
+      first.payload.notCaptured?.pop();
+
+      expect(second.payload.notCaptured).toHaveLength(6);
+      await collector.onModuleDestroy();
     });
 
     it('names them on a failed request too, except the response, which is the error', async () => {
