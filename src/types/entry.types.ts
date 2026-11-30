@@ -160,9 +160,10 @@ export interface ExceptionEntry extends BaseEntry {
     code?: string | number;
     context?: string;
     /**
-     * The status the HTTP request this exception ended was answered with, or
-     * the status it would have been answered with when no answer went out —
-     * its caller left first. Absent outside an HTTP request.
+     * The status the request was answered with; for a resolver's error, the
+     * status it stands for. On an HTTP request whose answer never went out —
+     * its caller left first — the status it would have been answered with.
+     * Absent outside a request.
      */
     status?: number;
     /**

@@ -135,6 +135,13 @@ The values do not reach storage by the two other ways they used to:
 
 Where they are recorded, both stay as they ran.
 
+The dashboard says so on a query's page: a statement whose literals were
+replaced reads *Values removed — parameters are not recorded in this
+environment*, and its **Explain** button is off with the reason. One recorded
+without parameters keeps it, and says that Postgres 12 and later plan it
+generically while MySQL, MariaDB and SQLite refuse a statement with
+placeholders.
+
 ## Payload Structure
 
 ```typescript

@@ -38,7 +38,15 @@ function PlanText({ plan }: { plan: QueryPlan }) {
  * The database's plan for this query, asked for when the reader clicks.
  * The API decides what may be planned; this shows its answer or its reason.
  */
-function ExplainPanel({ entryId }: { entryId?: number }) {
+function ExplainPanel({
+  entryId,
+  literalsRemoved,
+  hasParameters,
+}: {
+  entryId?: number;
+  literalsRemoved: boolean;
+  hasParameters: boolean;
+}) {
   const [state, setState] = useState<PlanState>({ status: 'idle' });
 
   if (entryId === undefined) return null;
@@ -69,7 +77,10 @@ function ExplainPanel({ entryId }: { entryId?: number }) {
         <button
           type="button"
           onClick={() => void ask()}
-          disabled={state.status === 'loading'}
+          // The API refuses such a statement with `literals-removed`; asking
+          // would only fetch the refusal the note below already gives.
+          disabled={state.status === 'loading' || literalsRemoved}
+          aria-describedby={state.status === 'idle' ? 'query-plan-note' : undefined}
           className="px-3 py-1.5 rounded-lg text-sm font-medium bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300 disabled:opacity-60"
         >
           {state.status === 'loading' ? 'Explaining…' : 'Explain'}
@@ -77,9 +88,12 @@ function ExplainPanel({ entryId }: { entryId?: number }) {
       </div>
       <div className="p-4 space-y-3">
         {state.status === 'idle' && (
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            Asks the database that ran this query how it plans it — EXPLAIN, which plans the
-            statement without running it, with the recorded parameters.
+          <p id="query-plan-note" className="text-sm text-gray-500 dark:text-gray-400">
+            {literalsRemoved
+              ? 'Not available: the statement was recorded with its values replaced by ?, so the text that ran is not here to plan.'
+              : hasParameters
+                ? 'Asks the database that ran this query how it plans it — EXPLAIN, which plans the statement without running it, with the recorded parameters.'
+                : 'Asks the database that ran this query how it plans it — EXPLAIN, which plans the statement without running it. No parameters were recorded for it: Postgres 12 and later plan it generically, and MySQL, MariaDB and SQLite refuse a statement with placeholders.'}
           </p>
         )}
         {state.status === 'refused' && (
@@ -165,6 +179,16 @@ export default function QueryDetailView({ entry }: QueryDetailViewProps) {
                 )
               }
             />
+            {payload.literalsRemoved && (
+              <DetailRow
+                label="Values"
+                value={
+                  <span className="text-amber-700 dark:text-amber-300">
+                    Values removed — parameters are not recorded in this environment
+                  </span>
+                }
+              />
+            )}
             {payload.error !== undefined && (
               <DetailRow
                 label="Error"
@@ -187,7 +211,11 @@ export default function QueryDetailView({ entry }: QueryDetailViewProps) {
         slow={payload.slow}
       />
 
-      <ExplainPanel entryId={entry.id} />
+      <ExplainPanel
+        entryId={entry.id}
+        literalsRemoved={payload.literalsRemoved === true}
+        hasParameters={payload.parameters !== undefined}
+      />
 
       {/* Stack Trace (where the query was called from) */}
       {payload.stack && (

@@ -36,12 +36,27 @@ const entry: QueryEntry = {
   },
 };
 
-const open = () =>
+const open = (shown: QueryEntry = entry) =>
   render(
     <MemoryRouter>
-      <QueryDetailView entry={entry} />
+      <QueryDetailView entry={shown} />
     </MemoryRouter>,
   );
+
+/**
+ * What production records where parameters are not: the statement with its
+ * literals as `?`, and none of the values.
+ */
+const sanitised: QueryEntry = {
+  ...entry,
+  payload: {
+    query: "SELECT * FROM \"user\" WHERE \"email\" = ? LIMIT ?",
+    duration: 4,
+    slow: false,
+    source: 'typeorm',
+    literalsRemoved: true,
+  },
+};
 
 describe('QueryDetailView, Explain', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -117,5 +132,39 @@ describe('QueryDetailView, Explain', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
 
     expect(await screen.findByRole('button', { name: /Explaining/ })).toBeDisabled();
+  });
+
+  describe('a statement recorded without its values', () => {
+    it('says the values were removed, and why', () => {
+      open(sanitised);
+
+      expect(
+        screen.getByText('Values removed — parameters are not recorded in this environment'),
+      ).toBeInTheDocument();
+    });
+
+    it('offers no plan, and says why, without asking the API', () => {
+      open(sanitised);
+
+      const button = screen.getByRole('button', { name: 'Explain' });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(/text that ran is not here to plan/);
+      fireEvent.click(button);
+      expect(explainQuery).not.toHaveBeenCalled();
+    });
+
+    it('says nothing of the kind for a statement recorded as it ran', () => {
+      open();
+
+      expect(screen.queryByText(/Values removed/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Explain' })).toBeEnabled();
+    });
+  });
+
+  it('says what a plan without recorded parameters depends on', () => {
+    open({ ...entry, payload: { ...entry.payload, parameters: undefined } });
+
+    expect(screen.getByText(/no parameters were recorded/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Explain' })).toBeEnabled();
   });
 });
