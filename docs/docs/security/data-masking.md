@@ -47,6 +47,8 @@ NestLens automatically masks sensitive data across different watchers.
 
 Sensitive headers are automatically masked:
 
+{/* snippet: skip */}
+
 ```typescript
 // Original request
 headers: {
@@ -129,6 +131,8 @@ unless configured:
 
 ### Example
 
+{/* snippet: skip */}
+
 ```typescript
 // Command: redis.set('user:token:abc', 'secret-value')
 
@@ -159,6 +163,8 @@ replaced with `maskReplacement` — `***REDACTED***` unless configured.
 Adding a term to `sensitiveParams` therefore masks it in entities too.
 
 ### Example
+
+{/* snippet: skip */}
 
 ```typescript
 // User entity
@@ -436,6 +442,8 @@ that names them exactly, compared the same way (case, underscores and dashes
 ignored). So a word that happens to be inside one of them does not reach it,
 and a term you wrote to hide one still does:
 
+{/* snippet: skip */}
+
 ```typescript
 security: {
   dataMasking: {
@@ -547,6 +555,8 @@ you add, covers its name:
 - `apiKey`
 - `api_key`
 - `secret`
+
+{/* snippet: skip */}
 
 ```typescript
 security: {
@@ -738,6 +748,8 @@ NestLensModule.forRoot({
 
 Bodies exceeding this size are truncated:
 
+{/* snippet: skip */}
+
 ```typescript
 {
   payload: {
@@ -924,13 +936,13 @@ WHERE payload LIKE '%password%'
 
 Verify masking is working:
 
-```typescript
-// Make request with auth
+```bash
+# Make request with auth
 curl -H "Authorization: Bearer secret-token" \
      http://localhost:3000/api/users
 
-// Check dashboard
-// Authorization header should show: ***REDACTED***
+# Check dashboard
+# Authorization header should show: ***REDACTED***
 ```
 
 ## Best Practices

@@ -207,6 +207,8 @@ Multiple DataSources are supported transparently — each one is detected and tr
 
 **Usage:**
 
+{/* snippet: skip */}
+
 ```typescript
 // Your entities and repositories work as normal
 @Entity()
@@ -248,6 +250,8 @@ client has to be built with query logging, and is then recorded as SQL; on
 Prisma 6.13 and earlier there is nothing to set up, and operations are recorded
 by name.
 
+{/* snippet: skip */}
+
 ```typescript
 // prisma.service.ts — the constructor is what Prisma 6.14+ and 7 need
 @Injectable()
@@ -282,6 +286,8 @@ NestLens says so once at startup with the option to add. See
 
 Mongoose and the native driver are recorded from the driver's command
 monitoring, which the client has to be created with:
+
+{/* snippet: skip */}
 
 ```typescript
 MongooseModule.forRoot('mongodb://localhost:27017/app', { monitorCommands: true })
@@ -601,6 +607,8 @@ Use the Query Watcher to identify performance bottlenecks:
 
 [N+1 detection](#n1-detection) names them on the request that ran them:
 
+{/* snippet: skip */}
+
 ```typescript
 // BAD: N+1 query problem — the request is tagged N+1, and so is each lookup
 async getPostsWithAuthors() {
@@ -651,6 +659,8 @@ NestLensModule.forRoot({
 
 When using multiple TypeORM connections, queries are tagged with the connection name:
 
+{/* snippet: skip */}
+
 ```typescript
 // app.module.ts
 TypeOrmModule.forRoot({
@@ -669,6 +679,8 @@ TypeOrmModule.forRoot({
 
 On Prisma 6.14 and later a query is recorded as the SQL Prisma ran, with its
 parameters. On Prisma 6.13 and earlier it is recorded as an operation name:
+
+{/* snippet: skip */}
 
 ```typescript
 // Raw SQL has no model

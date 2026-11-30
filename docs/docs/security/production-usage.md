@@ -97,7 +97,7 @@ NestLensModule.forRoot({
     allowedIps: process.env.NESTLENS_ALLOWED_IPS?.split(',') || [],
 
     // Strong authentication
-    canAccess: async (req: Request) => {
+    canAccess: async (req) => {
       const token = req.headers.authorization?.replace('Bearer ', '');
 
       if (!token) {
@@ -285,6 +285,8 @@ NestLensModule.forRoot({
 
 Track NestLens impact:
 
+{/* snippet: skip */}
+
 ```typescript
 // Before enabling in production
 console.log('Memory before:', process.memoryUsage());
@@ -301,6 +303,8 @@ setInterval(() => {
 ### Buffer Settings (Fixed)
 
 The collector's `BUFFER_SIZE` (100) and `FLUSH_INTERVAL` (1000ms) are `private readonly` constants in `CollectorService`. They are **not** configurable through `NestLensModule.forRoot(...)`:
+
+{/* snippet: skip */}
 
 ```typescript
 // In CollectorService — hard-coded, not a config option
@@ -342,6 +346,8 @@ pruning: {
 
 Clear data regularly:
 
+{/* snippet: skip */}
+
 ```typescript
 @Cron('0 */6 * * *') // Every 6 hours
 async cleanupNestLens() {
@@ -379,21 +385,25 @@ Before enabling in production, verify:
 ### Log Access Attempts
 
 ```typescript
-canAccess: async (req) => {
-  const user = await authService.authenticate(req);
+NestLensModule.forRoot({
+  authorization: {
+    canAccess: async (req) => {
+      const user = await authService.authenticate(req);
 
-  // Log all access attempts
-  await securityLog.create({
-    event: 'nestlens_access_attempt',
-    userId: user?.id,
-    success: !!user,
-    ip: req.ip,
-    userAgent: req.headers['user-agent'],
-    timestamp: new Date(),
-  });
+      // Log all access attempts
+      await securityLog.create({
+        event: 'nestlens_access_attempt',
+        userId: user?.id,
+        success: !!user,
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+        timestamp: new Date(),
+      });
 
-  return user;
-}
+      return user ?? false;
+    },
+  },
+})
 ```
 
 ### Set Up Alerts
@@ -403,6 +413,8 @@ Monitor for:
 - High request volume
 - Unusual access patterns
 - Data extraction attempts
+
+{/* snippet: skip */}
 
 ```typescript
 // Example alert logic
@@ -467,6 +479,8 @@ NestLensModule.forRoot({
 
 Use enhanced logging instead:
 
+{/* snippet: skip */}
+
 ```typescript
 // Replace NestLens with structured logging
 logger.debug('Request', {
@@ -517,19 +531,10 @@ enabled: new Date() < enabledUntil
 
 ### 4. Audit Everything
 
-```typescript
-// Log all NestLens operations
-middleware: (req, res, next) => {
-  if (req.path.startsWith('/nestlens')) {
-    auditLog.create({
-      path: req.path,
-      user: req.user,
-      timestamp: new Date(),
-    });
-  }
-  next();
-}
-```
+Every request to the dashboard, its API and its event stream that passes the
+host, environment and IP checks is handed to `authorization.canAccess`, so that is
+where to log it — as in [Log Access Attempts](#log-access-attempts), with
+`req.path` beside the user. NestLens has no `middleware` option.
 
 ### 5. Regular Security Reviews
 

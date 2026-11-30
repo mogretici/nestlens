@@ -68,6 +68,7 @@ NestLensModule.forRoot({
     // NestLensModule.forRoot(), // Comment out or remove
   ],
 })
+export class AppModule {}
 ```
 
 ### How do I disable specific watchers?
@@ -174,6 +175,8 @@ See [Prisma Integration](/docs/integrations/prisma.md).
 ### Can I use a different database?
 
 Yes! Implement the `StorageInterface` to use any database:
+
+{/* snippet: skip */}
 
 ```typescript
 import { StorageInterface, STORAGE } from 'nestlens';
@@ -566,6 +569,8 @@ See [Prisma Integration](/docs/integrations/prisma.md).
    ```
 
 2. **Register your queues**:
+   {/* snippet: skip */}
+
    ```typescript
    this.jobWatcher.setupQueue(this.emailQueue, 'email');
    ```
@@ -580,6 +585,8 @@ See [Bull Integration](/docs/integrations/bull-bullmq.md).
    ```
 
 2. **Provide the Redis client**, in any module:
+   {/* snippet: skip */}
+
    ```typescript
    {
      provide: NESTLENS_REDIS_CLIENT,
@@ -618,6 +625,8 @@ collector.collect('log', {
 ### Can I send data to external services?
 
 Yes, implement custom storage:
+
+{/* snippet: skip */}
 
 ```typescript
 @Injectable()

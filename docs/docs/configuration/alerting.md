@@ -156,6 +156,8 @@ rotate it.
 
 `events` accepts any entry type, or the word `'failures'`:
 
+{/* snippet: skip */}
+
 ```typescript
 events: 'failures'               // everything that went wrong, whatever its type
 events: ['exception']            // default — exceptions only
