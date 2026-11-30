@@ -22,10 +22,11 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
   // What the failing handler was given: a request's body, or a message's data.
   const handedData = payload.request?.body ?? origin?.data;
 
-  // A message's data its watcher's `captureData` kept out.
-  const originDataOption = payload.request ? undefined : notCapturedOption(payload, 'origin.data');
+  // The body or the message's data, when an option of the watcher that owns
+  // it kept it out.
+  const handedDataOption = notCapturedOption(payload, payload.request ? 'request.body' : 'origin.data');
 
-  const requestBodyTabs = handedData || originDataOption ? [
+  const requestBodyTabs = handedData || handedDataOption ? [
     {
       id: 'request-body',
       label: payload.request ? 'Request Body' : origin?.type === 'websocket' ? 'Event Data' : 'Message Data',
@@ -36,8 +37,8 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
           searchBar={requestBodyToolbar.SearchBar}
           maxHeight={400}
         />
-      ) : originDataOption ? (
-        <NotCapturedNote option={originDataOption} />
+      ) : handedDataOption ? (
+        <NotCapturedNote option={handedDataOption} />
       ) : null,
     },
   ] : [];

@@ -165,6 +165,20 @@ const CASES: Case[] = [
     type: 'exception',
     View: ExceptionDetailView as View,
     payload: {
+      name: 'Error',
+      message: 'boom',
+      context: 'HTTP',
+      request: { method: 'POST', url: '/orders' },
+    },
+    field: 'request.body',
+    option: 'watchers.request.captureBody',
+    says: 'Not captured — captureBody is off for the Request watcher',
+    tab: 'Request Body',
+  },
+  {
+    type: 'exception',
+    View: ExceptionDetailView as View,
+    payload: {
       name: 'RpcException',
       message: 'out of stock',
       context: 'RPC',
