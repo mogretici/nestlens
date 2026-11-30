@@ -49,6 +49,9 @@ sections below.
    The first start does not wait for anything new: a repair runs in the
    background afterwards and lets go of every id of an entry that is already
    gone.
+5. A field named `cookie` — or `sessionCookie`, `cookie_value` — reads
+   `***REDACTED***` in bodies, query strings, variables and payloads, not only
+   in headers.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -127,6 +130,14 @@ If you see the warning, give NestLens an instance with `noeviction` or a
 `volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
 database number of its own does not help, as memory is the instance's. See
 [Memory, and the eviction policy](../configuration/storage.md#memory-and-the-eviction-policy).
+
+### `cookie` is a body and query term
+
+`cookie` was masked as a header and nowhere else, so a session cookie an
+application put into a body, a GraphQL variable or a job's data was stored
+readable beside the header that masked it. It is now one of the default body
+and query terms. A descriptive name stays readable (`cookiePolicy`,
+`cookie_expires`); a `replace` list masks only what it names, as before.
 
 ### A failed request pages once, and a 4xx does not page
 

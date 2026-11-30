@@ -512,6 +512,8 @@ A field is masked when any of these covers its name
 - `social_security`
 - `private_key`
 - `privatekey`
+- `cookie` — since 0.21.1; `cookiePolicy` and other descriptive names stay
+  readable
 
 ### Default Masked User Fields
 
