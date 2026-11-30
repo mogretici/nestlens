@@ -92,7 +92,7 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
   // Build payload content for request tab: the body, when one was recorded,
   // beside the query string and the route's parameters, which always are.
   const payloadContent: Record<string, unknown> = {};
-  if (payload.body) {
+  if (payload.body !== undefined) {
     payloadContent.body = payload.body;
   }
   if (payload.query && Object.keys(payload.query).length > 0) {

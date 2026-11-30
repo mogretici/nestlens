@@ -159,3 +159,13 @@ describe('the hostname of a request recorded without its headers', () => {
     expect(hostnameRow()).toHaveTextContent(/legacy\.example/i);
   });
 });
+
+describe('a request body that is falsy', () => {
+  it('is shown as what was sent, not as nothing recorded', () => {
+    draw(request({ body: 0 }));
+
+    const panel = panelOf('Payload');
+    expect(panel).toHaveTextContent('body');
+    expect(panel).not.toHaveTextContent('Not recorded');
+  });
+});

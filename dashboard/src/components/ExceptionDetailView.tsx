@@ -26,11 +26,11 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
   // it kept it out.
   const handedDataOption = notCapturedOption(payload, payload.request ? 'request.body' : 'origin.data');
 
-  const requestBodyTabs = handedData || handedDataOption ? [
+  const requestBodyTabs = handedData !== undefined || handedDataOption ? [
     {
       id: 'request-body',
       label: payload.request ? 'Request Body' : origin?.type === 'websocket' ? 'Event Data' : 'Message Data',
-      content: handedData ? (
+      content: handedData !== undefined ? (
         <ControlledInlineJson
           data={handedData as JsonValue}
           toolbarState={requestBodyToolbar.state}

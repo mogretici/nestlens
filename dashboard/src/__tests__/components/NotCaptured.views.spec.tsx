@@ -273,3 +273,20 @@ describe('a tab whose field was recorded', () => {
     expect(panel).toHaveTextContent('Not recorded');
   });
 });
+
+describe('a falsy body, which is what was sent', () => {
+  it.each([
+    ['0', 0],
+    ['false', false],
+  ])("shows an exception's request body of %s", (shown, body) => {
+    draw(ExceptionDetailView as View, 'exception', {
+      name: 'Error',
+      message: 'boom',
+      context: 'HTTP',
+      request: { method: 'POST', url: '/orders', body },
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Request Body' }));
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(shown);
+  });
+});
