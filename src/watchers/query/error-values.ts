@@ -22,8 +22,9 @@
  * (`email`)`) quote no value. SQL Server's `The duplicate key value is (…)`
  * and Postgres's `value "…" is out of range` and `column "…" does not exist`
  * are read too: the last names a column, and a column named
- * `"ada@example.com"` is a value someone double-quoted. So is MongoDB's
- * `E11000 … dup key: { … }`, whose field names stay.
+ * `"ada@example.com"` that does not exist is a value someone double-quoted;
+ * one that exists, as a constraint's message names it, stays. MongoDB's
+ * `E11000 … dup key: { … }` is read as well, and its field names stay.
  *
  * Most openings are a driver's own words, and a message cut before the end of
  * its value loses everything after the value's start. `value "`, `column "`
@@ -35,7 +36,7 @@ interface ValueShape {
   /** What precedes the value, the value starting where it ends. */
   readonly before: RegExp;
   /** What follows it, the last occurrence on its line counting. */
-  readonly after: readonly string[];
+  readonly after: readonly (string | RegExp)[];
   /**
    * Take the first occurrence of what follows instead: where the line goes on
    * to quote a name the same way, as `column "…" of relation "…"` does.
@@ -63,9 +64,11 @@ const SHAPES: readonly ValueShape[] = [
   { before: /value "/, after: ['" is out of range for type'], oneLine: true },
   // A name, quoted as one — and what was meant as a value when it was written
   // in double quotes: `WHERE email = "ada@example.com"` on Postgres.
+  // Only where the column does not exist: `null value in column "name" of
+  // relation "users"` names a column that does, and keeps it.
   {
     before: /column "/,
-    after: ['" of relation', '" does not exist'],
+    after: ['" does not exist', /" of relation "[^"]*" does not exist/],
     nearest: true,
     oneLine: true,
   },
@@ -156,6 +159,21 @@ const redactDuplicateKey = (message: string, replacement: string): string => {
   return inValue ? `${out}${replacement}` : out;
 };
 
+/** Where in `line`, from `start` on, the first or the last occurrence of `suffix` begins; -1 for none. */
+const occurrence = (
+  line: string,
+  start: number,
+  suffix: string | RegExp,
+  first: boolean,
+): number => {
+  if (typeof suffix === 'string') {
+    return first ? line.indexOf(suffix, start) : line.lastIndexOf(suffix);
+  }
+  const found = [...line.slice(start).matchAll(new RegExp(suffix.source, 'g'))];
+  const match = first ? found[0] : found[found.length - 1];
+  return match ? start + match.index : -1;
+};
+
 /** Where in `line`, from `start` on, what follows a shape's value begins. */
 const closingIn = (
   line: string,
@@ -163,7 +181,7 @@ const closingIn = (
   { after, nearest }: ValueShape,
 ): number | undefined => {
   const ends = after
-    .map((suffix) => (nearest ? line.indexOf(suffix, start) : line.lastIndexOf(suffix)))
+    .map((suffix) => occurrence(line, start, suffix, nearest === true))
     .filter((index) => index >= start);
   if (ends.length === 0) return undefined;
   return nearest ? Math.min(...ends) : Math.max(...ends);

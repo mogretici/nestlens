@@ -264,6 +264,12 @@ describe('redactErrorValues', () => {
     'SQLITE_CONSTRAINT: UNIQUE constraint failed: users.email',
     'P2002: Unique constraint failed on the fields: (`email`)',
     'insert or update on table "nl_err_child" violates foreign key constraint "nl_err_child_user_id_fkey"',
+    'update or delete on table "nl_err_users" violates foreign key constraint "nl_err_child_user_id_fkey" on table "nl_err_child"',
+    'null value in column "name" of relation "nl_err_users" violates not-null constraint',
+    'new row for relation "nl_err_users" violates check constraint "nl_err_users_age_check"',
+    'check constraint "nl_err_users_age_check" of relation "nl_err_users" is violated by some row',
+    'column "name" of relation "nl_err_users" contains null values',
+    'conflicting key value violates exclusion constraint "nl_err_bookings_room_during_excl"',
   ])('leaves a message that quotes no value as it was: %s', (message) => {
     expect(redactErrorValues(message, R)).toBe(message);
   });

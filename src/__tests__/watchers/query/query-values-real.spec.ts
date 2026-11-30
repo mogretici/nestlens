@@ -20,6 +20,7 @@ import { Column, DataSource, Entity, In, PrimaryGeneratedColumn } from 'typeorm'
 import { CollectorService } from '../../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../../nestlens.config';
 import { QueryWatcher } from '../../../watchers/query/query.watcher';
+import { redactErrorValues } from '../../../watchers/query/error-values';
 import { prismaInstalls } from '../../support/prisma-installs';
 import type { QueryEntry } from '../../../types';
 
@@ -198,6 +199,86 @@ describe.runIf(postgresUrls.length > 0).each(postgresUrls)('read as Postgres, on
     expect(recorded.map((entry) => entry.query)).toContain(
       'SELECT "displayName" AS "Display Name" FROM "values_account" /* ? */ WHERE "displayName" = ?',
     );
+  });
+
+  /**
+   * The constraint failures whose detail quotes the row or a key, on the
+   * server's own text (measured on Postgres 17.12 with pg 8.23): the message
+   * names the column, the table and the constraint and stays as it was; the
+   * detail loses its values.
+   */
+  it('takes the values out of a constraint failure’s detail and keeps its message readable', async () => {
+    const { Client } = loadDriver('pg') as {
+      Client: new (options: { connectionString: string }) => {
+        connect(): Promise<void>;
+        query(text: string, values?: unknown[]): Promise<unknown>;
+        end(): Promise<void>;
+      };
+    };
+    const client = new Client({ connectionString: url });
+    await client.connect();
+    cleanups.push(async () => {
+      await client.query('DROP TABLE IF EXISTS nl_rd_child, nl_rd_users, nl_rd_bookings');
+      await client.end();
+    });
+    await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
+    await client.query('DROP TABLE IF EXISTS nl_rd_child, nl_rd_users, nl_rd_bookings');
+    await client.query(
+      'CREATE TABLE nl_rd_users (id text PRIMARY KEY, name text NOT NULL, age int CHECK (age > 0))',
+    );
+    await client.query('CREATE TABLE nl_rd_child (user_id text REFERENCES nl_rd_users (id))');
+    await client.query(
+      'CREATE TABLE nl_rd_bookings (room int, during tsrange, EXCLUDE USING gist (room WITH =, during WITH &&))',
+    );
+    await client.query('INSERT INTO nl_rd_users VALUES ($1, $2, 30)', [EMAIL, 'Ada']);
+    await client.query('INSERT INTO nl_rd_child VALUES ($1)', [EMAIL]);
+    await client.query("INSERT INTO nl_rd_bookings VALUES (7, '[2026-01-01,2026-01-03)')");
+
+    const failure = async (
+      text: string,
+      values: unknown[],
+    ): Promise<{ message: string; detail: string }> => {
+      const error = (await client.query(text, values).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      )) as { message: string; detail: string } | undefined;
+      if (!error) throw new Error(`${text} did not fail`);
+      return error;
+    };
+
+    const cases: [string, unknown[], string, string][] = [
+      [
+        'INSERT INTO nl_rd_users (id, name) VALUES ($1, NULL)',
+        ['grace@example.com'],
+        'null value in column "name" of relation "nl_rd_users" violates not-null constraint',
+        `Failing row contains (${R}).`,
+      ],
+      [
+        'INSERT INTO nl_rd_users (id, name, age) VALUES ($1, $2, -1)',
+        ['grace@example.com', 'Grace'],
+        'new row for relation "nl_rd_users" violates check constraint "nl_rd_users_age_check"',
+        `Failing row contains (${R}).`,
+      ],
+      [
+        'DELETE FROM nl_rd_users WHERE id = $1',
+        [EMAIL],
+        'update or delete on table "nl_rd_users" violates foreign key constraint "nl_rd_child_user_id_fkey" on table "nl_rd_child"',
+        `Key (id)=(${R}) is still referenced from table "nl_rd_child".`,
+      ],
+      [
+        'INSERT INTO nl_rd_bookings VALUES (7, $1)',
+        ['[2026-01-02,2026-01-04)'],
+        'conflicting key value violates exclusion constraint "nl_rd_bookings_room_during_excl"',
+        `Key (room, during)=(${R}) conflicts with existing key (room, during)=(${R}).`,
+      ],
+    ];
+
+    for (const [text, values, message, detail] of cases) {
+      const error = await failure(text, values);
+      expect(error.message).toBe(message);
+      expect(redactErrorValues(error.message, R)).toBe(message);
+      expect(redactErrorValues(error.detail, R)).toBe(detail);
+    }
   });
 });
 
