@@ -63,7 +63,11 @@ Check these, in this order:
    plain object's JSON before it is cut to 500 characters, a statement field
    (TypeORM's `query`, mysql2's `sql`, pg's `internalQuery` and `where`) reads
    with `?` and a bound-values field (TypeORM's `parameters`, Knex's
-   `bindings`) reads `***REDACTED***`. Only those formats are read, and an ordinary
+   `bindings`) reads `***REDACTED***` — only in a text that is a database's
+   error (`QueryFailedError`, `driverError`, `sqlMessage`, `sqlState`,
+   `errno`, an `ER_…` or SQLSTATE `code`, Prisma's header, or one of those
+   driver messages), so an application's own `query` or `where` field is
+   kept. Only those formats are read, and an ordinary
    line is stored as it was: `value "…"`, `column "…"` and `Key (…)=(…)` count
    only with the text Postgres follows them with, so `Feature flag value
    "checkout_v2" is now enabled` keeps its value. A log's `metadata` is left
@@ -155,7 +159,8 @@ log line, an exception's message and stack, a failed request's error body, a
 GraphQL operation's errors and their extensions, a batch's errors — along
 with the fields an ORM's or a driver's error prints there (TypeORM's `query`
 and `parameters`, mysql2's `sql`, pg's `detail`, `where` and
-`internalQuery`), and reads nothing else there: an application's
+`internalQuery`) where the text is a database's error, and reads nothing else
+there: an application's
 own line that happens to say `value "dark"`, `column "status"` or `Key
 (en)=(Welcome)` is stored as it was, because those three are taken out only
 with the text Postgres follows them with. A value that holds a newline is

@@ -166,7 +166,13 @@ The values do not reach storage by the two other ways they used to:
   in either form a statement field — TypeORM's `query`, mysql2's `sql`, pg's
   `internalQuery` and `where` — reads with its literals replaced by `?`, the
   values it was bound with — TypeORM's `parameters`, Knex's `bindings` — read
-  `***REDACTED***`, and pg's `detail` loses its value too. A thrown object's
+  `***REDACTED***`, and pg's `detail` loses its value too. Those fields are
+  read only in a text that is a database's error: one holding
+  `QueryFailedError`, `driverError`, `sqlMessage`, `sqlState`, `errno`, an
+  error `code` (mysql2's `ER_…` or a five-character SQLSTATE such as `23505`),
+  Prisma's invocation header, or a driver message of the formats above. An
+  application's own `{ query: "red shoes size 42", where: "Berlin" }` stays
+  as it was. A thrown object's
   JSON is read before it is cut to 500 characters, so a value the cut would
   split goes whole. A Prisma message
   prints the call it refused, argument values included, between its
