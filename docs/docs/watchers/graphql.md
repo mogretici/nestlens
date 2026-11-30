@@ -146,9 +146,13 @@ The dashboard shows *Not captured — captureResponse is off for the GraphQL
 watcher* in that field's tab, with the option to turn on, instead of an empty
 viewer. `captureResponse` is off by default, and the `failures-only` preset
 turns it off, so that is what most operations show. A response that was
-recorded is shown as it was, `{}` included. A field absent for any other reason
-— a failed operation has no data, and an entry recorded by an earlier version
-lists nothing — reads *Not recorded*.
+recorded is shown as it was, `{}` included, and a failed operation's
+`data: null` as `null`. A field absent for any other reason — a response
+without `data`, or an entry recorded by an earlier version, which lists
+nothing — reads *Not recorded*.
+
+A subscription's variables are bounded by `maxVariablesSize` as an operation's
+are.
 
 ## Payload Structure
 

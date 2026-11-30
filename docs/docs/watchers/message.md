@@ -123,6 +123,8 @@ as `{ field: 'response', option: 'watchers.message.captureResponse' }`. An
 `@EventPattern` handler answers nothing and a failed handler answered with its
 error, so neither lists a response. The dashboard's *Data* and *Response* tabs
 say *Not captured — captureResponse is off for the Message watcher*.
+`captureData: false` keeps the data out of the [exception](./exception) a
+failed handler records as well.
 
 ## Payload Structure
 

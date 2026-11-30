@@ -87,6 +87,7 @@ interface ExceptionEntry {
       transport?: string;         // 'tcp', 'kafka', ...; absent for a gateway
       data?: unknown;
     };
+    notCaptured?: { field: string; option: string }[]; // 'origin.data', when captureData kept it out
   };
 }
 ```
@@ -391,6 +392,12 @@ With the [message watcher](./message) or the [WebSocket watcher](./websocket)
 on, an exception their handlers throw is recorded here, with `origin` naming
 the message or event and the same `requestId` as the message's entry. What the
 caller receives is what it receives without NestLens.
+
+The data a handler was handed is recorded under `origin.data` as that
+watcher's `captureData` says. With it off, the entry lists
+`{ field: 'origin.data', option: 'watchers.message.captureData' }` (or
+`watchers.websocket.captureData`) under `payload.notCaptured`, and the
+dashboard's *Message Data* or *Event Data* tab names the option.
 
 Where Nest gives a microservice the global filters — a standalone one, or a
 hybrid one connected with `app.connectMicroservice(options, { inheritAppConfig:
