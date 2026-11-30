@@ -57,6 +57,28 @@ const MAY_HOLD_FIELD = new RegExp(
   `(?:^|[\\s{,])"?(?:${[...STATEMENT_FIELDS, ...BOUND_FIELDS].join('|')})"?:`,
 );
 
+/**
+ * What says a text is a database's error, and its fields a driver's rather
+ * than an application's own `query` or `where`: TypeORM's `QueryFailedError`
+ * and its `driverError`, mysql2's `sqlMessage`, `sqlState` and `errno`, an
+ * error code — mysql2's `ER_…` or a five-character SQLSTATE such as pg's
+ * `23505` — or Prisma's invocation header. A driver message one of the
+ * shapes takes a value out of says so too. Without any, a search term logged
+ * as `{ query: "red shoes size 42" }` is the application's data, left to
+ * masking by name.
+ */
+const DRIVER_ERROR = new RegExp(
+  [
+    'QueryFailedError',
+    'driverError',
+    'sqlMessage',
+    'sqlState',
+    '\\berrno"?\\s*:',
+    '\\bcode"?\\s*:\\s*["\'`](?:ER_[A-Z0-9_]+|[0-9A-Z]{5})["\'`]',
+    'Invalid `[^`]+` invocation',
+  ].join('|'),
+);
+
 const QUOTES = new Set(["'", '"', '`']);
 
 /** Where the value starting at `start` ends: after its closing quote or bracket, or the line's end. */
@@ -149,15 +171,18 @@ const mayQuoteValues = (text: string): boolean =>
  * put in it taken out, as the collector takes them out of an entry's fields.
  * Also what a thrown object's rendering is read with, before it is cut.
  */
-export const withoutQueriedText = (text: string, replacement: string): string =>
-  !mayQuoteValues(text)
-    ? text
-    : redactErrorValues(
-        withoutPrismaCalls(text.split('\n'), replacement)
-          .map((line) => withoutStatementFields(line, replacement))
-          .join('\n'),
-        replacement,
-      );
+export const withoutQueriedText = (text: string, replacement: string): string => {
+  if (!mayQuoteValues(text)) return text;
+
+  const withoutCalls = withoutPrismaCalls(text.split('\n'), replacement).join('\n');
+  const unquoted = redactErrorValues(withoutCalls, replacement);
+  if (unquoted === withoutCalls && !DRIVER_ERROR.test(withoutCalls)) return unquoted;
+
+  return unquoted
+    .split('\n')
+    .map((line) => withoutStatementFields(line, replacement))
+    .join('\n');
+};
 
 /**
  * `holder` with each named string field redacted; the same object, and

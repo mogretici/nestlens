@@ -103,8 +103,10 @@ describe('describing a thrown value', () => {
 
       it('keeps no literal of a statement the cut splits', () => {
         const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        // The SQLSTATE a pg error carries says the fields are a driver's.
         const statement = {
-          note: 'x'.repeat(440),
+          code: '23505',
+          note: 'x'.repeat(424),
           query: `SELECT * FROM users WHERE email = '${EMAIL}'`,
           parameters: [EMAIL],
         };
@@ -113,6 +115,13 @@ describe('describing a thrown value', () => {
         expect(json.indexOf(EMAIL)).toBeLessThan(500);
         expect(json.indexOf(`${EMAIL}'"`)).toBeGreaterThan(490);
         expect(describeThrown(statement, masking).message).not.toContain('ada@');
+      });
+
+      it('leaves an object of the application’s own fields as it was', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        const search = { query: 'red shoes size 42', where: 'Berlin 10115', parameters: ['a', 1] };
+
+        expect(describeThrown(search, masking).message).toBe(JSON.stringify(search));
       });
 
       it('keeps it where they are recorded', () => {

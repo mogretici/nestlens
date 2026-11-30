@@ -132,7 +132,8 @@ describe('withoutQueriedValues', () => {
     'invalid input syntax for type integer: "forty-two"',
     'invalid input value for enum nl_role: "superuser"',
     'Key (email)=(ada@example.com) already exists.',
-    `  sql: "SELECT * FROM users WHERE email = 'ada@example.com'"`,
+    // mysql2 prints its errno beside the statement.
+    `  errno: 1064,\n  sql: "SELECT * FROM users WHERE email = 'ada@example.com'"`,
     "Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ada@example.com).",
     'value "forty-two" is out of range for type integer',
     'column "ada@example.com" does not exist',
@@ -228,12 +229,12 @@ describe('withoutQueriedValues', () => {
     });
 
     it('takes them out of an object inspected on one line', () => {
-      const message = `{ query: "SELECT * FROM users WHERE email = 'ada@example.com'", parameters: [ 'ada@example.com' ], bindings: [ 'ada@example.com' ], sql: "UPDATE x SET a='ada@example.com'", code: 'E' }`;
+      const message = `{ query: "SELECT * FROM users WHERE email = 'ada@example.com'", parameters: [ 'ada@example.com' ], bindings: [ 'ada@example.com' ], sql: "UPDATE x SET a='ada@example.com'", code: 'ER_DUP_ENTRY' }`;
 
       const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
 
       expect(kept).toBe(
-        `{ query: "SELECT * FROM users WHERE email = ?", parameters: ${R}, bindings: ${R}, sql: "UPDATE x SET a=?", code: 'E' }`,
+        `{ query: "SELECT * FROM users WHERE email = ?", parameters: ${R}, bindings: ${R}, sql: "UPDATE x SET a=?", code: 'ER_DUP_ENTRY' }`,
       );
     });
 
@@ -243,7 +244,7 @@ describe('withoutQueriedValues', () => {
         parameters: ['ada@example.com', 7],
         bindings: ['ada@example.com'],
         internalQuery: "SELECT 'ada@example.com'",
-        code: 'E',
+        code: '23505',
       });
 
       const payload = withoutQueriedValues('request', { responseBody: { error } }, R);
@@ -253,12 +254,12 @@ describe('withoutQueriedValues', () => {
         parameters: R,
         bindings: R,
         internalQuery: 'SELECT ?',
-        code: 'E',
+        code: '23505',
       });
     });
 
     it('reads a statement util.inspect cut at a thousand characters', () => {
-      const message = `  sql: "INSERT INTO users (bio) VALUES ('ada@example.com ${'x'.repeat(980)}"... 64 more characters,`;
+      const message = `  errno: 1406,\n  sql: "INSERT INTO users (bio) VALUES ('ada@example.com ${'x'.repeat(980)}"... 64 more characters,`;
 
       const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
 

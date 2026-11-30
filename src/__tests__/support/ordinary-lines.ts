@@ -17,4 +17,10 @@ export const ORDINARY_LINES: readonly string[] = [
   'Cache Key (user:42)=(hit) served in 3ms',
   "Search query: 'running shoes size 42' returned 12 results",
   'Report where: region eu-west-2, parameters: none',
+  // An application's own fields named like a driver's, with no database error around them.
+  '{"level":30,"query":"red shoes size 42","where":"Berlin 10115","parameters":["a",1],"msg":"search"}',
+  'Imported 5 rows, parameters: [1, 2, 3]',
+  'query: "red shoes size 42"',
+  'Filters applied, where: "city = 5"',
+  'GraphQL {"query":"query { user(id: 5) { name } }"}',
 ];
