@@ -72,8 +72,9 @@ export interface NPlusOneFinding {
 }
 
 /**
- * A payload field the watcher's configuration kept out of the entry, and the
- * option that did, as written in `NestLensModule.forRoot`:
+ * A payload field the watcher's configuration kept out of the entry — a path
+ * for a nested one, `origin.data` — and the option that did, as written in
+ * `NestLensModule.forRoot`:
  * `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
  *
  * An absent field is otherwise ambiguous: a GraphQL error has no data, a GET
@@ -212,6 +213,8 @@ export interface ExceptionEntry extends BaseEntry {
       transport?: string;
       data?: unknown;
     };
+    /** `origin.data`, where the message or WebSocket watcher's `captureData` is off. */
+    notCaptured?: NotCaptured<'origin.data'>[];
   };
 }
 

@@ -627,6 +627,75 @@ describe('ExceptionWatcher', () => {
       );
     });
 
+    describe("when the handler's data was not captured", () => {
+      const rpcHost = (): ArgumentsHost => {
+        const message = new TcpContext([{} as never, 'orders.create']);
+        return {
+          getType: () => 'rpc',
+          getArgByIndex: (index: number) => [{ id: 1 }, message][index],
+          getArgs: () => [{ id: 1 }, message],
+        } as unknown as ArgumentsHost;
+      };
+
+      const recorded = (): Record<string, unknown> =>
+        mockCollector.collectImmediate.mock.calls[0][1] as Record<string, unknown>;
+
+      it('keeps a message out, and names watchers.message.captureData', async () => {
+        watcher = await createWatcher({
+          ...mockConfig,
+          watchers: { ...mockConfig.watchers, message: { captureData: false } },
+        });
+
+        await lastValueFrom(
+          watcher.catch(new RpcException('no'), rpcHost()) as Observable<unknown>,
+        ).catch(() => undefined);
+
+        expect((recorded().origin as Record<string, unknown>).data).toBeUndefined();
+        expect(JSON.stringify(recorded())).not.toContain('"id":1');
+        expect(recorded().notCaptured).toEqual([
+          { field: 'origin.data', option: 'watchers.message.captureData' },
+        ]);
+      });
+
+      it('names watchers.websocket.captureData for a gateway event', async () => {
+        watcher = await createWatcher({
+          ...mockConfig,
+          watchers: { ...mockConfig.watchers, websocket: { captureData: false } },
+        });
+
+        watcher.recordOutsideHttp(
+          new Error('full'),
+          { type: 'websocket', pattern: 'join' },
+          undefined,
+          'ws-1',
+        );
+
+        expect(recorded().notCaptured).toEqual([
+          { field: 'origin.data', option: 'watchers.websocket.captureData' },
+        ]);
+      });
+
+      it('lists nothing when the data is captured', async () => {
+        await lastValueFrom(
+          watcher.catch(new RpcException('no'), rpcHost()) as Observable<unknown>,
+        ).catch(() => undefined);
+
+        expect(recorded()).not.toHaveProperty('notCaptured');
+        expect((recorded().origin as Record<string, unknown>).data).toEqual({ id: 1 });
+      });
+
+      it('lists nothing on an HTTP exception, whose request has no origin', async () => {
+        watcher = await createWatcher({
+          ...mockConfig,
+          watchers: { ...mockConfig.watchers, message: { captureData: false } },
+        });
+
+        watcher.catch(new Error('Test'), createMockHost(createMockRequest(), mockResponse, 'http'));
+
+        expect(recorded()).not.toHaveProperty('notCaptured');
+      });
+    });
+
     it('records an RPC message once, whichever path sees its exception first', async () => {
       // Arrange
       const message = new TcpContext([{} as never, 'orders.create']);

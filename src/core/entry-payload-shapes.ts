@@ -143,6 +143,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     cause: { name: 'owned', message: 'owned', stack: 'owned' },
     request: { method: 'owned', url: 'owned', body: 'content' },
     origin: { type: 'owned', pattern: 'owned', transport: 'owned', data: 'content' },
+    notCaptured: NOT_CAPTURED,
   },
   log: {
     ...TRACE_FIELDS,

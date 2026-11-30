@@ -19,6 +19,7 @@ import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '.
 import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { currentRequestId } from '../core/request-context';
 import { capturePayload } from './capture-payload';
+import { CaptureOption, notCaptured } from './not-captured';
 import { describeMessage } from './message-context';
 import { sentStatus } from './answered-status';
 
@@ -173,6 +174,7 @@ export class ExceptionWatcher
   private routedFilters?: readonly ExceptionFilter[];
   /** Nest's filters for the contexts that are not HTTP, made at their first exception. */
   private readonly contextFilters = new Map<string, ContextFilter>();
+  private readonly originData: Record<ExceptionOrigin['type'], CaptureOption>;
 
   constructor(
     private readonly collector: CollectorService,
@@ -184,6 +186,18 @@ export class ExceptionWatcher
     super(httpAdapterHost.httpAdapter);
     const watcherConfig = nestlensConfig.watchers?.exception;
     this.config = resolveWatcherConfig(watcherConfig);
+    // The data of a message or an event is the handler's watcher's to keep or
+    // leave out, whichever path records its exception.
+    this.originData = {
+      message: {
+        option: 'watchers.message.captureData',
+        on: resolveWatcherConfig(nestlensConfig.watchers?.message).captureData !== false,
+      },
+      websocket: {
+        option: 'watchers.websocket.captureData',
+        on: resolveWatcherConfig(nestlensConfig.watchers?.websocket).captureData !== false,
+      },
+    };
   }
 
   /**
@@ -503,6 +517,7 @@ export class ExceptionWatcher
       code: this.getExceptionCode(exception),
       context: origin.type === 'message' ? 'RPC' : 'WebSocket',
       origin,
+      ...notCaptured({ field: 'origin.data', ...this.originData[origin.type] }),
     };
 
     this.collector.collectImmediate('exception', payload, requestId);
@@ -515,7 +530,9 @@ export class ExceptionWatcher
       type: 'message',
       pattern: described.pattern ?? 'unknown',
       transport: described.transport,
-      data: capturePayload(host.getArgByIndex(0), ORIGIN_DATA_BYTES),
+      data: this.originData.message.on
+        ? capturePayload(host.getArgByIndex(0), ORIGIN_DATA_BYTES)
+        : undefined,
     };
 
     if (typeof message === 'object' && message !== null) {
