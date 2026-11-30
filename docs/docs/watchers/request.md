@@ -54,7 +54,7 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable request tracking |
 | `ignorePaths` | string[] | `[]` | Paths to exclude from tracking: a request is left out when its path starts with one. A plain prefix, so `'/auth/'` covers `/auth/login` and `'/auth/*'` matches nothing |
 | `maxBodySize` | number | `64 * 1024` | Maximum body size to capture (bytes) |
-| `captureHeaders` | boolean | `true` | Capture request headers |
+| `captureHeaders` | boolean | `true` | Capture request headers. The Host is recorded as `hostname` either way: to hide it, add `host` to `security.dataMasking.sensitiveHeaders` |
 | `captureBody` | boolean | `true` | Capture request body |
 | `captureResponse` | boolean | `true` | Capture response body |
 | `captureUser` | boolean | `true` | Capture authenticated user info |
