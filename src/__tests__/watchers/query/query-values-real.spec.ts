@@ -184,6 +184,49 @@ describe.runIf(servers.length > 0).each(servers)('on %s', (_label, options) => {
   });
 });
 
+describe.runIf(postgresUrls.length > 0).each(postgresUrls)('read as Postgres, on %s', (url) => {
+  it('keeps a quoted identifier, words or not, and replaces the values', async () => {
+    const dataSource = await typeorm({ type: 'postgres', url, driver: loadDriver('pg') });
+    const recorded = await watch(dataSource, { captureParameters: false });
+
+    await dataSource.query(
+      `SELECT "displayName" AS "Display Name" FROM "values_account" /* user=${EMAIL} */ WHERE "displayName" = 'Ada'`,
+    );
+    await settle();
+
+    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+    expect(recorded.map((entry) => entry.query)).toContain(
+      'SELECT "displayName" AS "Display Name" FROM "values_account" /* ? */ WHERE "displayName" = ?',
+    );
+  });
+});
+
+describe.runIf(mysqlUrls.length > 0).each(mysqlUrls)('read as MySQL, on %s', (type, url) => {
+  it('takes a double-quoted value as a string, and # as a comment', async () => {
+    const dataSource = await typeorm({
+      type,
+      url,
+      driver: loadDriver('mysql2'),
+      connectorPackage: 'mysql2',
+    });
+    const recorded = await watch(dataSource, { captureParameters: false });
+
+    await dataSource.query(`SELECT * FROM values_account WHERE email = "${EMAIL}"`);
+    await dataSource.query(
+      `SELECT * FROM values_account # it's the lookup\nWHERE email = '${EMAIL}'`,
+    );
+    await settle();
+
+    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+    expect(recorded.map((entry) => entry.query)).toEqual(
+      expect.arrayContaining([
+        'SELECT * FROM values_account WHERE email = ?',
+        'SELECT * FROM values_account /* ? */ WHERE email = ?',
+      ]),
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Prisma 6 and 7, SQLite and Postgres
 
@@ -235,44 +278,51 @@ describe.skipIf(installs.length > 0)('query values through the real Prisma', () 
   it.skip('needs NESTLENS_PRISMA_DIRS', () => undefined);
 });
 
-describe.runIf(installs.length > 0).each(installs)('on Prisma $label', ({ make }) => {
-  it('masks the values bound to a sensitive column, in the SQL Prisma sends', async () => {
-    const prisma = make();
-    cleanups.push(() => prisma.$disconnect());
-    await prisma.user.deleteMany();
-    const recorded = await watchPrisma(prisma, { captureParameters: true });
+describe.runIf(installs.length > 0).each(installs)(
+  'on Prisma $label',
+  ({ make, engine, provider }) => {
+    it('masks the values bound to a sensitive column, in the SQL Prisma sends', async () => {
+      const prisma = make();
+      cleanups.push(() => prisma.$disconnect());
+      await prisma.user.deleteMany();
+      const recorded = await watchPrisma(prisma, { captureParameters: true });
 
-    await prisma.user.create({ data: { email: EMAIL, name: 'Ada' } });
-    await prisma.user.findUnique({ where: { email: EMAIL } });
-    await prisma.user.findMany({ where: { email: { in: [EMAIL, 'grace@example.com'] } } });
-    await settle();
+      await prisma.user.create({ data: { email: EMAIL, name: 'Ada' } });
+      await prisma.user.findUnique({ where: { email: EMAIL } });
+      await prisma.user.findMany({ where: { email: { in: [EMAIL, 'grace@example.com'] } } });
+      await settle();
 
-    const withValues = recorded.filter((entry) => (entry.parameters ?? []).length > 0);
-    expect(withValues.length).toBeGreaterThanOrEqual(3);
-    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
-    expect(JSON.stringify(recorded)).not.toContain('grace@example.com');
-    expect(withValues.some((entry) => entry.parameters?.includes('Ada'))).toBe(true);
-  });
+      const withValues = recorded.filter((entry) => (entry.parameters ?? []).length > 0);
+      expect(withValues.length).toBeGreaterThanOrEqual(3);
+      expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+      expect(JSON.stringify(recorded)).not.toContain('grace@example.com');
+      expect(withValues.some((entry) => entry.parameters?.includes('Ada'))).toBe(true);
+    });
 
-  it('keeps no value in a statement or an error where parameters are not recorded', async () => {
-    const prisma = make();
-    cleanups.push(() => prisma.$disconnect());
-    await prisma.user.deleteMany();
-    await prisma.user.create({ data: { email: EMAIL } });
-    const recorded = await watchPrisma(prisma, { captureParameters: false });
+    it('keeps no value in a statement or an error where parameters are not recorded', async () => {
+      const prisma = make();
+      cleanups.push(() => prisma.$disconnect());
+      await prisma.user.deleteMany();
+      await prisma.user.create({ data: { email: EMAIL } });
+      const recorded = await watchPrisma(prisma, { captureParameters: false });
 
-    await expect(prisma.user.create({ data: { email: EMAIL } })).rejects.toThrow();
-    await prisma.$queryRawUnsafe(`SELECT * FROM "User" WHERE "email" = '${EMAIL}' AND "id" > 0`);
-    await settle();
+      await expect(prisma.user.create({ data: { email: EMAIL } })).rejects.toThrow();
+      await prisma.$queryRawUnsafe(`SELECT * FROM "User" WHERE "email" = '${EMAIL}' AND "id" > 0`);
+      await settle();
 
-    expect(JSON.stringify(recorded)).not.toContain(EMAIL);
-    expect(recorded.some((entry) => entry.error?.includes('Unique constraint failed'))).toBe(true);
-    expect(
-      recorded.some(
-        (entry) =>
-          entry.literalsRemoved === true &&
-          entry.query === 'SELECT * FROM "User" WHERE "email" = ? AND "id" > ?',
-      ),
-    ).toBe(true);
-  });
-});
+      expect(JSON.stringify(recorded)).not.toContain(EMAIL);
+      expect(recorded.some((entry) => entry.error?.includes('Unique constraint failed'))).toBe(
+        true,
+      );
+      // Prisma 6's Rust engine on SQLite takes a double-quoted run that names no
+      // column as a string, so there every one of them is read as a value.
+      const expected =
+        provider === 'sqlite' && engine === 'query engine'
+          ? 'SELECT * FROM ? WHERE ? = ? AND ? > ?'
+          : 'SELECT * FROM "User" WHERE "email" = ? AND "id" > ?';
+      expect(
+        recorded.some((entry) => entry.literalsRemoved === true && entry.query === expected),
+      ).toBe(true);
+    });
+  },
+);

@@ -30,10 +30,11 @@ describe('query parameters', () => {
 
   const record = async (
     config: NestLensConfig,
-    data: { query: string; parameters?: unknown[]; source: string } = {
+    data: { query: string; parameters?: unknown[]; source: string; dialect?: string } = {
       query: INSERT,
       parameters: VALUES,
       source: 'typeorm',
+      dialect: 'postgres',
     },
   ): Promise<Record<string, unknown>> => {
     const moduleRef = await Test.createTestingModule({

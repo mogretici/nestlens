@@ -132,6 +132,10 @@ describe('withoutQueriedValues', () => {
     'invalid input value for enum nl_role: "superuser"',
     'Key (email)=(ada@example.com) already exists.',
     `  sql: "SELECT * FROM users WHERE email = 'ada@example.com'"`,
+    "Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ada@example.com).",
+    'value "forty-two" is out of range for type integer',
+    'column "ada@example.com" does not exist',
+    'E11000 duplicate key error collection: db.users index: email_1 dup key: { email: "ada@example.com" }',
   ])('lets no shape past the test every line is given first: %s', (line) => {
     const message = `Error: the query failed\n    at Query.run (query.js:1:1)\n${line}`;
     const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);

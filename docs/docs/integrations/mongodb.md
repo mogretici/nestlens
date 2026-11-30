@@ -226,7 +226,13 @@ field in every filter, update and document. See
 field: only the term `query` itself masks it. A field name built from data —
 `{ ['prefs.' + email]: 1 }` — is a field name all the same, and stays in it. `error` is the server's text and
 can quote a value — a duplicate key error names the key it refused,
-`dup key: { email: "ada@example.com" }` — as SQL drivers' messages do.
+`dup key: { email: "ada@example.com" }` — as SQL drivers' messages do. Where
+[parameters are not recorded](../watchers/query.md#parameters) — by default
+outside `development`, `local` and `test` — the command document is left out,
+and the duplicate key keeps its index and field names and loses its values:
+`index: tenant_1_email_1 dup key: { tenant: ***REDACTED***, email: ***REDACTED*** }`,
+a string, a number, an `ObjectId(…)` or a nested document alike (measured on
+MongoDB through the native driver 6).
 
 ## Supported versions
 
