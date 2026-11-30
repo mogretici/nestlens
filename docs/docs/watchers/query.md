@@ -88,7 +88,8 @@ tool, records them — which is what the default does in development.
 Where they are recorded, a value bound to a column a masking term covers is
 masked — `"password" = $1`, `INSERT INTO "user" ("email", "password") VALUES
 ($1, $2)` — and so is a value no column is read beside, in a statement that
-mentions such a name (`crypt($1, …)` next to `"password"`), as
+mentions such a name (`crypt($1, …)` next to `"password"`), and every value
+of a statement on a table a term covers (`"password_resets"."code" = $1`), as
 [Data Masking](../security/data-masking.md#query-parameters) describes. A MongoDB command's document holds
 its values, so it follows the same setting; the command's shape, values taken
 out, is always recorded.
@@ -485,10 +486,23 @@ so what reaches it is narrow:
   `false` switches plans off everywhere; the startup line says
   `query plans on` where they are on.
 
+  [`captureParameters`](#parameters) follows the default environments, not
+  `explain.allowedEnvironments`: widening one does not widen the other. With
+  plans allowed in production and parameters not recorded there, a statement
+  whose literals were removed is refused with `literals-removed`, a statement
+  with placeholders on MySQL, MariaDB and SQLite with `missing-parameters`, and
+  Postgres plans only parameterised statements, generically. To plan with the
+  values, record them there too:
+
   ```typescript
   NestLensModule.forRoot({
     authorization: { allowedEnvironments: ['production'], canAccess: isAdmin },
-    watchers: { query: { explain: { allowedEnvironments: ['production'] } } },
+    watchers: {
+      query: {
+        explain: { allowedEnvironments: ['production'] },
+        captureParameters: true, // plans need the values; the default leaves them out here
+      },
+    },
   })
   ```
 

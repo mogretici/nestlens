@@ -53,7 +53,7 @@ always mean the same thing is recorded: where the two differ, the table says so.
 | Mail | Sent mail, with an in-browser preview | [`mail`](./watchers/mail.md) | Sent mail: recipients, subject and content |
 | Model | Eloquent model events | [`model`](./watchers/model.md) | TypeORM and Prisma model operations |
 | Notification | Sent notifications | [`notification`](./watchers/notification.md) | Notifications on email, SMS, push, socket and webhook channels |
-| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries and MongoDB commands (Mongoose and the native driver), their parameters and duration, and the statements a request ran over and over (N+1) |
+| Query | Raw SQL, bindings and execution time | [`query`](./watchers/query.md) | TypeORM and Prisma queries and MongoDB commands (Mongoose and the native driver), their duration and — by default in development only — their parameters, and the statements a request ran over and over (N+1) |
 | Redis | Redis commands | [`redis`](./watchers/redis.md) | Redis commands, their arguments and duration |
 | Request | Requests, headers, session and response | [`request`](./watchers/request.md) | HTTP requests and responses, headers, bodies and timing |
 | Schedule | Scheduled tasks and their output | [`schedule`](./watchers/schedule.md) | `@Cron`, `@Interval` and `@Timeout` tasks |

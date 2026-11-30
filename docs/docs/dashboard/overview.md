@@ -110,8 +110,9 @@ Each entry type displays relevant payload data:
   opens with an **N+1 Queries** callout naming each statement, how many times
   it ran and for how long, with **View the runs** — the queries list narrowed
   to that request's runs ([N+1 detection](../watchers/query.md#n1-detection))
-- Query parameters and results; an **Explain** button on a query asks the
-  database for its plan ([query plans](../watchers/query.md#query-plans-explain))
+- A query's statement, its parameters where they are recorded and its error;
+  an **Explain** button on a query asks the database for its plan
+  ([query plans](../watchers/query.md#query-plans-explain))
 - Exception stack traces
 - Job data and results
 - And much more
