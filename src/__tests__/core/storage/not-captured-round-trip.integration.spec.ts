@@ -117,6 +117,37 @@ describe('the fields an entry lists as not captured', () => {
   );
 
   it.each(['memory', 'sqlite', 'redis'])(
+    '%s hands back a response recorded as null as null, not as absent',
+    async (name) => {
+      const backend = backends.find((candidate) => candidate.name === name);
+      if (!backend) return;
+      await backend.storage.clear();
+      // The default terms: `response` would rightly mask `responseData` itself.
+      const collector = new CollectorService(
+        backend.storage,
+        {} as NestLensConfig,
+        new DataMaskerService({}),
+      );
+
+      await collector.collect('graphql', {
+        operationType: 'query',
+        query: '{ boom }',
+        queryHash: 'h',
+        duration: 1,
+        statusCode: 200,
+        hasErrors: true,
+        responseData: null,
+      });
+      await collector.flush();
+
+      const [stored] = await backend.storage.find({ type: 'graphql' });
+
+      expect(stored.payload).toHaveProperty('responseData', null);
+      await collector.onModuleDestroy();
+    },
+  );
+
+  it.each(['memory', 'sqlite', 'redis'])(
     '%s keeps them on a request, next to the fields that were recorded',
     async (name) => {
       const backend = backends.find((candidate) => candidate.name === name);

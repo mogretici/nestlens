@@ -252,6 +252,13 @@ describeMercurius('Mercurius, running', () => {
     expect(payload).not.toHaveProperty('notCaptured');
   });
 
+  it('records a failed operation whose data was null as null', async () => {
+    const payload = await run('{ boom }', { captureResponse: true });
+
+    expect(payload.hasErrors).toBe(true);
+    expect(payload).toHaveProperty('responseData', null);
+  });
+
   it('says captureResponse kept the response out when it is off, as it is by default', async () => {
     const payload = await run('{ hello }');
 

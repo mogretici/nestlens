@@ -89,6 +89,15 @@ describe('the response of a GraphQL operation', () => {
     expect(panel).not.toHaveTextContent('Not recorded');
   });
 
+  it('shows a response recorded as null as null', () => {
+    draw(operation({ hasErrors: true, responseData: null }));
+
+    const panel = responsePanel();
+    expect(panel).toHaveTextContent('null');
+    expect(panel).not.toHaveTextContent('Not recorded');
+    expect(panel).not.toHaveTextContent('Not captured');
+  });
+
   it('says nothing was recorded for an entry from before entries said why', () => {
     draw(operation({}));
 

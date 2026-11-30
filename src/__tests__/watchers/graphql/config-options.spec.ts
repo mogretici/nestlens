@@ -127,6 +127,13 @@ describe('captureResponse', () => {
     expect(JSON.stringify(entry?.responseData)).toContain('7');
   });
 
+  it('records a response whose data was null as null, which is what the client got', async () => {
+    const entry = await record({ captureResponse: true }, query, [], null);
+
+    expect(entry).toHaveProperty('responseData', null);
+    expect(entry).not.toHaveProperty('notCaptured');
+  });
+
   it('leaves it out by default', async () => {
     const entry = await record({}, query, [], { order: { id: '7' } });
 

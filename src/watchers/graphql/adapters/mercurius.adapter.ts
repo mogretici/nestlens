@@ -355,15 +355,19 @@ export class MercuriusAdapter extends BaseGraphQLAdapter {
         // Sanitized and bounded as the Apollo adapter's. `captureResponse` was
         // never read here, so a Mercurius application that turned it on
         // recorded no response at all.
-        const responseData =
-          adapter.config.captureResponse && execution.data
-            ? sanitizeResponse(
-                execution.data,
-                adapter.config.sensitiveVariables,
-                adapter.config.maxResponseSize,
-                adapter.config.maskReplacement,
-              )
-            : undefined;
+        // `data: null`, a failed operation's, is recorded as what it is.
+        const responseData = !adapter.config.captureResponse
+          ? undefined
+          : execution.data === null
+            ? null
+            : execution.data
+              ? sanitizeResponse(
+                  execution.data,
+                  adapter.config.sensitiveVariables,
+                  adapter.config.maxResponseSize,
+                  adapter.config.maskReplacement,
+                )
+              : undefined;
 
         // Get field traces
         const fieldTraces = tracking.fieldTracer?.isActive()
