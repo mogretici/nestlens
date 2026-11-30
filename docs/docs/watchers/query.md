@@ -137,7 +137,9 @@ The values do not reach storage by the two other ways they used to:
   `Duplicate entry '***REDACTED***' for key 'users.email'`, `Incorrect integer
   value: '***REDACTED***' for column 'age'`, `invalid input syntax for type
   integer: "***REDACTED***"`, `invalid input value for enum role:
-  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.`,
+  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.` (and
+  `… is still referenced from table`, both keys of `… conflicts with existing
+  key …`), `Failing row contains (***REDACTED***).`,
   `value "***REDACTED***" is out of range for type integer`, `column
   "***REDACTED***" does not exist` — a column named in double quotes is often a
   value someone meant as a string — SQL Server's `The duplicate key value
@@ -154,12 +156,18 @@ The values do not reach storage by the two other ways they used to:
 - **The same error, wherever else it is recorded.** A failed query's message
   reaches more entries than the query's: the exception the request ended in
   (its message, its stack, its cause's), the failed request's
-  `responseBody.error`, the line Nest's ExceptionsHandler logs for it, a
-  GraphQL operation's errors, and a job's or a schedule's `error`. The
-  collector takes the same values out of each, by the same setting. Nest 11
-  logs the error as `util.inspect` prints it, with the driver's own fields
-  after the stack, so in that line mysql2's `sql` reads with its literals
-  replaced by `?` and pg's `detail` loses its value too. A Prisma message
+  `responseBody.error`, every log line (the one Nest's ExceptionsHandler logs
+  for it among them), a GraphQL operation's errors and their `extensions` —
+  Apollo's `stacktrace` — a batch's `errors`, and a job's or a schedule's
+  `error`. The collector takes the same values out of each, by the same
+  setting. Nest 11 logs the error as `util.inspect` prints it, with its own
+  fields after the stack, and a thrown plain object is recorded as its JSON;
+  in either form a statement field — TypeORM's `query`, mysql2's `sql`, pg's
+  `internalQuery` and `where` — reads with its literals replaced by `?`, the
+  values it was bound with — TypeORM's `parameters`, Knex's `bindings` — read
+  `***REDACTED***`, and pg's `detail` loses its value too. A thrown object's
+  JSON is read before it is cut to 500 characters, so a value the cut would
+  split goes whole. A Prisma message
   prints the call it refused, argument values included, between its
   ``Invalid `prisma.user.create()` invocation`` header and the line that says
   what failed: the call is replaced by `***REDACTED***` there, and the header

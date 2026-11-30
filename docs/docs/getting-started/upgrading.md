@@ -56,10 +56,14 @@ Check these, in this order:
    MySQL's and MariaDB's, Postgres's, SQL Server's duplicate key and MongoDB's
    `E11000 … dup key: { … }` — in the query's entry and in every field of
    another entry that carries an error as text: every log line's message and
-   stack (the line Nest's ExceptionsHandler logs among them, whose `sql:`
-   field reads with `?`), an exception's message and stack and its cause's,
-   the failed request's `responseBody.error`, a GraphQL operation's errors, a
-   job's or schedule's `error`. Only those formats are read, and an ordinary
+   stack (the line Nest's ExceptionsHandler logs among them), an exception's
+   message and stack and its cause's, the failed request's
+   `responseBody.error`, a GraphQL operation's errors and their `extensions`,
+   a batch's `errors`, a job's or schedule's `error`. There, and in a thrown
+   plain object's JSON before it is cut to 500 characters, a statement field
+   (TypeORM's `query`, mysql2's `sql`, pg's `internalQuery` and `where`) reads
+   with `?` and a bound-values field (TypeORM's `parameters`, Knex's
+   `bindings`) reads `***REDACTED***`. Only those formats are read, and an ordinary
    line is stored as it was: `value "…"`, `column "…"` and `Key (…)=(…)` count
    only with the text Postgres follows them with, so `Feature flag value
    "checkout_v2" is now enabled` keeps its value. A log's `metadata` is left
@@ -148,7 +152,10 @@ turns **Explain** off with the reason. See
 
 The collector reads the same formats wherever else the error lands — every
 log line, an exception's message and stack, a failed request's error body, a
-GraphQL operation's errors — and reads nothing else there: an application's
+GraphQL operation's errors and their extensions, a batch's errors — along
+with the fields an ORM's or a driver's error prints there (TypeORM's `query`
+and `parameters`, mysql2's `sql`, pg's `detail`, `where` and
+`internalQuery`), and reads nothing else there: an application's
 own line that happens to say `value "dark"`, `column "status"` or `Key
 (en)=(Welcome)` is stored as it was, because those three are taken out only
 with the text Postgres follows them with. A value that holds a newline is
