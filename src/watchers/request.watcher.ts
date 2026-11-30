@@ -24,7 +24,7 @@ import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '.
 import { describeThrown, thrownMaskingFor } from './thrown-value';
 import { assignKey } from '../core/safe-assign';
 import { capturePayload } from './capture-payload';
-import { CaptureOption, notCaptured } from './not-captured';
+import { CaptureOption, copyOf, notCaptured } from './not-captured';
 import { markStructure } from '../core/payload-structure';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { REQUEST_ID_HEADER } from './request-id-header';
@@ -232,7 +232,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
             isGraphQL,
             ...nPlusOne,
             ...replayOf,
-            ...this.keptOutOf('answered'),
+            ...copyOf(this.keptOut.answered),
           };
 
           this.collector.collect('request', payload, requestId);
@@ -311,7 +311,7 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
               ...nPlusOne,
               ...replayOf,
               // The response recorded is the error, whatever `captureResponse` says.
-              ...this.keptOutOf('failed'),
+              ...copyOf(this.keptOut.failed),
             };
 
             // Awaited inside the hold: `collect` buffers the entry only after
@@ -338,17 +338,6 @@ export class RequestWatcher implements NestInterceptor, ReportsWatcherStatus {
     const socket = (request as { socket?: unknown }).socket;
     const origin = this.replays?.originOf(socket);
     return origin === undefined ? {} : { replayOf: origin };
-  }
-
-  /**
-   * A copy of what the options keep out, for one entry. The list is decided
-   * once; each entry gets its own, so nothing that changes one entry — a
-   * filter, a storage of the application's, a collector with masking off —
-   * reaches another.
-   */
-  private keptOutOf(path: 'answered' | 'failed'): Pick<RequestEntry['payload'], 'notCaptured'> {
-    const list = this.keptOut[path].notCaptured;
-    return list ? { notCaptured: list.map((item) => ({ ...item })) } : {};
   }
 
   /** What the capture options keep out of this watcher's entries. */

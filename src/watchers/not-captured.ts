@@ -32,3 +32,16 @@ export const notCaptured = <F extends string>(
 
   return omitted.length > 0 ? { notCaptured: omitted } : {};
 };
+
+/**
+ * A copy of a list `notCaptured` decided once, for one entry.
+ *
+ * A watcher whose options cannot change decides the list at startup; each
+ * entry still gets its own, so nothing that changes one entry — a filter, a
+ * storage of the application's, a collector with masking off — reaches
+ * another. Nothing is allocated when the list is empty.
+ */
+export const copyOf = <F extends string>(kept: {
+  notCaptured?: NotCaptured<F>[];
+}): { notCaptured?: NotCaptured<F>[] } =>
+  kept.notCaptured ? { notCaptured: kept.notCaptured.map((item) => ({ ...item })) } : {};

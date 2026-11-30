@@ -139,6 +139,33 @@ describe('query parameters', () => {
       ]);
     });
 
+    it('gives each entry a list of its own', async () => {
+      process.env.NODE_ENV = 'production';
+      const moduleRef = await Test.createTestingModule({
+        imports: [DiscoveryModule],
+        providers: [
+          QueryWatcher,
+          { provide: CollectorService, useValue: collector },
+          { provide: NESTLENS_CONFIG, useValue: { watchers: { query: true } } },
+        ],
+      }).compile();
+      const handle = (
+        moduleRef.get(QueryWatcher) as unknown as {
+          handleQuery: (data: unknown) => void;
+        }
+      ).handleQuery.bind(moduleRef.get(QueryWatcher));
+
+      handle({ query: 'SELECT 1', duration: 1, source: 'typeorm' });
+      handle({ query: 'SELECT 2', duration: 1, source: 'typeorm' });
+      const [first, second] = collector.collect.mock.calls.map(
+        ([, payload]) => payload as { notCaptured: unknown[] },
+      );
+
+      expect(first.notCaptured).not.toBe(second.notCaptured);
+      first.notCaptured.pop();
+      expect(second.notCaptured).toHaveLength(1);
+    });
+
     it('lists nothing as not captured where they are recorded', async () => {
       process.env.NODE_ENV = 'development';
 

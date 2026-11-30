@@ -43,7 +43,7 @@ import { createTermMatcher } from '../../core/term-matcher';
 import { cachedParameterColumns } from './parameter-columns';
 import { redactErrorValues } from './error-values';
 import { cachedRemoveSqlLiterals, SqlDialect } from './sql-literals';
-import { notCaptured } from '../not-captured';
+import { copyOf, notCaptured } from '../not-captured';
 
 export interface QueryData {
   query: string;
@@ -269,6 +269,8 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
   private readonly mongo = new MongoCommandMonitor((data) => this.handleQuery(data), this.logger);
   /** `captureParameters`, or by default whether this is an environment a plan may be asked in. */
   private readonly recordsParameters: boolean;
+  /** Whether `captureParameters` keeps them out, decided once; each entry gets a copy. */
+  private readonly parametersKeptOut: Pick<QueryEntry['payload'], 'notCaptured'>;
   /** Whether a column's name is one a body or query parameter would be masked under. */
   private readonly isSensitiveColumn: (column: string) => boolean;
   private readonly maskReplacement: string;
@@ -288,6 +290,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     const masking = nestlensConfig.security?.dataMasking;
     this.recordsParameters = recordsQueryParameters(nestlensConfig);
+    this.parametersKeptOut = notCaptured({
+      field: 'parameters',
+      option: 'watchers.query.captureParameters',
+      on: this.recordsParameters,
+    });
     this.isSensitiveColumn = createTermMatcher(resolveSensitiveParams(masking?.sensitiveParams));
     this.maskReplacement = maskReplacementOf(masking?.maskReplacement);
   }
@@ -907,11 +914,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       source: data.source,
       connection: data.connection,
       ...(data.success === false ? { error: errorSummary(data.error, data.source, redact) } : {}),
-      ...notCaptured({
-        field: 'parameters',
-        option: 'watchers.query.captureParameters',
-        on: this.recordsParameters,
-      }),
+      ...copyOf(this.parametersKeptOut),
     };
 
     // The N+1 finding names the statement on the request's entry, so it is
