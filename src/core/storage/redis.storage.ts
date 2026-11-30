@@ -119,11 +119,32 @@ const addTagReference = (
   field: string,
   tags: string[],
 ): void => {
-  (pipeline as unknown as TagReferenceWriter)[ADD_TAG_REFERENCE_COMMAND](key, field, ...tags);
+  (pipeline as unknown as TagReferenceWriter)[ADD_TAG_REFERENCE_COMMAND](
+    key,
+    field,
+    ...tags.map(encodeURIComponent),
+  );
 };
 
 /** Separates the tags in an entry's `{id}:t` reference. */
 const TAG_SEPARATOR = '\n';
+
+/**
+ * The tags an `{id}:t` reference names.
+ *
+ * Each is written URI-encoded, so no tag can hold the separator: a tag is
+ * data — an event's name, whatever a `tags` callback built — and one holding a
+ * line break was read back as two, leaving its own index holding the id. A
+ * value that does not decode is taken as it is.
+ */
+const tagsInReference = (reference: string | null | undefined): string[] =>
+  (reference ? reference.split(TAG_SEPARATOR) : []).map((tag) => {
+    try {
+      return decodeURIComponent(tag);
+    } catch {
+      return tag;
+    }
+  });
 
 /**
  * How many ids one pipeline carries.
@@ -1789,7 +1810,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
         // Redis removes a set when its last member goes, so nothing is left
         // behind empty.
         const tags = new Set(tagError ? [] : ((tagValue as string[]) ?? []));
-        for (const tag of tagsRef ? tagsRef.split(TAG_SEPARATOR) : []) tags.add(tag);
+        for (const tag of tagsInReference(tagsRef)) tags.add(tag);
         for (const tag of tags) {
           writer.srem(this.key('tags', 'index', tag), id);
         }
