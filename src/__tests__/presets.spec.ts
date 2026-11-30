@@ -67,6 +67,14 @@ describe('the failures-only preset', () => {
 
   it.each([
     ['a thrown exception', 'exception', {}, true],
+    ['an exception a request was answered 5xx for', 'exception', { status: 503 }, true],
+    ['an exception a request was answered 4xx for', 'exception', { status: 400 }, false],
+    [
+      'a resolver refusing a session',
+      'exception',
+      { status: 401, context: 'GraphQL query Me me' },
+      false,
+    ],
     ['a failed operation', 'graphql', { hasErrors: true, statusCode: 500 }, true],
     ['a query the caller got wrong', 'graphql', { hasErrors: true, statusCode: 400 }, false],
     ['an operation that worked', 'graphql', { hasErrors: false, statusCode: 200 }, false],

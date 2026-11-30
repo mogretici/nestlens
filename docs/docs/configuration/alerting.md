@@ -175,7 +175,9 @@ is one alert:
 - **An exception an HTTP request ended in** carries the status the request was
   answered with (`status` on the entry). Below 500 it is not a failure — a
   `BadRequestException`, or a missing record your own exception filter answers
-  with a 404 — and it is still recorded, on the Exceptions page as before.
+  with a 404 — and it is still recorded, on the Exceptions page as before,
+  except under `preset: 'failures-only'`, which keeps exceptions by this same
+  rule.
 - **The request and its exception are one failure.** Both are recorded, and
   `'failures'` sends whichever arrives first — usually the exception, which
   carries the message — and not the other.

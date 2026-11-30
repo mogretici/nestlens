@@ -2,6 +2,7 @@ import { Entry, EntryType } from './types';
 import { NestLensConfig } from './nestlens.config';
 import { DEFAULT_ALWAYS, rateKeeps } from './core/sampling';
 import { isThenable } from './core/thenable';
+import { exceptionIsFailure, operationIsFailure } from './core/failures';
 
 /**
  * A configuration written out for a job people keep having to write themselves.
@@ -30,17 +31,17 @@ const FAILURE_TYPES: EntryType[] = ['exception', 'graphql', 'request', 'job', 's
 /**
  * Whether an entry is a failure, for the preset's own filter.
  *
- * Exceptions are failures by definition. The rest are kept only when they went
- * wrong — and a 4xx is deliberately not among them: a malformed query or a bad
- * request is the caller's mistake, and since the same entries drive an alerting
- * webhook, keeping them lets anyone with curl page whoever is on call.
+ * Each is kept only when it went wrong — and a 4xx is deliberately not among
+ * them: a malformed query, a bad request or a refused session is the caller's
+ * mistake. Exceptions and operations go by the rule a failures webhook pages
+ * by (`core/failures.ts`), so what is kept and what pages are the same.
  */
 const isFailure = (entry: Entry): boolean => {
   switch (entry.type) {
     case 'exception':
-      return true;
+      return exceptionIsFailure(entry);
     case 'graphql':
-      return entry.payload.hasErrors === true && (entry.payload.statusCode ?? 500) >= 500;
+      return operationIsFailure(entry);
     case 'request':
       // A request whose handler threw is a failure however the application's
       // own exception filter answered it — a catch-all filter can turn any
