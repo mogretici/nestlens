@@ -54,15 +54,20 @@ Check these, in this order:
    failed query's error loses the value it quotes in the
    [formats listed](../watchers/query.md#where-parameters-are-not-recorded) —
    MySQL's and MariaDB's, Postgres's, SQL Server's duplicate key and MongoDB's
-   `E11000 … dup key: { … }` — in the query's entry and in every other entry the
-   same error reaches: the exception and its cause, the failed request's
-   `responseBody.error`, the line Nest's ExceptionsHandler logs (whose `sql:`
-   field reads with `?`), a GraphQL operation's errors, a job's or schedule's
-   `error`. A Prisma error there keeps its header and the line that says what
-   failed, and loses the call it printed between them, argument values and
-   all. A search or alert matching the value in those finds it only in older
-   entries. On SQLite drivers other than better-sqlite3, a double-quoted name
-   reads `?` too.
+   `E11000 … dup key: { … }` — in the query's entry and in every field of
+   another entry that carries an error as text: every log line's message and
+   stack (the line Nest's ExceptionsHandler logs among them, whose `sql:`
+   field reads with `?`), an exception's message and stack and its cause's,
+   the failed request's `responseBody.error`, a GraphQL operation's errors, a
+   job's or schedule's `error`. Only those formats are read, and an ordinary
+   line is stored as it was: `value "…"`, `column "…"` and `Key (…)=(…)` count
+   only with the text Postgres follows them with, so `Feature flag value
+   "checkout_v2" is now enabled` keeps its value. A log's `metadata` is left
+   to masking by name. A Prisma error there keeps its header and the line that
+   says what failed, and loses the call it printed between them, argument
+   values and all. A search or alert matching the value in those finds it only
+   in older entries. On SQLite drivers other than better-sqlite3, a
+   double-quoted name reads `?` too.
 4. **Production is read from `authorization.environmentVariable` by
    `stackTraceSanitization: 'partial'` and by NestLens's own API**, as it
    already was by the dashboard's gate, query plans and replay. If you set that
@@ -140,6 +145,15 @@ they ran. A query's page on the dashboard says *Values removed — parameters
 are not recorded in this environment* when its literals were replaced, and
 turns **Explain** off with the reason. See
 [Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).
+
+The collector reads the same formats wherever else the error lands — every
+log line, an exception's message and stack, a failed request's error body, a
+GraphQL operation's errors — and reads nothing else there: an application's
+own line that happens to say `value "dark"`, `column "status"` or `Key
+(en)=(Welcome)` is stored as it was, because those three are taken out only
+with the text Postgres follows them with. A value that holds a newline is
+taken out to the line where it closes. What a log carries in its `metadata`
+is masked by name, as any other field is.
 
 ### Production is read from one variable everywhere
 

@@ -144,7 +144,13 @@ The values do not reach storage by the two other ways they used to:
   is (***REDACTED***).`, and MongoDB's `E11000 … dup key: { email:
   ***REDACTED*** }`, its field names kept. SQLite and Prisma (`Unique constraint failed on the
   fields: (`email`)`) quote none. Formats other than these are kept as the
-  driver wrote them.
+  driver wrote them. `value "…"`, `column "…"` and `Key (…)=(…)` are words an
+  application logs too, and are read only with the text Postgres follows them
+  with — `" is out of range for type`, `" does not exist`, `) already exists`
+  — so `Feature flag value "checkout_v2" is now enabled` is kept as it was.
+  The other openings are a driver's alone: in a message cut before its value
+  ends, the rest of the line goes with the value. A value holding a newline is
+  taken out to the line where it closes, four lines below at most.
 - **The same error, wherever else it is recorded.** A failed query's message
   reaches more entries than the query's: the exception the request ended in
   (its message, its stack, its cause's), the failed request's
@@ -157,7 +163,10 @@ The values do not reach storage by the two other ways they used to:
   prints the call it refused, argument values included, between its
   ``Invalid `prisma.user.create()` invocation`` header and the line that says
   what failed: the call is replaced by `***REDACTED***` there, and the header
-  and that line stay.
+  and that line stay. A log's `metadata` is the application's data and is
+  left to [masking by name](../security/data-masking.md#how-a-field-name-is-matched):
+  a driver's message logged as `{ sqlMessage: e.message }` keeps its value
+  unless the key is a masking term.
 
 Where they are recorded, both stay as they ran.
 

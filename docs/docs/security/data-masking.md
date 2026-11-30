@@ -258,7 +258,7 @@ nothing here can decide about it, and these watchers record what they are shown:
 | Redis | command arguments | `SET session:1 <value>` is positional in the same way. |
 | Cache | `value` | Seeing what was cached is the reason the watcher exists. |
 | Mail | `text`, `html` | Free text. A token pasted into an email body reads like any other sentence. |
-| Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. A database's own messages are the exception: where query parameters are not recorded, the value a failed query quotes — `Duplicate entry '…'`, `invalid input syntax for type integer: "…"`, `Key (email)=(…)`, the call a Prisma error prints — is [taken out](../watchers/query.md#where-parameters-are-not-recorded) of the exception, its cause, the failed request, the log line and the GraphQL errors as well as the query's entry. |
+| Exception | `message` | Free text as well: an application that interpolates a token into an error message puts the value inside a sentence. Stack traces are handled separately by `stackTraceSanitization`. A database's own messages are the exception: where query parameters are not recorded, the value a failed query quotes — `Duplicate entry '…'`, `invalid input syntax for type integer: "…"`, `Key (email)=(…)`, the call a Prisma error prints — is [taken out](../watchers/query.md#where-parameters-are-not-recorded) of the exception, its cause, the failed request, every log line and the GraphQL errors as well as the query's entry; an application's own line is kept as it was. |
 
 Three things do get masked wherever they appear, because their shape is
 unambiguous:
