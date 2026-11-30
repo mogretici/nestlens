@@ -1,5 +1,5 @@
 import { EntryType } from '../types';
-import { redactErrorValues } from '../watchers/query/error-values';
+import { mayQuoteErrorValues, redactErrorValues } from '../watchers/query/error-values';
 import { removeSqlLiterals } from '../watchers/query/sql-literals';
 
 /**
@@ -67,10 +67,23 @@ const withoutPrismaCalls = (lines: readonly string[], replacement: string): stri
   return result;
 };
 
+/** What an inspected `sql:` line and a Prisma header start with, tested on the whole text. */
+const OTHER_ANCHORS = /sql: |Invalid `/;
+
+/**
+ * Whether `text` can hold anything taken out here. Most texts — every info
+ * line a busy application logs — hold none, and are let through on one test
+ * of the whole text rather than split and read line by line.
+ */
+const mayQuoteValues = (text: string): boolean =>
+  OTHER_ANCHORS.test(text) || mayQuoteErrorValues(text);
+
 const lineByLine = (text: string, replacement: string): string =>
-  withoutPrismaCalls(text.split('\n'), replacement)
-    .map((line) => unquotedLine(line, replacement))
-    .join('\n');
+  !mayQuoteValues(text)
+    ? text
+    : withoutPrismaCalls(text.split('\n'), replacement)
+        .map((line) => unquotedLine(line, replacement))
+        .join('\n');
 
 const redactedField = (holder: Payload, key: string, replacement: string): Payload | undefined => {
   const value = holder[key];

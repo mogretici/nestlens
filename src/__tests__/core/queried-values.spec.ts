@@ -122,6 +122,24 @@ describe('withoutQueriedValues', () => {
     );
   });
 
+  // Every text is tested once, whole, before it is read line by line; a shape
+  // that test missed would be let through untouched.
+  it.each([
+    "Duplicate entry 'ada@example.com' for key 'users.email'",
+    "Incorrect integer value: 'forty-two' for column 'age' at row 1",
+    "Truncated incorrect DOUBLE value: 'abc-secret'",
+    'invalid input syntax for type integer: "forty-two"',
+    'invalid input value for enum nl_role: "superuser"',
+    'Key (email)=(ada@example.com) already exists.',
+    `  sql: "SELECT * FROM users WHERE email = 'ada@example.com'"`,
+  ])('lets no shape past the test every line is given first: %s', (line) => {
+    const message = `Error: the query failed\n    at Query.run (query.js:1:1)\n${line}`;
+    const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
+
+    expect(kept).not.toBe(message);
+    expect(kept).not.toMatch(/ada@example\.com|forty-two|abc-secret|superuser/);
+  });
+
   it('leaves what is the application’s data to the masker', () => {
     const payload = { level: 'error', message: 'saved', metadata: { note: DUPLICATE } };
 

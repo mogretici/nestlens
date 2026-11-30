@@ -39,6 +39,17 @@ const SHAPES: readonly ValueShape[] = [
   },
 ];
 
+/**
+ * Whether `text` may hold one of the shapes above: what precedes each value,
+ * in one test. A text it does not match quotes no value, and a caller with
+ * many texts to look at — every log line — can skip it without reading it
+ * line by line.
+ */
+export const mayQuoteErrorValues = (() => {
+  const anchors = new RegExp(SHAPES.map(({ before }) => before.source).join('|'));
+  return (text: string): boolean => anchors.test(text);
+})();
+
 export function redactErrorValues(message: string, replacement: string): string {
   let redacted = message;
 
