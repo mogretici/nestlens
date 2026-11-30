@@ -12,6 +12,9 @@ import { FamilyHashService } from './family-hash.service';
 import { NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { settled } from './thenable';
 import { InternalLogger } from './internal-logger';
+import { recordsQueryParameters } from './query-parameters';
+import { maskReplacementOf } from './mask-replacement';
+import { withoutQueriedValues } from './queried-values';
 
 /**
  * How long the final flush may take before shutdown proceeds without it.
@@ -93,6 +96,9 @@ export class CollectorService implements OnModuleDestroy {
     private readonly familyHashService?: FamilyHashService,
   ) {
     this.sampler = createSampler(this.config.sampling);
+    this.queriedValuesReplacement = recordsQueryParameters(this.config)
+      ? undefined
+      : maskReplacementOf(this.config.security?.dataMasking?.maskReplacement);
     this.readTrace = resolveTraceReader(this.config.openTelemetry);
     this.startFlushTimer();
   }
@@ -411,9 +417,11 @@ export class CollectorService implements OnModuleDestroy {
    * note has always described: watcher → collect() → DataMasker → storage.
    */
   private mask<E extends Entry>(entry: E): E {
+    const unquoted = this.withoutQueriedValues(entry);
     if (!this.dataMasker) {
-      return entry;
+      return unquoted;
     }
+    entry = unquoted;
 
     // By the entry type's shape, so a term reaches NestLens's own fields only
     // by their exact name — `code` used to take `statusCode`.
@@ -439,6 +447,22 @@ export class CollectorService implements OnModuleDestroy {
 
     return { ...entry, payload: masked } as E;
   }
+
+  /**
+   * Where query parameters are not recorded, the entry with the values a
+   * failed query's error quotes taken out of every field that carries one.
+   * See `withoutQueriedValues`.
+   */
+  private withoutQueriedValues<E extends Entry>(entry: E): E {
+    if (this.queriedValuesReplacement === undefined) return entry;
+
+    const payload = entry.payload as unknown as Record<string, unknown>;
+    const unquoted = withoutQueriedValues(entry.type, payload, this.queriedValuesReplacement);
+    return unquoted === payload ? entry : ({ ...entry, payload: unquoted } as unknown as E);
+  }
+
+  /** What a quoted value is replaced with; `undefined` where parameters are recorded. */
+  private readonly queriedValuesReplacement?: string;
 
   /**
    * Flush buffer to storage

@@ -36,9 +36,9 @@ import { resolveWatcherConfig } from '../watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, switchedOff, watcherDocs } from '../watcher-status';
 import { WatcherStatusService } from '../watcher-status.service';
 import { InternalLogger } from '../../core/internal-logger';
-import { environmentGate } from '../../core/environment-gate';
 import { resolveSensitiveParams } from '../../core/data-masker.service';
 import { maskReplacementOf } from '../../core/mask-replacement';
+import { recordsQueryParameters } from '../../core/query-parameters';
 import { createTermMatcher } from '../../core/term-matcher';
 import { cachedParameterColumns } from './parameter-columns';
 import { redactErrorValues } from './error-values';
@@ -241,8 +241,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     this.releaseStartupReport = statusService?.holdStartupReport() ?? (() => undefined);
 
     const masking = nestlensConfig.security?.dataMasking;
-    this.recordsParameters =
-      this.config.captureParameters ?? environmentGate(nestlensConfig, undefined).allowed;
+    this.recordsParameters = recordsQueryParameters(nestlensConfig);
     this.isSensitiveColumn = createTermMatcher(resolveSensitiveParams(masking?.sensitiveParams));
     this.maskReplacement = maskReplacementOf(masking?.maskReplacement);
   }

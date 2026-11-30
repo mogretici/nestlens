@@ -119,6 +119,19 @@ The values do not reach storage by the two other ways they used to:
   "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.` SQLite and
   Prisma (`Unique constraint failed on the fields: (`email`)`) quote none.
   Formats other than these are kept as the driver wrote them.
+- **The same error, wherever else it is recorded.** A failed query's message
+  reaches more entries than the query's: the exception the request ended in
+  (its message, its stack, its cause's), the failed request's
+  `responseBody.error`, the line Nest's ExceptionsHandler logs for it, a
+  GraphQL operation's errors, and a job's or a schedule's `error`. The
+  collector takes the same values out of each, by the same setting. Nest 11
+  logs the error as `util.inspect` prints it, with the driver's own fields
+  after the stack, so in that line mysql2's `sql` reads with its literals
+  replaced by `?` and pg's `detail` loses its value too. A Prisma message
+  prints the call it refused, argument values included, between its
+  ``Invalid `prisma.user.create()` invocation`` header and the line that says
+  what failed: the call is replaced by `***REDACTED***` there, and the header
+  and that line stay.
 
 Where they are recorded, both stay as they ran.
 

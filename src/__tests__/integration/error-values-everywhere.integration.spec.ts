@@ -1,0 +1,231 @@
+/**
+ * Where query parameters are not recorded, a failed query keeps no value it
+ * quotes — in any entry that carries its message, not only the query's.
+ *
+ * The query watcher takes the value out of the error it stores. The same
+ * error reaches four other places: the exception the request ended in (its
+ * message, its stack, a cause's), the failed request's `responseBody.error`,
+ * the line Nest's ExceptionsHandler logs for it, and a GraphQL operation's
+ * errors. Each kept the driver's message whole:
+ *
+ * ```text
+ * Duplicate entry 'ada@example.com' for key 'nl_err_users.email'   mysql2, MySQL 8.4
+ * invalid input syntax for type integer: "forty-two"              pg, Postgres 14 and 17
+ * Key (email)=(ada@example.com) already exists.                   pg's `detail`
+ * ```
+ *
+ * Those are the texts measured in query-values-real.spec.ts. A driver error
+ * also carries `sql`, `sqlMessage` and `detail`. An exception entry copies its
+ * name, message, stack and code and none of those — but Nest 11's
+ * ExceptionsHandler logs the error as `util.inspect` prints it, fields and
+ * all, so the log line held mysql2's `sql` with the value in it and pg's
+ * `detail` (measured here).
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import 'reflect-metadata';
+import { Controller, Get, INestApplication, LoggerService, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import request from 'supertest';
+import { NestLensModule } from '../../nestlens.module';
+import { NestLensConfig } from '../../nestlens.config';
+import { CollectorService } from '../../core/collector.service';
+import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
+import { Entry } from '../../types';
+
+const EMAIL = 'ada@example.com';
+const WORD = 'forty-two';
+
+/** What mysql2 throws for a duplicate: an Error carrying the driver's fields. */
+const mysqlDuplicate = (): Error =>
+  Object.assign(new Error(`Duplicate entry '${EMAIL}' for key 'nl_err_users.email'`), {
+    code: 'ER_DUP_ENTRY',
+    errno: 1062,
+    sqlState: '23000',
+    sqlMessage: `Duplicate entry '${EMAIL}' for key 'nl_err_users.email'`,
+    sql: `INSERT INTO nl_err_users (email) VALUES ('${EMAIL}')`,
+  });
+
+/** What pg throws for a value of the wrong type. */
+const pgWrongType = (): Error =>
+  Object.assign(new Error(`invalid input syntax for type integer: "${WORD}"`), {
+    code: '22P02',
+    severity: 'ERROR',
+  });
+
+/** What pg throws for a duplicate: the value is in `detail`, not the message. */
+const pgDuplicate = (): Error =>
+  Object.assign(
+    new Error('duplicate key value violates unique constraint "nl_err_users_email_key"'),
+    {
+      code: '23505',
+      detail: `Key (email)=(${EMAIL}) already exists.`,
+      constraint: 'nl_err_users_email_key',
+    },
+  );
+
+/**
+ * What Prisma throws for a call it refuses: the call itself, its argument
+ * values among it, between the `Invalid … invocation` header and the line
+ * that says what failed (the shape failed-query-error.spec.ts pins).
+ */
+const prismaValidation = (): Error =>
+  Object.assign(
+    new Error(
+      [
+        '',
+        'Invalid `prisma.user.create()` invocation:',
+        '',
+        '{',
+        '  data: {',
+        `    email: "${EMAIL}",`,
+        '    password: "hunter2-correct-horse",',
+        '+   name: String',
+        '  }',
+        '}',
+        '',
+        'Argument `name` is missing.',
+      ].join('\n'),
+    ),
+    { name: 'PrismaClientValidationError', clientVersion: '6.19.3' },
+  );
+
+@Controller('users')
+class UsersController {
+  @Get('mysql')
+  mysql(): never {
+    throw mysqlDuplicate();
+  }
+
+  @Get('pg')
+  pg(): never {
+    throw pgWrongType();
+  }
+
+  @Get('pg-duplicate')
+  pgDuplicateRoute(): never {
+    throw pgDuplicate();
+  }
+
+  @Get('prisma')
+  prisma(): never {
+    throw prismaValidation();
+  }
+}
+
+/** An application logger, printing nothing: what NestLens records through it is what counts. */
+const silentLogger = (): LoggerService => ({
+  log: () => undefined,
+  error: () => undefined,
+  warn: () => undefined,
+  debug: () => undefined,
+  verbose: () => undefined,
+  fatal: () => undefined,
+});
+
+describe('a failed query’s values, wherever its error is recorded', () => {
+  vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+  const savedEnv = process.env.NODE_ENV;
+  let app: INestApplication | undefined;
+
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+    process.env.NODE_ENV = savedEnv;
+  });
+
+  const start = async (environment: string, config: NestLensConfig = {}) => {
+    process.env.NODE_ENV = environment;
+
+    @Module({
+      imports: [
+        NestLensModule.forRoot({
+          enabled: true,
+          authorization: { allowedEnvironments: null },
+          ...config,
+        }),
+      ],
+      controllers: [UsersController],
+    })
+    class UsersModule {}
+
+    app = await NestFactory.create(UsersModule, new ExpressAdapter(), { logger: silentLogger() });
+    await app.listen(0, '127.0.0.1');
+    return app;
+  };
+
+  /** Everything stored after the routes failed and an operation reported the same errors. */
+  const storedAfterFailures = async (): Promise<Entry[]> => {
+    for (const path of ['/users/mysql', '/users/pg', '/users/pg-duplicate', '/users/prisma']) {
+      await request(app!.getHttpServer()).get(path).expect(500);
+    }
+    const collector = app!.get(CollectorService);
+    await collector.collectImmediate('graphql', {
+      operationName: 'SignUp',
+      operationType: 'mutation',
+      query: 'mutation SignUp { signUp }',
+      duration: 1,
+      statusCode: 200,
+      hasErrors: true,
+      errors: [
+        { message: mysqlDuplicate().message, path: ['signUp'] },
+        { message: pgWrongType().message, path: ['signUp'] },
+      ],
+      errorCount: 2,
+    } as never);
+    await collector.collectImmediate('exception', {
+      name: 'BadGatewayException',
+      message: 'Bad Gateway',
+      cause: {
+        name: 'QueryFailedError',
+        message: pgWrongType().message,
+        stack: pgWrongType().stack,
+      },
+    });
+
+    const storage = app!.get<StorageInterface>(STORAGE);
+    await vi.waitFor(
+      async () => {
+        await collector.flush();
+        expect(await storage.find({ type: 'request', limit: 100 })).toHaveLength(4);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    return storage.find({ limit: 1000 });
+  };
+
+  it('keeps none where parameters are not recorded', async () => {
+    await start('production');
+    const entries = await storedAfterFailures();
+    const types = new Set(entries.map(({ type }) => type));
+    const stored = JSON.stringify(entries);
+
+    expect([...types].sort()).toEqual(['exception', 'graphql', 'log', 'request']);
+    expect(stored).not.toContain(EMAIL);
+    expect(stored).not.toContain(WORD);
+    expect(stored).not.toContain('hunter2');
+    expect(stored).toContain('Argument `name` is missing.');
+    // The names a reader looks the failure up by stay.
+    expect(stored).toContain("for key 'nl_err_users.email'");
+    expect(stored).toContain('invalid input syntax for type integer');
+    expect(stored).toContain('***REDACTED***');
+    // Nest's ExceptionsHandler line prints mysql2's own fields after the
+    // stack; its statement keeps its shape and loses its literal.
+    expect(stored).toContain('INSERT INTO nl_err_users (email) VALUES (?)');
+  });
+
+  it('keeps the values where parameters are recorded', async () => {
+    await start('development');
+    const stored = JSON.stringify(await storedAfterFailures());
+
+    expect(stored).toContain(EMAIL);
+    expect(stored).toContain(WORD);
+    expect(stored).toContain('hunter2');
+  });
+
+  it('follows `captureParameters`, as the query watcher does', async () => {
+    await start('production', { watchers: { query: { captureParameters: true } } });
+    expect(JSON.stringify(await storedAfterFailures())).toContain(EMAIL);
+  });
+});

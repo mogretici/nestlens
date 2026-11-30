@@ -57,7 +57,14 @@ sections below.
    in headers.
 7. Where query parameters are not recorded, a statement's inlined literals
    read `?` (the entry says `literalsRemoved: true`, and a plan of it is
-   refused), and a failed query's error keeps no value it quotes.
+   refused), and a failed query's error keeps no value it quotes — in the
+   query's entry and in every other entry the same error reaches: the
+   exception and its cause, the failed request's `responseBody.error`, the
+   line Nest's ExceptionsHandler logs (whose `sql:` field reads with `?`), a
+   GraphQL operation's errors, a job's or schedule's `error`. A Prisma error
+   there keeps its header and the line that says what failed, and loses the
+   call it printed between them, argument values and all. A search or
+   alert matching the value in those finds it only in older entries.
 
 ### Query parameters are recorded only where plans may be asked for
 
