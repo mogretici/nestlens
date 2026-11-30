@@ -85,18 +85,26 @@ const lineByLine = (text: string, replacement: string): string =>
         .map((line) => unquotedLine(line, replacement))
         .join('\n');
 
-const redactedField = (holder: Payload, key: string, replacement: string): Payload | undefined => {
-  const value = holder[key];
-  if (typeof value !== 'string') return undefined;
-  const redacted = lineByLine(value, replacement);
-  return redacted === value ? undefined : { [key]: redacted };
+/**
+ * `holder` with each named string field redacted; the same object, and
+ * nothing allocated, when nothing changed — the case of almost every entry.
+ */
+const redactFields = (holder: Payload, keys: readonly string[], replacement: string): Payload => {
+  let result = holder;
+  for (const key of keys) {
+    const value = holder[key];
+    if (typeof value !== 'string') continue;
+    const redacted = lineByLine(value, replacement);
+    if (redacted === value) continue;
+    if (result === holder) result = { ...holder };
+    result[key] = redacted;
+  }
+  return result;
 };
 
-/** `holder` with each named string field redacted; the same object when nothing changed. */
-const redactFields = (holder: Payload, keys: readonly string[], replacement: string): Payload => {
-  const changes = keys.map((key) => redactedField(holder, key, replacement)).filter(Boolean);
-  return changes.length === 0 ? holder : Object.assign({}, holder, ...changes);
-};
+const ERROR: readonly string[] = ['error'];
+const MESSAGE: readonly string[] = ['message'];
+const MESSAGE_AND_STACK: readonly string[] = ['message', 'stack'];
 
 const isPayload = (value: unknown): value is Payload =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -107,28 +115,28 @@ export function withoutQueriedValues(
   replacement: string,
 ): Payload {
   // Every type that records a failure as a line of text names it `error`.
-  let result = redactFields(payload, ['error'], replacement);
+  let result = redactFields(payload, ERROR, replacement);
 
   switch (type) {
     case 'exception':
     case 'log':
-      result = redactFields(result, ['message', 'stack'], replacement);
+      result = redactFields(result, MESSAGE_AND_STACK, replacement);
       if (isPayload(result.cause)) {
-        const cause = redactFields(result.cause, ['message', 'stack'], replacement);
+        const cause = redactFields(result.cause, MESSAGE_AND_STACK, replacement);
         if (cause !== result.cause) result = { ...result, cause };
       }
       break;
     case 'request':
       // A request a handler threw in records the error as `{ error, name }`.
       if (isPayload(result.responseBody)) {
-        const body = redactFields(result.responseBody, ['error'], replacement);
+        const body = redactFields(result.responseBody, ERROR, replacement);
         if (body !== result.responseBody) result = { ...result, responseBody: body };
       }
       break;
     case 'graphql':
       if (Array.isArray(result.errors)) {
         const errors = result.errors.map((error: unknown) =>
-          isPayload(error) ? redactFields(error, ['message'], replacement) : error,
+          isPayload(error) ? redactFields(error, MESSAGE, replacement) : error,
         );
         if (errors.some((error, index) => error !== (result.errors as unknown[])[index])) {
           result = { ...result, errors };
