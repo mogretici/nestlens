@@ -31,19 +31,24 @@ import { countsOfEveryType } from './type-counts';
  * - {prefix}entries:{id} - Hash storing entry data
  * - {prefix}entries:all - Sorted set of all entry IDs (score = id)
  * - {prefix}entries:type:{type} - Sorted set of entry IDs by type (score = id)
+ * - {prefix}entries:type:request:rest - Sorted set of requests that are not
+ *   GraphQL operations (score = id)
  * - {prefix}entries:createdAt - Sorted set of entry IDs by save time, for pruning
  * - {prefix}entries:request:{requestId} - Set of entry IDs for a request
  * - {prefix}entries:sequence - Counter for entry IDs
  * - {prefix}schema - Index layout version, so an upgrade rescores once
  * - {prefix}tags:{entryId} - Set of tags for an entry
  * - {prefix}tags:index:{tag} - Set of entry IDs with this tag
- * - {prefix}tags:counts - Hash of tag -> count
+ * - {prefix}tags:names - Set of every tag name written; counts are read from tags:index
  * - {prefix}monitored - Hash of monitored tags
  * - {prefix}monitored:sequence - Counter for monitored tag IDs
  * - {prefix}family:{hash} - Set of entry IDs with this family hash
  * - {prefix}entries:refs - Hash of `{id}:r`, `{id}:f`, `{id}:t`: the request,
  *   family and tags each entry is filed under, so they can be let go of when
  *   the entry's own hash and tag set were evicted
+ * - {prefix}repair - Hash of the background reference repair's progress
+ *   (`phase`, then `after`, or `pattern` and `cursor`); `phase` is `done`
+ *   once it has finished
  */
 /**
  * Bumped when the meaning of an index changes, so an existing database is

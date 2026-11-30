@@ -80,8 +80,8 @@ in memory, 5,064 on SQLite, 4,991 on Redis.
 `maxEntries` counts entries, not bytes. What one costs is its payload, which is
 what the application handed over: a log line is around 100 bytes, a GraphQL
 operation carrying a mobile client's headers about 2.3 KB, an exception with
-`stackTraceSanitization: 'none'` 1.8 KB for a shallow stack and more for a deep
-one. Size the store — a Redis
+[`stackTraceSanitization: 'none'`](../security/data-masking.md#stack-traces)
+1.8 KB for a shallow stack and more for a deep one. Size the store — a Redis
 instance's `maxmemory` above all — for `maxEntries` times what yours measure.
 
 `storage.memory.maxEntries` still works and still means the same thing. Where
@@ -330,10 +330,11 @@ NestLens uses the following Redis key patterns:
 {prefix}schema                 # Index layout version; an upgrade rescores once
 {prefix}tags:{entryId}         # Tags for entry (Set)
 {prefix}tags:index:{tag}       # Entry IDs by tag (Set)
-{prefix}tags:counts            # Hash of tag -> count
+{prefix}tags:names             # Every tag name written, for the tag list (Set; counts are read from tags:index)
 {prefix}family:{hash}          # Entry IDs by family hash (Set)
 {prefix}monitored              # Hash of monitored tags
 {prefix}monitored:sequence     # Counter for monitored tag IDs
+{prefix}repair                 # Progress of the one-time background reference repair (Hash); phase 'done' once finished
 ```
 
 ### When to Use
