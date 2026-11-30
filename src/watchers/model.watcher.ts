@@ -91,9 +91,6 @@ interface EntitySubscriberLike {
 export const NESTLENS_MODEL_SUBSCRIBER = Symbol('NESTLENS_MODEL_SUBSCRIBER');
 
 /**
- * Sensitive field names that should be masked in data capture
- */
-/**
  * How much of an entity is recorded when `captureData` is on.
  *
  * The same 64KB the request watcher gives a body: an ORM result can be a page
