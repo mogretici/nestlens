@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { withoutQueriedValues } from '../../core/queried-values';
+import { ORDINARY_LINES } from '../support/ordinary-lines';
 
 const R = '***REDACTED***';
 const DUPLICATE = "Duplicate entry 'ada@example.com' for key 'nl_err_users.email'";
@@ -142,6 +143,21 @@ describe('withoutQueriedValues', () => {
 
     expect(kept).not.toBe(message);
     expect(kept).not.toMatch(/ada@example\.com|forty-two|abc-secret|superuser/);
+  });
+
+  it.each(ORDINARY_LINES)('hands back an ordinary line as it was, in every field: %s', (line) => {
+    const stack = `Error: ${line}\n    at Flags.load (flags.service.ts:12:3)`;
+    const payloads: [Parameters<typeof withoutQueriedValues>[0], Record<string, unknown>][] = [
+      ['log', { level: 'log', message: line }],
+      ['exception', { name: 'Error', message: line, stack, cause: { message: line, stack } }],
+      ['request', { statusCode: 500, responseBody: { error: line, name: 'Error' } }],
+      ['graphql', { errors: [{ message: line, path: ['flags'] }] }],
+      ['job', { status: 'failed', error: line }],
+    ];
+
+    for (const [type, payload] of payloads) {
+      expect(withoutQueriedValues(type, payload, R)).toBe(payload);
+    }
   });
 
   it('leaves what is the application’s data to the masker', () => {

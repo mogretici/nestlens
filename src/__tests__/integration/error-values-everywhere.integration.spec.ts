@@ -23,7 +23,7 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import 'reflect-metadata';
-import { Controller, Get, INestApplication, LoggerService, Module } from '@nestjs/common';
+import { Controller, Get, INestApplication, Logger, LoggerService, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import request from 'supertest';
@@ -32,6 +32,7 @@ import { NestLensConfig } from '../../nestlens.config';
 import { CollectorService } from '../../core/collector.service';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
 import { Entry } from '../../types';
+import { ORDINARY_LINES } from '../support/ordinary-lines';
 
 const EMAIL = 'ada@example.com';
 const WORD = 'forty-two';
@@ -92,6 +93,13 @@ const prismaValidation = (): Error =>
 
 @Controller('users')
 class UsersController {
+  @Get('ordinary')
+  ordinary(): never {
+    const logger = new Logger('Flags');
+    for (const line of ORDINARY_LINES) logger.log(line);
+    throw new Error(ORDINARY_LINES.join('\n'));
+  }
+
   @Get('mysql')
   mysql(): never {
     throw mysqlDuplicate();
@@ -213,6 +221,41 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     // Nest's ExceptionsHandler line prints mysql2's own fields after the
     // stack; its statement keeps its shape and loses its literal.
     expect(stored).toContain('INSERT INTO nl_err_users (email) VALUES (?)');
+  });
+
+  /** Everything stored after one route failed, its request entry among it. */
+  const storedAfter = async (path: string): Promise<Entry[]> => {
+    await request(app!.getHttpServer()).get(path).expect(500);
+    const collector = app!.get(CollectorService);
+    const storage = app!.get<StorageInterface>(STORAGE);
+    await vi.waitFor(
+      async () => {
+        await collector.flush();
+        expect(await storage.find({ type: 'request', limit: 100 })).toHaveLength(1);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    return storage.find({ limit: 1000 });
+  };
+
+  it('leaves an ordinary line as it was, logged or thrown', async () => {
+    await start('production');
+    const entries = await storedAfter('/users/ordinary');
+    const thrown = ORDINARY_LINES.join('\n');
+
+    const logged = entries
+      .filter(({ type }) => type === 'log')
+      .map(({ payload }) => (payload as { message: string }).message);
+    expect(logged).toEqual(expect.arrayContaining([...ORDINARY_LINES]));
+    const exception = entries.find(({ type }) => type === 'exception')?.payload as
+      { message: string; stack: string } | undefined;
+    expect(exception?.message).toBe(thrown);
+    // Production keeps a stack's first ten lines.
+    expect(exception?.stack?.split('\n')).toEqual(`Error: ${thrown}`.split('\n').slice(0, 10));
+    const failed = entries.find(({ type }) => type === 'request')?.payload as
+      { responseBody?: { error?: string } } | undefined;
+    expect(failed?.responseBody?.error).toBe(thrown);
+    expect(JSON.stringify(entries)).not.toContain('***REDACTED***');
   });
 
   it('keeps the values where parameters are recorded', async () => {

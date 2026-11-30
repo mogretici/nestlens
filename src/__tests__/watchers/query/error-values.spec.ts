@@ -10,6 +10,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { mayQuoteErrorValues, redactErrorValues } from '../../../watchers/query/error-values';
+import { ORDINARY_LINES } from '../../support/ordinary-lines';
 
 const R = '***REDACTED***';
 
@@ -39,6 +40,11 @@ const SHAPE_CASES: [string, string, string][] = [
     'a MySQL date',
     "Incorrect date value: 'not-a-date-secret' for column 'born' at row 1",
     `Incorrect date value: '${R}' for column 'born' at row 1`,
+  ],
+  [
+    'a MySQL value of the wrong kind, which says nothing after it (ER_WRONG_VALUE)',
+    "Incorrect DATE value: '2026-13-01-secret'",
+    `Incorrect DATE value: '${R}`,
   ],
   [
     'a MySQL truncated value',
@@ -129,6 +135,15 @@ const MONGO_CASES: [string, string, string][] = [
 describe('redactErrorValues', () => {
   it.each(SHAPE_CASES)('takes the value out of %s', (_name, message, expected) => {
     expect(redactErrorValues(message, R)).toBe(expected);
+  });
+
+  /**
+   * The broad openings — `value "`, `column "`, `Key (…)=(` — are written by
+   * applications too, and are read as a driver's only with the text the
+   * driver closes them with.
+   */
+  it.each(ORDINARY_LINES)('leaves an ordinary line as it was: %s', (line) => {
+    expect(redactErrorValues(line, R)).toBe(line);
   });
 
   it.each([

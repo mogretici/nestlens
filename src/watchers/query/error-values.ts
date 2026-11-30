@@ -13,37 +13,49 @@
  *
  * Where a query's parameters are not recorded, that line was the one place
  * the value still reached storage. Each shape is read by what comes before
- * the value and what comes after it, the last occurrence of that, so a value
- * holding a quote or a parenthesis is taken out whole; a message cut before
- * the end of the value loses everything after its start. Names — the key, the
- * column, the type, the table — stay: they are what the line is read for.
- * SQLite and Prisma (`Unique constraint failed on the fields: (`email`)`)
- * quote no value. SQL Server's `The duplicate key value is (…)` and
- * Postgres's `value "…" is out of range` and `column "…" does not exist` are
- * read too: the last names a column, and a column named `"ada@example.com"`
- * is a value someone double-quoted. So is MongoDB's `E11000 … dup key: { … }`,
- * whose field names stay.
+ * the value and what comes after it, the last occurrence of that on the line,
+ * so a value holding a quote or a parenthesis is taken out whole. Names —
+ * the key, the column, the type, the table — stay: they are what the line is
+ * read for. SQLite and Prisma (`Unique constraint failed on the fields:
+ * (`email`)`) quote no value. SQL Server's `The duplicate key value is (…)`
+ * and Postgres's `value "…" is out of range` and `column "…" does not exist`
+ * are read too: the last names a column, and a column named
+ * `"ada@example.com"` is a value someone double-quoted. So is MongoDB's
+ * `E11000 … dup key: { … }`, whose field names stay.
+ *
+ * Most openings are a driver's own words, and a message cut before the end of
+ * its value loses everything after the value's start. `value "`, `column "`
+ * and `Key (…)=(` are an application's words too — a feature flag's, a
+ * migration's, a translation's log line — and are read only where the
+ * driver's closing text follows them.
  */
 interface ValueShape {
   /** What precedes the value, the value starting where it ends. */
   readonly before: RegExp;
-  /** What follows it, the last occurrence counting; none means the line's end. */
+  /** What follows it, the last occurrence on its line counting. */
   readonly after: readonly string[];
   /**
    * Take the first occurrence of what follows instead: where the line goes on
    * to quote a name the same way, as `column "…" of relation "…"` does.
    */
   readonly nearest?: boolean;
+  /**
+   * What precedes the value is a driver's alone: with nothing that follows —
+   * a message cut short — the value runs to the line's end. Without it, a
+   * value is taken out only where what follows it is there.
+   */
+  readonly unmistakable?: boolean;
 }
 
 const SHAPES: readonly ValueShape[] = [
-  { before: /Duplicate entry '/, after: ["' for key '"] },
-  { before: /Incorrect [A-Za-z ]+ value: '/, after: ["' for column '"] },
-  { before: /Truncated incorrect [A-Za-z ]+ value: '/, after: ["'"] },
-  { before: /invalid input syntax for type [^:"]+: "/, after: ['"'] },
-  { before: /invalid input value for enum [^:"]+: "/, after: ['"'] },
+  { before: /Duplicate entry '/, after: ["' for key '"], unmistakable: true },
+  // MySQL's ER_WRONG_VALUE, `Incorrect DATE value: '…'`, has nothing after it.
+  { before: /Incorrect [A-Za-z ]+ value: '/, after: ["' for column '"], unmistakable: true },
+  { before: /Truncated incorrect [A-Za-z ]+ value: '/, after: ["'"], unmistakable: true },
+  { before: /invalid input syntax for type [^:"]+: "/, after: ['"'], unmistakable: true },
+  { before: /invalid input value for enum [^:"]+: "/, after: ['"'], unmistakable: true },
   // SQL Server: `… The duplicate key value is (ada@example.com).`
-  { before: /The duplicate key value is \(/, after: [').'] },
+  { before: /The duplicate key value is \(/, after: [').'], unmistakable: true },
   { before: /value "/, after: ['" is out of range for type'] },
   // A name, quoted as one — and what was meant as a value when it was written
   // in double quotes: `WHERE email = "ada@example.com"` on Postgres.
@@ -122,19 +134,30 @@ const redactDuplicateKey = (message: string, replacement: string): string => {
   return inValue ? `${out}${replacement}` : out;
 };
 
+/** Where in `line`, from `start` on, what follows a shape's value begins. */
+const closingIn = (
+  line: string,
+  start: number,
+  { after, nearest }: ValueShape,
+): number | undefined => {
+  const ends = after
+    .map((suffix) => (nearest ? line.indexOf(suffix, start) : line.lastIndexOf(suffix)))
+    .filter((index) => index >= start);
+  if (ends.length === 0) return undefined;
+  return nearest ? Math.min(...ends) : Math.max(...ends);
+};
+
 export function redactErrorValues(message: string, replacement: string): string {
   let redacted = redactDuplicateKey(message, replacement);
 
-  for (const { before, after, nearest } of SHAPES) {
-    const opening = before.exec(redacted);
+  for (const shape of SHAPES) {
+    const opening = shape.before.exec(redacted);
     if (!opening) continue;
 
     const start = opening.index + opening[0].length;
-    const ends = after
-      .map((suffix) => (nearest ? redacted.indexOf(suffix, start) : redacted.lastIndexOf(suffix)))
-      .filter((index) => index >= start);
     const end =
-      ends.length === 0 ? redacted.length : nearest ? Math.min(...ends) : Math.max(...ends);
+      closingIn(redacted, start, shape) ?? (shape.unmistakable ? redacted.length : undefined);
+    if (end === undefined) continue;
 
     redacted = `${redacted.slice(0, start)}${replacement}${redacted.slice(end)}`;
   }
