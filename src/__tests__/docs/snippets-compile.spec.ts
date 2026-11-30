@@ -134,22 +134,32 @@ const FRAGMENT = /^\s*(?:\/\/[^\n]*\n\s*)*[A-Za-z_$][\w$]*\s*:/;
  * The TypeScript blocks between a heading and the next heading of its level or
  * higher, or of the whole page, each without the indentation of its fence.
  */
-const snippetsOf = (page: string, heading?: string): Snippet[] => {
-  const text = readFileSync(join(ROOT, 'docs', 'docs', page), 'utf8');
-  let start = 0;
-  let end = text.length;
+const snippetsIn = (text: string, page: string, heading?: string): Snippet[] => {
+  const all = text.split('\n');
+  // A heading is a heading outside a fence only: a bash `# comment` inside
+  // one would otherwise end the section and quietly drop the blocks after it.
+  const outsideFences = (() => {
+    let fenced = false;
+    return all.map((line) => {
+      const outside = !fenced;
+      if (/^\s*```/.test(line)) fenced = !fenced;
+      return outside && !/^\s*```/.test(line);
+    });
+  })();
+  let startLine = 1;
+  let lines = all;
   if (heading) {
-    const at = text.indexOf(`\n${heading}\n`);
+    const at = all.findIndex((line, index) => outsideFences[index] && line === heading);
     if (at < 0) return [];
-    start = at + 1;
     const level = heading.split(' ')[0].length;
-    const rest = text.slice(start + heading.length);
-    const next = rest.search(new RegExp(`\\n#{1,${level}} `));
-    end = next < 0 ? text.length : start + heading.length + next;
+    const ends = new RegExp(`^#{1,${level}} `);
+    const next = all.findIndex(
+      (line, index) => index > at && outsideFences[index] && ends.test(line),
+    );
+    startLine = at + 1;
+    lines = next < 0 ? all : all.slice(0, next);
   }
 
-  const lines = text.slice(0, end).split('\n');
-  const startLine = text.slice(0, start).split('\n').length;
   const snippets: Snippet[] = [];
   let inFence:
     { line: number; indent: string; code: string[]; ts: boolean; skip: boolean } | undefined;
@@ -193,6 +203,9 @@ const snippetsOf = (page: string, heading?: string): Snippet[] => {
 
   return snippets;
 };
+
+const snippetsOf = (page: string, heading?: string): Snippet[] =>
+  snippetsIn(readFileSync(join(ROOT, 'docs', 'docs', page), 'utf8'), page, heading);
 
 /**
  * Every snippet as a file of its own in one program, so the library's sources
@@ -255,6 +268,34 @@ const compileAll = (snippets: readonly Snippet[]): string[][] => {
     });
   });
 };
+
+describe('reading a section', () => {
+  it('is not ended by a heading-like line inside a code block', () => {
+    const page = [
+      '## Setup',
+      '',
+      '```bash',
+      '# install it',
+      'npm install nestlens',
+      '```',
+      '',
+      '```typescript',
+      'NestLensModule.forRoot({});',
+      '```',
+      '',
+      '## Next',
+      '',
+      '```typescript',
+      'NestLensModule.forRoot({ enabled: false });',
+      '```',
+      '',
+    ].join('\n');
+
+    expect(snippetsIn(page, 'fixture.md', '## Setup').map(({ where }) => where)).toEqual([
+      'docs/docs/fixture.md:8',
+    ]);
+  });
+});
 
 describe.each(SECTIONS.map(([page, heading]) => [page, heading ?? 'the whole page'] as const))(
   'the snippets of %s, %s',
