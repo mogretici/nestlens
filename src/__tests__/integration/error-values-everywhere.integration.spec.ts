@@ -33,6 +33,7 @@ import { NestLensConfig } from '../../nestlens.config';
 import { CollectorService } from '../../core/collector.service';
 import { STORAGE, StorageInterface } from '../../core/storage/storage.interface';
 import { Entry } from '../../types';
+import { nestMajor } from '../support/nest-major';
 import { ORDINARY_LINES } from '../support/ordinary-lines';
 
 const EMAIL = 'ada@example.com';
@@ -298,9 +299,12 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     expect(stored).toContain("for key 'nl_err_users.email'");
     expect(stored).toContain('invalid input syntax for type integer');
     expect(stored).toContain('***REDACTED***');
-    // Nest's ExceptionsHandler line prints mysql2's own fields after the
-    // stack; its statement keeps its shape and loses its literal.
-    expect(stored).toContain('INSERT INTO nl_err_users (email) VALUES (?)');
+    // From NestJS 11 the ExceptionsHandler line prints mysql2's own fields
+    // after the stack; its statement keeps its shape and loses its literal.
+    // NestJS 9 and 10 print the stack alone.
+    if (nestMajor >= 11) {
+      expect(stored).toContain('INSERT INTO nl_err_users (email) VALUES (?)');
+    }
   });
 
   /** Everything stored after one route failed, its request entry among it. */
@@ -354,9 +358,13 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     const stored = JSON.stringify(await storage.find({ limit: 1000 }));
 
     expect(stored).not.toContain(EMAIL);
-    expect(stored).toContain('INSERT INTO users (email, name) VALUES ($1, $2)');
-    expect(stored).toContain('parameters: ***REDACTED***');
     expect(stored).toContain("Duplicate entry '***REDACTED***' for key 'nl_err_users.email'");
+    // The statement and its parameters reach storage through the
+    // ExceptionsHandler line, which prints the error's fields from NestJS 11.
+    if (nestMajor >= 11) {
+      expect(stored).toContain('INSERT INTO users (email, name) VALUES ($1, $2)');
+      expect(stored).toContain('parameters: ***REDACTED***');
+    }
   });
 
   it('keeps none of a value a thrown object’s cut would split', async () => {
