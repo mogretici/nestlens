@@ -142,7 +142,8 @@ The values do not reach storage by the two other ways they used to:
   key …`), `Failing row contains (***REDACTED***).`,
   `value "***REDACTED***" is out of range for type integer`, `column
   "***REDACTED***" does not exist` — a column named in double quotes is often a
-  value someone meant as a string — SQL Server's `The duplicate key value
+  value someone meant as a string; one a constraint's message names, as in
+  `null value in column "name" of relation "users"`, stays — SQL Server's `The duplicate key value
   is (***REDACTED***).`, and MongoDB's `E11000 … dup key: { email:
   ***REDACTED*** }`, its field names kept. SQLite and Prisma (`Unique constraint failed on the
   fields: (`email`)`) quote none. Formats other than these are kept as the
