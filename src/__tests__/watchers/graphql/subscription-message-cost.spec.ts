@@ -144,6 +144,21 @@ describe('a subscription message', () => {
     ]);
   });
 
+  it("bounds a subscription's variables by maxVariablesSize, as an operation's", async () => {
+    const { tracker, recorded } = trackerWith({ maxVariablesSize: 64 });
+    tracker.handleConnection('c1');
+    await tracker.handleStart({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'start',
+      query: 'subscription ($q: String) { ticks(q: $q) }',
+      variables: { q: 'x'.repeat(1000) },
+    });
+
+    const start = recorded.find((payload) => payload.subscriptionEvent === 'start');
+    expect(start?.variables).toEqual({ _truncated: true, _size: expect.any(Number) });
+  });
+
   it('lists nothing on a message whose data was kept', async () => {
     const { tracker, recorded } = trackerWith();
     tracker.handleConnection('c1');

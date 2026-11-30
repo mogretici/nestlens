@@ -14,6 +14,7 @@ import { hashQuery, truncateQuery } from '../utils/query-parser';
 import { sanitizeVariables, sanitizeResponse } from '../utils/variable-sanitizer';
 import { ConnectionStore, createConnectionStore } from './connection.store';
 import { InternalLogger } from '../../../core/internal-logger';
+import { capturePayload } from '../../capture-payload';
 import { notCaptured } from '../../not-captured';
 
 /**
@@ -246,12 +247,16 @@ export class SubscriptionTracker {
       operationType: 'subscription',
       query: truncateQuery(event.query || '', this.graphqlConfig.maxQuerySize),
       queryHash: hashQuery(event.query || ''),
+      // Sanitized, then bounded, as an operation's: see the Apollo adapter.
       variables: this.graphqlConfig.captureVariables
-        ? sanitizeVariables(
-            event.variables,
-            this.graphqlConfig.sensitiveVariables,
-            this.graphqlConfig.maskReplacement,
-          )
+        ? (capturePayload(
+            sanitizeVariables(
+              event.variables,
+              this.graphqlConfig.sensitiveVariables,
+              this.graphqlConfig.maskReplacement,
+            ),
+            this.graphqlConfig.maxVariablesSize,
+          ) as Record<string, unknown> | undefined)
         : undefined,
       duration: 0,
       statusCode: 200,
