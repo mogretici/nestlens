@@ -94,7 +94,11 @@ an earlier version lists nothing — reads *Not recorded*. `captureMemory` and
 listed.
 
 The Host a request was sent to is recorded as `hostname` whatever
-`captureHeaders` says: the hostname filter and request replay read it. An
+`captureHeaders` says: the hostname filter and request replay read it. It
+is masked wherever the `host` header is: a `security.dataMasking`
+`sensitiveHeaders` or `sensitiveParams` term covering `host` hides both. A
+masked hostname matches no hostname filter, and a replay of it goes to
+`localhost`, as one whose Host header was masked always did. An
 exception the request threw keeps its body out by the same `captureBody`.
 
 ## Payload Structure

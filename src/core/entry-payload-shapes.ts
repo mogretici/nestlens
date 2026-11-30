@@ -19,6 +19,10 @@ import { Entry, EntryType, NotCaptured, TraceCorrelation } from '../types';
  *   call, a GraphQL operation or a message carried them. Masked as `content`,
  *   and each header by `sensitiveHeaders` as well — the one place those terms
  *   apply, so a header is masked the same way in every entry that records it.
+ * - `host`: a request's Host as its header named it, which NestLens keeps
+ *   apart from the headers. Owned, and masked as well wherever the `host`
+ *   header would be — by a header or body term that covers that name — so a
+ *   term meant to hide it reaches the copy too.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
  *   describes each item. Its exact name masks it whole; a term its name only
@@ -29,7 +33,7 @@ import { Entry, EntryType, NotCaptured, TraceCorrelation } from '../types';
  * query string masked, and an object found where a string was expected is
  * masked as data.
  */
-export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | PayloadShape;
+export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | 'host' | PayloadShape;
 
 /** A payload's keys, each with what it holds. A key not listed is data. */
 export interface PayloadShape {
@@ -43,6 +47,7 @@ type RuleFor<V> =
   | 'content'
   | 'user'
   | 'headers'
+  | 'host'
   | (NonNullable<Element<V>> extends object ? ShapeOf<NonNullable<Element<V>>> : never);
 
 /**
@@ -96,7 +101,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     params: 'content',
     headers: 'headers',
     // The host the request was sent to, which the hostname filter reads.
-    hostname: 'owned',
+    hostname: 'host',
     body: 'content',
     // The caller's address and client, as it reported them: personal data a
     // reader may have named to hide.

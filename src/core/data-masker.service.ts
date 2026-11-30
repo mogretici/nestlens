@@ -356,6 +356,8 @@ export class DataMaskerService {
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
   private readonly namesParam: (fieldName: string) => boolean;
+  /** Whether a request's `host` header is masked: so is the hostname kept beside it. */
+  private readonly masksHostHeader: boolean;
   private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
   private readonly urlPathPatterns: readonly RegExp[];
@@ -375,6 +377,7 @@ export class DataMaskerService {
     this.matchesParam = createTermMatcher(params);
     this.matchesUserField = createTermMatcher(userFields);
     this.namesParam = createExactTermMatcher(params);
+    this.masksHostHeader = this.matchesHeader('host') || this.matchesParam('host');
     this.namesUserField = createExactTermMatcher(userFields);
     this.maskReplacement = maskReplacementOf(config?.maskReplacement);
     this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
@@ -790,14 +793,16 @@ export class DataMaskerService {
       // NestLens's own only when the shape says so; any other rule, or a
       // value that is not one, is data.
       const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
-      const nestlens = rule === 'owned' || nested !== undefined;
+      const nestlens = rule === 'owned' || rule === 'host' || nested !== undefined;
       const ofUser = userData || rule === 'user';
       const contains =
         this.matchesParam(key) ||
         (ofUser && this.matchesUserField(key)) ||
         (headerNames && this.matchesHeader(key));
       const masks = nestlens
-        ? this.namesParam(key) || (ofUser && this.namesUserField(key))
+        ? this.namesParam(key) ||
+          (ofUser && this.namesUserField(key)) ||
+          (rule === 'host' && this.masksHostHeader)
         : contains;
       // A structure whose name a term only contains keeps NestLens's fields
       // and hides everything else beneath it.
