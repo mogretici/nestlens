@@ -114,6 +114,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     ...TRACE_FIELDS,
     query: 'owned',
     parameters: 'content',
+    literalsRemoved: 'owned',
     duration: 'owned',
     slow: 'owned',
     source: 'owned',

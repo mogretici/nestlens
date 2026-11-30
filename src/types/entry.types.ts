@@ -133,6 +133,11 @@ export interface QueryEntry extends BaseEntry {
   payload: TraceCorrelation & {
     query: string;
     parameters?: unknown[];
+    /**
+     * The statement's inlined literals were replaced with `?`, as they are
+     * where parameters are not recorded, so `query` is not the text that ran.
+     */
+    literalsRemoved?: boolean;
     duration: number;
     slow: boolean;
     /** `'typeorm'`, `'prisma'` or `'mongodb'` from the watcher; whatever a custom integration sets. */

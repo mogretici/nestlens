@@ -98,6 +98,30 @@ placeholders can only be the generic one, which Postgres 12 and later make;
 MySQL, MariaDB and SQLite refuse it with `missing-parameters`. Turn
 `captureParameters` on where you ask for plans there.
 
+### Where parameters are not recorded
+
+The values do not reach storage by the two other ways they used to:
+
+- **Inlined literals.** The statement is recorded with each literal replaced
+  by `?`, as OpenTelemetry sanitises `db.query.text`: strings (`'…'`, `N'…'`,
+  `E'…'`, `$$…$$`), numbers, and a double-quoted run that cannot be a name.
+  Identifiers, keywords, placeholders and comments stay, so a parameterised
+  statement — what TypeORM and Prisma send — is unchanged but for its inlined
+  numbers (Prisma's `1=1` reads `?=?`). From an unterminated quote or comment,
+  or a backslash inside `'…'`, the rest of the statement is one `?`. The entry
+  says `literalsRemoved: true` when anything was replaced, and a plan of it is
+  refused with `literals-removed`: the text that ran is not there to plan. N+1
+  detection reads the statement as it ran, before this, and is not affected.
+- **The value a failure quotes.** The error line keeps names and loses values:
+  `Duplicate entry '***REDACTED***' for key 'users.email'`, `Incorrect integer
+  value: '***REDACTED***' for column 'age'`, `invalid input syntax for type
+  integer: "***REDACTED***"`, `invalid input value for enum role:
+  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.` SQLite and
+  Prisma (`Unique constraint failed on the fields: (`email`)`) quote none.
+  Formats other than these are kept as the driver wrote them.
+
+Where they are recorded, both stay as they ran.
+
 ## Payload Structure
 
 ```typescript
@@ -106,6 +130,7 @@ interface QueryEntry {
   payload: {
     query: string;              // SQL query or operation name
     parameters?: unknown[];     // Query parameters, when captureParameters is on
+    literalsRemoved?: boolean;  // true when the statement's literals were replaced with ?
     duration: number;           // Execution time (ms)
     slow: boolean;              // True if duration > slowThreshold
     source?: string;            // 'typeorm', 'prisma' or 'mongodb'
@@ -127,7 +152,7 @@ The Query Watcher automatically hooks into TypeORM when the module is initialize
 - A subscriber implementing `EntitySubscriberInterface.afterQuery` captures every query the QueryRunner broadcasts, with the exact `executionTime` it reports, and a failure with its error.
 - A wrapper around `DataSource.logger` (composing the user-supplied logger when present) catches `logQueryError`, so a failure is recorded even on drivers whose error handling skips the broadcast — TypeORM 0.3's better-sqlite3 driver is one.
 - Each execution is recorded once, whichever of its reports arrive: the broadcast, `logQuerySlow` past `maxQueryExecutionTime`, `logQueryError` on a failure. Drivers report in different orders — better-sqlite3, CockroachDB and sql.js log a slow query before the broadcast; MySQL and SQLite log it as slow before they look at its error, so a slow failure (on MySQL, every timeout) reports slow, error, failed broadcast; PostgreSQL, Oracle, SAP, SQL Server, Spanner and the mobile drivers broadcast first — and the watcher reads each DataSource's reports in its driver's order. Two executions, even of the same SQL with the same parameters run concurrently, are two records, and one never takes the other's failure. TypeORM broadcasts a failure without an execution time, so a failed query's duration is the slow report's when there is one, else 0. A slow statement nothing broadcasts — Spanner's `updateDDL` — is recorded from `logQuerySlow` alone. `slow` always comes from `slowThreshold`, not from `maxQueryExecutionTime`. TypeORM 0.3's SQL Server driver broadcasts a failed query as a success and logs its error after an `await`, so there it is recorded as both — every `afterQuery` subscriber sees the same two events; TypeORM 1.x broadcasts success only once the query has succeeded, so upgrading removes it; so is a SAP 0.3 INSERT whose `CURRENT_IDENTITY_VALUE()` follow-up fails. On Expo, which awaits between the broadcast and `logQuerySlow`, a slow query can be recorded twice when another query reports in between.
-- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can still quote a value (MySQL's `Duplicate entry '…' for key`), which no masking term reaches, whether or not [parameters](#parameters) are recorded. The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
+- A failed query's entry has `error`: one line of the error's message, cut at 500 characters (code points) — the first for SQL drivers; for Prisma its code and the message's last line, since its first is an `Invalid … invocation` header. On Prisma 6.14 and later a failed operation is recorded from Prisma's `error` log event, under the operation's name — see [Prisma: failed queries](../integrations/prisma.md#failed-queries). Not the rest: Prisma's messages print the rejected call's argument values — a password among them — between the header and the last line. The line kept can quote a value (MySQL's `Duplicate entry '…' for key`); where [parameters](#parameters) are not recorded, the value is [taken out](#where-parameters-are-not-recorded). The dashboard marks a failed query, and the entry is tagged `FAILED` and `ERROR`.
 - A `Symbol.for('nestlens:typeorm-query-watcher-attached')` marker prevents double-attachment when the same DataSource is registered under multiple DI tokens (a common occurrence with `@nestjs/typeorm`).
 
 Multiple DataSources are supported transparently — each one is detected and tracked independently, with the entry's `connection` field set to the DataSource's `name` (or `'default'` if unnamed).
@@ -425,7 +450,7 @@ so what reaches it is narrow:
 A refusal is a `400` with `error.details.reason` — `not-select`, `writes`,
 `several-statements`, `line-comment`, `executable-comment`,
 `backslash-in-quotes`, `unterminated`, `mixed-placeholders`, `not-a-query`,
-`masked-query`, `masked-parameters`, `missing-parameters`,
+`masked-query`, `literals-removed`, `masked-parameters`, `missing-parameters`,
 `parameters-mismatch`, `unreadable-parameters`, `unknown-connection`,
 `several-prisma-clients`, `unsupported-database`, `unprepared-statement`,
 `several-statements-allowed` — and its message says it in
