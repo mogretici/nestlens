@@ -48,7 +48,10 @@ What is recorded changes in these places:
    out with `watchers.request.captureBody: false` and bounded by
    `maxBodySize`. It was recorded whole whatever those said.
 4. **A body or an answer of `false`, `0` or `''` is recorded** on a request,
-   where it used to be dropped.
+   where it used to be dropped. A handler's answer reaches it on either
+   platform; a body does only where the platform's parser accepts one:
+   Express's `express.json()` refuses a bare JSON `0` or `false` with a 400,
+   while Fastify's parser takes it.
 5. **`watchers.message.captureData: false` now keeps the data out of the
    exception a failed handler records too**, under `origin.data`, which kept
    it when the exception reached NestLens's filter first.

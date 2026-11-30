@@ -45,7 +45,8 @@ export const DEFAULT_MAX_BODY_SIZE = 64 * 1024;
  * Bounded by the request watcher's `maxBodySize`, and `false`, `0` and `''`
  * kept, as they were sent: the request entry used to drop every falsy value,
  * so a handler that answered `false` read as one that answered nothing, while
- * the exception beside it kept the same body.
+ * the exception beside it kept the same body. A `maxBodySize` of `0` records
+ * nothing but the size of what was sent.
  */
 export const captureHttpBody = (value: unknown, maxBodySize?: number): unknown =>
   capturePayload(value, maxBodySize ?? DEFAULT_MAX_BODY_SIZE);
