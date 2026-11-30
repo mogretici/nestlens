@@ -61,6 +61,13 @@ Specifies which environment variable to check for the current environment.
 - **Type**: `string`
 - **Default**: `'NODE_ENV'`
 
+It is the one variable NestLens reads its environment from, unset meaning
+`development`: who may open the dashboard (`allowedEnvironments`), whether
+query parameters are recorded and plans may be asked for, whether request
+replay runs, whether `stackTraceSanitization: 'partial'` drops paths, and
+whether a failure of NestLens's own API answers with its message and stack —
+only where the variable does not read `production`.
+
 ```typescript
 NestLensModule.forRoot({
   authorization: {
