@@ -15,7 +15,7 @@ NestLensModule.forRoot({
     enabled: true,
     webhooks: [
       {
-        url: process.env.SLACK_WEBHOOK_URL,
+        url: process.env.SLACK_WEBHOOK_URL!,
         type: 'slack',
       },
     ],
@@ -41,7 +41,7 @@ That is enough to get a message in Slack whenever your application throws.
 |---|---|---|---|
 | `url` | `string` | — | Where to POST |
 | `type` | `'slack' \| 'discord' \| 'generic'` | `'generic'` | Payload shape |
-| `events` | `EntryType[]` | `['exception']` | Entry types that trigger this webhook |
+| `events` | `EntryType[] \| 'failures'` | `['exception']` | Entry types that trigger this webhook, or `'failures'` — see [Choosing what to alert on](#choosing-what-to-alert-on) |
 | `throttleMs` | `number` | `60000` | Minimum gap between alerts sharing a dedup key |
 
 ## Payload shapes
@@ -49,13 +49,13 @@ That is enough to get a message in Slack whenever your application throws.
 **Slack** — an incoming-webhook message:
 
 ```json
-{ "text": "🔭 *NestLens* — TypeError\nCannot read property 'id' of undefined — GET /orders" }
+{ "text": "🔭 *NestLens* — TypeError\nCannot read property 'id' of undefined (GET /orders)" }
 ```
 
 **Discord** — the same text under `content`:
 
 ```json
-{ "content": "🔭 *NestLens* — TypeError\nCannot read property 'id' of undefined — GET /orders" }
+{ "content": "🔭 *NestLens* — TypeError\nCannot read property 'id' of undefined (GET /orders)" }
 ```
 
 **Generic** — structured JSON for your own handler:
@@ -68,7 +68,7 @@ That is enough to get a message in Slack whenever your application throws.
     "type": "exception",
     "requestId": "b6f1…",
     "title": "TypeError",
-    "description": "Cannot read property 'id' of undefined — GET /orders"
+    "description": "Cannot read property 'id' of undefined (GET /orders)"
   }
 }
 ```
@@ -79,7 +79,7 @@ can page:
 | Entry | Title | Description |
 |---|---|---|
 | exception | its name | its message, and the route or message it was thrown in |
-| error or fatal log line | `ERROR log (<context>)` | the first line of the message — Nest's `ExceptionsHandler` logs the stack there, and its first line is `Error: <message>` |
+| error or fatal log line | `ERROR log (<context>)` or `FATAL log (<context>)`; without a context, `ERROR log` | the first line of the message — Nest's `ExceptionsHandler` logs the stack there, and its first line is `Error: <message>` |
 | request | `Request failed` | `POST /orders → 503` |
 | GraphQL operation | `GraphQL operation failed` | `mutation PlaceOrder → 500`, and its first error |
 
@@ -113,7 +113,7 @@ NestLensModule.forRoot({
     enabled: true,
     webhooks: [
       {
-        url: process.env.SLACK_WEBHOOK_URL,
+        url: process.env.SLACK_WEBHOOK_URL!,
         type: 'slack',
         events: ['exception'],
       },
@@ -164,10 +164,12 @@ events: ['exception', 'query']   // noisy; pair with a filter
 ```
 
 `'failures'` is what a pager is usually for and takes a list plus an entry
-filter to say otherwise: exceptions, 5xx requests, failed operations, failed
-jobs, schedules, mail and notifications, and error logs. A 4xx is deliberately
-not among them — a malformed query is the caller's mistake, and a webhook
-anyone with curl can ring is a pager anyone with curl can ring.
+filter to say otherwise: exceptions whose request was answered 5xx (or that no
+request ran), 5xx requests, failed GraphQL operations that stand for a 5xx,
+failed jobs, schedules, mail and notifications, and `error` and `fatal` logs. A
+4xx is deliberately not among them — a malformed query is the caller's
+mistake, and a webhook anyone with curl can ring is a pager anyone with curl
+can ring.
 
 On an HTTP route, what the client was answered decides, and one failed request
 is one alert:
