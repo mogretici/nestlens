@@ -95,8 +95,8 @@ describe.skipIf(!REDIS_URL)('Redis structures holding the id of an evicted entry
     raw = new Redis(connection());
     storage = new RedisStorage({ ...connection(), keyPrefix: PREFIX, maxEntries: CEILING });
     await storage.initialize();
+    await storage.repaired;
     await storage.clear();
-    await storage.initialize();
   });
 
   afterEach(async () => {
@@ -126,18 +126,127 @@ describe.skipIf(!REDIS_URL)('Redis structures holding the id of an evicted entry
     expect(await orphans()).toEqual([]);
   });
 
+  /** As 0.21.0 left a store: no references, no repair done, schema 5. */
+  const asLeftBy0210 = async (): Promise<void> => {
+    await raw.del(`${PREFIX}entries:refs`, `${PREFIX}repair`);
+    await raw.set(`${PREFIX}schema`, '5');
+  };
+
+  const reopen = async (): Promise<RedisStorage> => {
+    const reopened = new RedisStorage({ ...connection(), keyPrefix: PREFIX, maxEntries: CEILING });
+    await reopened.initialize();
+    return reopened;
+  };
+
   it('an upgrade repairs a store an earlier version left them in', async () => {
     const ids = await write(0, CEILING);
     await evict(ids.slice(0, CEILING / 3));
-    // As 0.21.0 left it: no record of where the evicted ids are, and the
-    // indexes written in the old layout.
-    await raw.del(`${PREFIX}entries:refs`, `${PREFIX}schema`);
+    await asLeftBy0210();
 
-    const upgraded = new RedisStorage({ ...connection(), keyPrefix: PREFIX, maxEntries: CEILING });
-    await upgraded.initialize();
+    const upgraded = await reopen();
+    await upgraded.repaired;
     await upgraded.close();
 
     expect(await orphans()).toEqual([]);
     expect(await storage.count()).toBe(CEILING - CEILING / 3);
+    expect(await raw.hget(`${PREFIX}repair`, 'phase')).toBe('done');
+  });
+
+  /**
+   * Inside `initialize()` the repair held startup for 15 s at 100,000 entries
+   * on loopback, and as the schema was written only at the end, a start a
+   * health probe killed first began it again every time.
+   */
+  it('runs after initialize() has resolved, while the store is served', async () => {
+    const ids = await write(0, CEILING);
+    await evict(ids.slice(0, CEILING / 3));
+    await asLeftBy0210();
+
+    const upgraded = await reopen();
+    const phaseAtStart = await raw.hget(`${PREFIX}repair`, 'phase');
+    const served = await upgraded.findWithCursor(undefined, { limit: 50 });
+    await upgraded.repaired;
+    await upgraded.close();
+
+    expect(phaseAtStart).not.toBe('done');
+    expect(served.data).toHaveLength(50);
+    expect(served.data.every((entry) => typeof entry.id === 'number')).toBe(true);
+    expect(await orphans()).toEqual([]);
+  });
+
+  it('a repair stopped by a restart carries on from where it was', async () => {
+    const ids = await write(0, CEILING);
+    await evict(ids.slice(0, CEILING / 3));
+    await asLeftBy0210();
+    // Stopped after the entries were read up to the hundred-and-fiftieth: the
+    // ones before it would not be visited again.
+    await raw.hset(`${PREFIX}repair`, 'phase', 'entries', 'after', String(ids[149]));
+
+    const resumed = await reopen();
+    await resumed.repaired;
+    await resumed.close();
+
+    const left = await orphans();
+    const evictedBefore = new Set(ids.slice(0, 100).map(String));
+    // The sorted sets are walked from where it stopped, so the evicted
+    // entries before it are still listed there; the sets are swept whole.
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.every((line) => /^entries:(all|createdAt|type:)/.test(line))).toBe(true);
+    expect(left.every((line) => evictedBefore.has(line.split(' ')[1]!))).toBe(true);
+    expect(await raw.hget(`${PREFIX}repair`, 'phase')).toBe('done');
+  });
+
+  it('stops between steps when the storage is closed, and the next start finishes it', async () => {
+    const ids = await write(0, CEILING);
+    await evict(ids.slice(0, CEILING / 3));
+    await asLeftBy0210();
+
+    const first = await reopen();
+    await first.close();
+    await first.repaired;
+    expect(await raw.hget(`${PREFIX}repair`, 'phase')).not.toBe('done');
+
+    const second = await reopen();
+    await second.repaired;
+    await second.close();
+
+    expect(await orphans()).toEqual([]);
+  });
+
+  /**
+   * `clear()` while the repair ran left its progress marker behind: the repair
+   * wrote it again after the keys were gone, so a cleared store was not empty.
+   */
+  it('a clear stops the repair, and leaves nothing behind', { timeout: 10_000 }, async () => {
+    const ids = await write(0, CEILING);
+    await evict(ids.slice(0, CEILING / 3));
+    await asLeftBy0210();
+
+    const upgraded = await reopen();
+    await upgraded.clear();
+    await upgraded.repaired;
+    await upgraded.close();
+
+    expect(await keys()).toEqual([]);
+  });
+
+  /**
+   * Two `addTags` on one entry at once — the collector's tags just after a
+   * save, and the N+1 detector's — each read the reference, added its own
+   * tag and wrote it back, and one of them lost: on eviction that tag's index
+   * kept the id.
+   */
+  it('keeps every tag of concurrent addTags on one entry in its reference', async () => {
+    const [saved] = await storage.saveBatch([entry(0)]);
+    const id = saved!.id!;
+
+    await Promise.all(
+      Array.from({ length: 40 }, (_, i) => storage.addTags(id, [`TAG-${i}`, 'N+1'])),
+    );
+    await evict([id]);
+    await storage.prune(new Date(Date.now() + 1_000));
+
+    expect(await orphans()).toEqual([]);
+    expect((await keys()).filter((key) => key.startsWith('tags:index:'))).toEqual([]);
   });
 });

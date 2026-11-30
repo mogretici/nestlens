@@ -278,6 +278,29 @@ describe('query parameters', () => {
       expect(payload.parameters).toEqual(expected);
     });
 
+    /**
+     * The column says nothing and the table says everything: a reset code in
+     * `"password_resets"."code"`, a key in `"api_keys"."value"`. Every value
+     * of a statement whose table a term covers is masked.
+     */
+    it.each([
+      ['SELECT * FROM "password_resets" WHERE "password_resets"."code" = $1', ['482913']],
+      ['SELECT "id" FROM "public"."api_keys" WHERE "value" = $1', ['sk_live_abc']],
+      ['UPDATE "refresh_tokens" SET "revoked" = $1 WHERE "hash" = $2', [true, 'h4sh']],
+      ['INSERT INTO "user_secrets" ("kind", "value") VALUES ($1, $2)', ['totp', 'JBSWY3DP']],
+      [
+        'SELECT * FROM "user" u JOIN "password_resets" r ON r."userId" = u."id" WHERE r."code" = $1',
+        ['482913'],
+      ],
+    ])('masks every value of a statement on a sensitive table: %s', async (query, parameters) => {
+      const payload = await record(
+        { watchers: { query: true } },
+        { query, parameters, source: 'typeorm' },
+      );
+
+      expect(payload.parameters).toEqual(parameters.map(() => M));
+    });
+
     it.each([
       ['a readable one', 'SELECT * FROM "orders" WHERE lower("status") = lower($1) LIMIT $2'],
       ['one it cannot read', 'SELECT * FROM "orders" WHERE "status" = $1 AND "x" = ?'],

@@ -880,7 +880,9 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
    * `crypt($1, …)`, `lower(password) = $1`, `data->>'password' = $1` — is
    * masked whenever the statement mentions a name a term covers, as is every
    * value of such a statement that could not be read: what could not be
-   * analysed is not recorded in the clear next to a sensitive name. A
+   * analysed is not recorded in the clear next to a sensitive name. Every
+   * value of a statement on a table a term covers is masked, whatever its
+   * column is called. A
    * statement naming nothing sensitive keeps its values. A MongoDB command
    * document and a Prisma middleware's arguments have names of their own,
    * which the collector masks.
@@ -894,6 +896,10 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const read = cachedParameterColumns(data.query);
     // An operation name, `User.create`, has no placeholders to bind.
     if (read.complete && read.placeholders === 0) return parameters;
+
+    // A table a term covers holds secrets under any column name — a reset
+    // code in `"password_resets"."code"` — so every value of it is masked.
+    if (read.tables.some(this.isSensitiveColumn)) return parameters.map(() => this.maskReplacement);
 
     const sensitiveStatement = read.names.some(this.isSensitiveColumn);
     if (!sensitiveStatement && read.columns.size === 0) return parameters;

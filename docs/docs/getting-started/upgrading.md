@@ -46,8 +46,9 @@ sections below.
    `maxPayloadSize: 0`, and no `result` with `capturePayload: false` unless
    `captureResult: true` is set.
 4. On Redis, check the eviction policy NestLens now warns about at startup.
-   The first start rewrites the indexes once (schema 6) and lets go of every
-   id of an entry that is already gone.
+   The first start does not wait for anything new: a repair runs in the
+   background afterwards and lets go of every id of an entry that is already
+   gone.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -102,9 +103,26 @@ those are written on every entry, so they are never what LRU takes, and they
 grew with every eviction: a 128 MB staging database held 4,383 keys in about
 118 MB. 0.21.1 records what each entry is filed under in `entries:refs`, takes
 an evicted entry's id out of every structure the next time the ceiling or
-pruning reaches it, and on its first start lets go of every id an earlier
-version left behind — no action needed. It warns at startup when the server
-evicts keys without an expiry.
+pruning reaches it, and lets go of every id an earlier version left behind —
+no action needed. It warns at startup when the server evicts keys without an
+expiry.
+
+**At the first start** `initialize()` returns as quickly as before, and the
+repair runs afterwards, in the background, while the application is served: it
+reads the entries five hundred at a time, writing each one's references and
+deleting the ones whose hash is gone, then sweeps the request, family and tag
+sets a SCAN page at a time. Measured on loopback with 100,000 entries (166,745
+keys, a third evicted): `initialize()` 3 ms — it was 15.4 s with the repair
+inside it — and the repair 7 to 10 s after it; with a tenth evicted (213,411
+keys) 4.7 s. A managed Redis farther away takes longer. Until it finishes, counts still include the evicted entries; lists and
+pages already skip them. Its progress is kept in `{prefix}repair`, so a restart
+carries on where the last one stopped, and it stops between steps when the
+application closes or the store is cleared. Once done, it never runs again
+for that store.
+
+`entries:refs` costs about 140 to 240 bytes per entry — measured 194 and 238
+bytes with a request, a family and two tags — and more with more tags. Allow for it when
+sizing `maxEntries` against `maxmemory`.
 If you see the warning, give NestLens an instance with `noeviction` or a
 `volatile-*` policy, or lower `storage.maxEntries` to fit `maxmemory`: a
 database number of its own does not help, as memory is the instance's. See
