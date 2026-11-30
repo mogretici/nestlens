@@ -101,6 +101,20 @@ describe('describing a thrown value', () => {
         expect(message.endsWith('…')).toBe(true);
       });
 
+      it('keeps no literal of a statement the cut splits', () => {
+        const masking = thrownMaskingFor({ watchers: { query: { captureParameters: false } } });
+        const statement = {
+          note: 'x'.repeat(440),
+          query: `SELECT * FROM users WHERE email = '${EMAIL}'`,
+          parameters: [EMAIL],
+        };
+        const json = JSON.stringify(statement);
+
+        expect(json.indexOf(EMAIL)).toBeLessThan(500);
+        expect(json.indexOf(`${EMAIL}'"`)).toBeGreaterThan(490);
+        expect(describeThrown(statement, masking).message).not.toContain('ada@');
+      });
+
       it('keeps it where they are recorded', () => {
         const masking = thrownMaskingFor({ watchers: { query: { captureParameters: true } } });
 

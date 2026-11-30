@@ -27,6 +27,7 @@ import { Controller, Get, INestApplication, Logger, LoggerService, Module } from
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import request from 'supertest';
+import { QueryFailedError } from 'typeorm';
 import { NestLensModule } from '../../nestlens.module';
 import { NestLensConfig } from '../../nestlens.config';
 import { CollectorService } from '../../core/collector.service';
@@ -99,6 +100,64 @@ const mysqlMultilineDuplicate = (): Error =>
     errno: 1062,
     sqlMessage: `Duplicate entry 'line1\n${SECOND_LINE}' for key 'nl_err_users.email'`,
   });
+
+/** pg's error for a NOT NULL violation: its detail quotes the row, its `where` a bound value. */
+const pgNotNull = (): Error =>
+  Object.assign(
+    new Error('null value in column "name" of relation "users" violates not-null constraint'),
+    {
+      severity: 'ERROR',
+      code: '23502',
+      detail: `Failing row contains (7, null, ${EMAIL}).`,
+      where: `unnamed portal parameter $1 = '${EMAIL}'`,
+      internalQuery: `SELECT 1 WHERE email = '${EMAIL}'`,
+      table: 'users',
+    },
+  );
+
+/**
+ * TypeORM's QueryFailedError, which carries the statement and its parameters
+ * and copies the driver's fields onto itself.
+ */
+@Controller('orm')
+class OrmController {
+  @Get('mysql')
+  mysql(): never {
+    throw new QueryFailedError(
+      `INSERT INTO users (email) VALUES ('${EMAIL}')`,
+      [EMAIL, 42],
+      mysqlDuplicate(),
+    );
+  }
+
+  @Get('pg')
+  pg(): never {
+    throw new QueryFailedError(
+      'INSERT INTO users (email, name) VALUES ($1, $2)',
+      [EMAIL, null],
+      pgNotNull(),
+    );
+  }
+
+  @Get('cause')
+  cause(): never {
+    throw Object.assign(new Error('Sign-up failed'), {
+      cause: new QueryFailedError(`SELECT '${EMAIL}'`, [EMAIL], pgNotNull()),
+    });
+  }
+
+  @Get('object')
+  object(): never {
+    // An ORM error's fields copied into a plain object, as a wrapper might.
+    throw {
+      query: `SELECT * FROM users WHERE email = '${EMAIL}'`,
+      parameters: [EMAIL],
+      bindings: [EMAIL],
+      sql: `UPDATE users SET email = '${EMAIL}'`,
+      detail: `Key (email)=(${EMAIL}) already exists.`,
+    };
+  }
+}
 
 @Controller('users')
 class UsersController {
@@ -175,7 +234,7 @@ describe('a failed query’s values, wherever its error is recorded', () => {
           ...config,
         }),
       ],
-      controllers: [UsersController],
+      controllers: [UsersController, OrmController],
     })
     class UsersModule {}
 
@@ -276,6 +335,28 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     const failed = entries.find(({ type }) => type === 'request')?.payload as
       { responseBody?: { error?: string } } | undefined;
     expect(failed?.responseBody?.error).toBe(unquoted);
+  });
+
+  it('keeps none of an ORM error’s statement, parameters or driver fields', async () => {
+    await start('production');
+    for (const path of ['/orm/mysql', '/orm/pg', '/orm/cause', '/orm/object']) {
+      await request(app!.getHttpServer()).get(path).expect(500);
+    }
+    const collector = app!.get(CollectorService);
+    const storage = app!.get<StorageInterface>(STORAGE);
+    await vi.waitFor(
+      async () => {
+        await collector.flush();
+        expect(await storage.find({ type: 'request', limit: 100 })).toHaveLength(4);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    const stored = JSON.stringify(await storage.find({ limit: 1000 }));
+
+    expect(stored).not.toContain(EMAIL);
+    expect(stored).toContain('INSERT INTO users (email, name) VALUES ($1, $2)');
+    expect(stored).toContain('parameters: ***REDACTED***');
+    expect(stored).toContain("Duplicate entry '***REDACTED***' for key 'nl_err_users.email'");
   });
 
   it('keeps none of a value a thrown object’s cut would split', async () => {

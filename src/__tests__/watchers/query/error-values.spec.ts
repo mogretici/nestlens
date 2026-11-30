@@ -82,6 +82,21 @@ const SHAPE_CASES: [string, string, string][] = [
     `Key (tenant, email)=(${R}) already exists.`,
   ],
   [
+    'a Postgres row a NOT NULL or CHECK constraint refused, as its detail quotes it',
+    'Failing row contains (7, null, ada@example.com).',
+    `Failing row contains (${R}).`,
+  ],
+  [
+    'a Postgres key a row still refers to',
+    'Key (id)=(ada@example.com) is still referenced from table "orders".',
+    `Key (id)=(${R}) is still referenced from table "orders".`,
+  ],
+  [
+    'a Postgres exclusion, with both keys',
+    'Key (room, during)=(7, [2026-01-01,2026-01-02)) conflicts with existing key (room, during)=(7, [2026-01-01,2026-01-03)).',
+    `Key (room, during)=(${R}) conflicts with existing key (room, during)=(${R}).`,
+  ],
+  [
     'a SQL Server duplicate',
     "Violation of UNIQUE KEY constraint 'UQ_users_email'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ada@example.com).",
     `Violation of UNIQUE KEY constraint 'UQ_users_email'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (${R}).`,

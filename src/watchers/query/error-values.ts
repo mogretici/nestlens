@@ -9,6 +9,7 @@
  * Incorrect integer value: 'forty-two' for column 'age' at row 1   MySQL
  * invalid input syntax for type integer: "forty-two"               Postgres
  * Key (email)=(ada@example.com) already exists.                    Postgres's detail
+ * Failing row contains (7, null, ada@example.com).                 Postgres's detail
  * ```
  *
  * Where a query's parameters are not recorded, that line was the one place
@@ -70,8 +71,17 @@ const SHAPES: readonly ValueShape[] = [
   },
   {
     before: /Key \([^)]*\)=\(/,
-    after: [') already exists', ') is not present in table', ') conflicts with existing key'],
+    after: [
+      ') already exists',
+      ') is not present in table',
+      ') is still referenced from table',
+      ') conflicts with existing key',
+    ],
   },
+  // An exclusion constraint's detail names the key it clashed with as well.
+  { before: /conflicts with existing key \([^)]*\)=\(/, after: [').'], unmistakable: true },
+  // A NOT NULL or CHECK violation's detail: `Failing row contains (7, null, ada@example.com).`
+  { before: /Failing row contains \(/, after: [').'], unmistakable: true },
 ];
 
 /** How far below its opening a value's closing text is looked for: lines, and characters of value. */

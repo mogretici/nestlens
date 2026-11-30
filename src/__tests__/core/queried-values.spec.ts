@@ -160,6 +160,140 @@ describe('withoutQueriedValues', () => {
     }
   });
 
+  /**
+   * What Nest's ExceptionsHandler logs for a TypeORM QueryFailedError, as
+   * `util.inspect` prints it (measured, TypeORM 0.3.31 on Nest 11): the
+   * statement and its parameters, and the driver's error with pg's `detail`,
+   * `where` and `internalQuery` — once on `driverError` and once copied onto
+   * the QueryFailedError itself.
+   */
+  describe('an ORM’s and a driver’s fields, as util.inspect prints them', () => {
+    const PG_FIELDS = (indent: string): string[] => [
+      `${indent}length: 1,`,
+      `${indent}severity: 'ERROR',`,
+      `${indent}code: '23502',`,
+      `${indent}detail: 'Failing row contains (7, null, ada@example.com).',`,
+      `${indent}where: "unnamed portal parameter $1 = 'ada@example.com'",`,
+      `${indent}internalQuery: "SELECT 1 WHERE x = 'ada@example.com'",`,
+      `${indent}table: 'users'`,
+    ];
+    const FRAME =
+      '      at PostgresQueryRunner.query (node_modules/typeorm/driver/postgres/PostgresQueryRunner.js:219:19)';
+
+    it('takes the values out of a pg QueryFailedError', () => {
+      const message = [
+        'QueryFailedError: null value in column "name" of relation "users" violates not-null constraint',
+        FRAME,
+        "  query: 'INSERT INTO users (email, name) VALUES ($1, $2)',",
+        "  parameters: [ 'ada@example.com', null ],",
+        '  driverError: Error: null value in column "name" of relation "users" violates not-null constraint',
+        FRAME + ' {',
+        ...PG_FIELDS('    '),
+        '  },',
+        ...PG_FIELDS('  '),
+        '}',
+      ].join('\n');
+
+      const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
+
+      expect(kept).not.toContain('ada@example.com');
+      expect(kept).toContain("  query: 'INSERT INTO users (email, name) VALUES ($1, $2)',");
+      expect(kept).toContain(`  parameters: ${R},`);
+      expect(kept).toContain(`    detail: 'Failing row contains (${R}).',`);
+      expect(kept).toContain("    code: '23502',");
+      expect(kept).toContain("    table: 'users'");
+      expect(kept).toContain(FRAME);
+    });
+
+    it('takes the literals out of a mysql2 QueryFailedError’s query', () => {
+      const message = [
+        "QueryFailedError: Duplicate entry 'ada@example.com' for key 'users.email'",
+        `  query: "INSERT INTO users (email) VALUES ('ada@example.com')",`,
+        "  parameters: [ 'ada@example.com', 42 ],",
+        "  code: 'ER_DUP_ENTRY',",
+        '}',
+      ].join('\n');
+
+      const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
+
+      expect(kept).toBe(
+        [
+          `QueryFailedError: Duplicate entry '${R}' for key 'users.email'`,
+          '  query: "INSERT INTO users (email) VALUES (?)",',
+          `  parameters: ${R},`,
+          "  code: 'ER_DUP_ENTRY',",
+          '}',
+        ].join('\n'),
+      );
+    });
+
+    it('takes them out of an object inspected on one line', () => {
+      const message = `{ query: "SELECT * FROM users WHERE email = 'ada@example.com'", parameters: [ 'ada@example.com' ], bindings: [ 'ada@example.com' ], sql: "UPDATE x SET a='ada@example.com'", code: 'E' }`;
+
+      const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
+
+      expect(kept).toBe(
+        `{ query: "SELECT * FROM users WHERE email = ?", parameters: ${R}, bindings: ${R}, sql: "UPDATE x SET a=?", code: 'E' }`,
+      );
+    });
+
+    it('takes them out of an object’s JSON', () => {
+      const error = JSON.stringify({
+        query: "SELECT * FROM users WHERE email = 'ada@example.com'",
+        parameters: ['ada@example.com', 7],
+        bindings: ['ada@example.com'],
+        internalQuery: "SELECT 'ada@example.com'",
+        code: 'E',
+      });
+
+      const payload = withoutQueriedValues('request', { responseBody: { error } }, R);
+
+      expect(JSON.parse((payload.responseBody as { error: string }).error)).toEqual({
+        query: 'SELECT * FROM users WHERE email = ?',
+        parameters: R,
+        bindings: R,
+        internalQuery: 'SELECT ?',
+        code: 'E',
+      });
+    });
+
+    it('reads a statement util.inspect cut at a thousand characters', () => {
+      const message = `  sql: "INSERT INTO users (bio) VALUES ('ada@example.com ${'x'.repeat(980)}"... 64 more characters,`;
+
+      const { message: kept } = withoutQueriedValues('log', { level: 'error', message }, R);
+
+      expect(kept).not.toContain('ada@example.com');
+      expect(kept).toContain('  sql: "INSERT INTO users (bio) VALUES (?');
+    });
+  });
+
+  it("takes them out of a GraphQL error's extensions and a batch's errors", () => {
+    const line = "QueryFailedError: Duplicate entry 'ada@example.com' for key 'users.email'";
+    const graphql = withoutQueriedValues(
+      'graphql',
+      {
+        errors: [
+          {
+            message: 'Internal server error',
+            extensions: {
+              code: 'INTERNAL_SERVER_ERROR',
+              stacktrace: [line, '    at Query.onResult (query.js:1:1)'],
+              originalError: { message: line },
+            },
+          },
+        ],
+      },
+      R,
+    );
+    const batch = withoutQueriedValues('batch', { status: 'partial', errors: [line] }, R);
+
+    expect(JSON.stringify([graphql, batch])).not.toContain('ada@example.com');
+    expect(JSON.stringify(graphql)).toContain('INTERNAL_SERVER_ERROR');
+    expect(batch.errors).toEqual([
+      `QueryFailedError: Duplicate entry '${R}' for key 'users.email'`,
+    ]);
+  });
+
   describe('a quoted value holding a newline', () => {
     const MULTILINE = "Duplicate entry 'line1\nada-second@example.com' for key 'users.email'";
     const UNQUOTED = `Duplicate entry '${R}' for key 'users.email'`;

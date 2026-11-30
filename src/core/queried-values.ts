@@ -10,15 +10,18 @@ import { removeSqlLiterals } from '../watchers/query/sql-literals';
  * message reaches every entry the failure touches — the exception the request
  * ended in, its stack and its cause's, the failed request's
  * `responseBody.error`, the line Nest's ExceptionsHandler logs, a GraphQL
- * operation's errors, a job's or a schedule's `error` — and each kept
+ * operation's errors and their extensions, a batch's errors, a job's or a
+ * schedule's `error` — and each kept
  * `Duplicate entry 'ada@example.com' for key …` whole. Read line by line, so
  * a stack's first line loses its value and its frames are left as they are;
  * a value holding a newline is taken out to the line it closes on.
  *
- * Nest's ExceptionsHandler logs an error as `util.inspect` prints it, with the
- * driver's own fields after the stack — mysql2's `sqlMessage` and its `sql`,
- * pg's `detail` — so a line holding a quoted `sql:` has the statement's
- * literals taken out as the query watcher takes them out of a statement.
+ * Nest's ExceptionsHandler logs an error as `util.inspect` prints it, with its
+ * own fields after the stack — TypeORM's `query` and `parameters`, mysql2's
+ * `sqlMessage` and `sql`, pg's `detail`, `where` and `internalQuery` — and a
+ * thrown object is recorded as its JSON. A statement field has its literals
+ * taken out as the query watcher takes them out of a statement, and a field
+ * of bound values is replaced whole, in either form.
  *
  * A Prisma message prints the call it refused — its argument values among it
  * — between its `Invalid \`prisma.user.create()\` invocation` header and the
@@ -31,14 +34,78 @@ import { removeSqlLiterals } from '../watchers/query/sql-literals';
  */
 type Payload = Record<string, unknown>;
 
-/** `  sql: "INSERT … VALUES ('ada@example.com')",` as `util.inspect` prints a driver's field. */
-const INSPECTED_SQL = /^(\s*sql: )(["'`])(.*)\2(,?)$/;
+/**
+ * The fields an ORM or a driver keeps a failed statement in — TypeORM's
+ * `query`, mysql2's and Sequelize's `sql`, pg's `internalQuery` and `where`
+ * (`unnamed portal parameter $1 = '…'`) — and the values it was bound with:
+ * TypeORM's `parameters`, Knex's `bindings`.
+ */
+const STATEMENT_FIELDS: readonly string[] = ['sql', 'query', 'internalQuery', 'where'];
+const BOUND_FIELDS: readonly string[] = ['parameters', 'bindings'];
 
-const withoutSqlLiterals = (line: string): string => {
-  const sql = INSPECTED_SQL.exec(line);
-  if (!sql) return line;
-  const [, label, quote, statement, comma] = sql;
-  return `${label}${quote}${removeSqlLiterals(statement).text}${quote}${comma}`;
+/**
+ * One of those fields as `util.inspect` prints an error's — one to a line,
+ * `  query: '…',` — or an object's on one line, `{ query: '…', parameters:
+ * [ … ] }`, and as JSON renders it, `{"query":"…"}`: at the line's start or
+ * after `{` or `,`, so a sentence's `where:` is not one.
+ */
+const FIELD = new RegExp(
+  `(?:^\\s*|[{,]\\s*)("?)(${[...STATEMENT_FIELDS, ...BOUND_FIELDS].join('|')})\\1:\\s*`,
+  'g',
+);
+const MAY_HOLD_FIELD = new RegExp(
+  `(?:^|[\\s{,])"?(?:${[...STATEMENT_FIELDS, ...BOUND_FIELDS].join('|')})"?:`,
+);
+
+const QUOTES = new Set(["'", '"', '`']);
+
+/** Where the value starting at `start` ends: after its closing quote or bracket, or the line's end. */
+const valueEnd = (line: string, start: number): { end: number; closed: boolean } => {
+  const open = line.charAt(start);
+  let depth = 0;
+  let quote: string | undefined;
+  for (let i = start; i < line.length; i += 1) {
+    const char = line.charAt(i);
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) {
+        quote = undefined;
+        if (open !== '[') return { end: i + 1, closed: true };
+      }
+    } else if (QUOTES.has(char)) quote = char;
+    else if (char === '[') depth += 1;
+    else if (char === ']' && --depth === 0) return { end: i + 1, closed: true };
+  }
+  return { end: line.length, closed: false };
+};
+
+/**
+ * `line` with each statement field's literals replaced, as the query watcher
+ * replaces a statement's, and each bound field's value replaced whole. A
+ * string `util.inspect` cut at its length limit — `'INSERT …'... 64 more
+ * characters` — is read to the quote that ends what was kept.
+ */
+const withoutStatementFields = (line: string, replacement: string): string => {
+  let result = '';
+  let from = 0;
+  FIELD.lastIndex = 0;
+  for (let match = FIELD.exec(line); match; match = FIELD.exec(line)) {
+    const start = match.index + match[0].length;
+    const open = line.charAt(start);
+    const statement = STATEMENT_FIELDS.includes(match[2]);
+    if (statement ? !QUOTES.has(open) : !QUOTES.has(open) && open !== '[') continue;
+
+    const { end, closed } = valueEnd(line, start);
+    const value = statement
+      ? `${open}${removeSqlLiterals(line.slice(start + 1, closed ? end - 1 : end)).text}${closed ? open : ''}`
+      : match[1]
+        ? JSON.stringify(replacement)
+        : replacement;
+    result += `${line.slice(from, start)}${value}`;
+    from = end;
+    FIELD.lastIndex = end;
+  }
+  return from === 0 ? line : `${result}${line.slice(from)}`;
 };
 
 /** Prisma's header: ``Invalid `prisma.user.create()` invocation:``, or `… invocation in`. */
@@ -66,8 +133,8 @@ const withoutPrismaCalls = (lines: readonly string[], replacement: string): stri
   return result;
 };
 
-/** What an inspected `sql:` line and a Prisma header start with, tested on the whole text. */
-const OTHER_ANCHORS = /sql: |Invalid `/;
+/** What a Prisma header starts with, tested on the whole text. */
+const PRISMA_ANCHOR = /Invalid `/;
 
 /**
  * Whether `text` can hold anything taken out here. Most texts — every info
@@ -75,13 +142,20 @@ const OTHER_ANCHORS = /sql: |Invalid `/;
  * of the whole text rather than split and read line by line.
  */
 const mayQuoteValues = (text: string): boolean =>
-  OTHER_ANCHORS.test(text) || mayQuoteErrorValues(text);
+  PRISMA_ANCHOR.test(text) || MAY_HOLD_FIELD.test(text) || mayQuoteErrorValues(text);
 
-const lineByLine = (text: string, replacement: string): string =>
+/**
+ * `text` with every value a failed query's error, statement or parameters
+ * put in it taken out, as the collector takes them out of an entry's fields.
+ * Also what a thrown object's rendering is read with, before it is cut.
+ */
+export const withoutQueriedText = (text: string, replacement: string): string =>
   !mayQuoteValues(text)
     ? text
     : redactErrorValues(
-        withoutPrismaCalls(text.split('\n'), replacement).map(withoutSqlLiterals).join('\n'),
+        withoutPrismaCalls(text.split('\n'), replacement)
+          .map((line) => withoutStatementFields(line, replacement))
+          .join('\n'),
         replacement,
       );
 
@@ -94,7 +168,7 @@ const redactFields = (holder: Payload, keys: readonly string[], replacement: str
   for (const key of keys) {
     const value = holder[key];
     if (typeof value !== 'string') continue;
-    const redacted = lineByLine(value, replacement);
+    const redacted = withoutQueriedText(value, replacement);
     if (redacted === value) continue;
     if (result === holder) result = { ...holder };
     result[key] = redacted;
@@ -108,6 +182,44 @@ const MESSAGE_AND_STACK: readonly string[] = ['message', 'stack'];
 
 const isPayload = (value: unknown): value is Payload =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** How deep a GraphQL error's `extensions` are read: Apollo's `stacktrace` is one level down. */
+const MAX_EXTENSIONS_DEPTH = 4;
+
+/**
+ * `value` with every string in it read as `withoutQueriedText` reads one;
+ * the same value when nothing changed. For a GraphQL error's `extensions`,
+ * where Apollo keeps the resolver's `stacktrace` — its first line the
+ * driver's message — outside production, and a server's `formatError` an
+ * `originalError`.
+ */
+const withoutQueriedStrings = (value: unknown, replacement: string, depth = 0): unknown => {
+  if (typeof value === 'string') return withoutQueriedText(value, replacement);
+  if (depth >= MAX_EXTENSIONS_DEPTH) return value;
+  if (Array.isArray(value)) {
+    const items = value.map((item) => withoutQueriedStrings(item, replacement, depth + 1));
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (!isPayload(value)) return value;
+
+  let result = value;
+  for (const [key, entry] of Object.entries(value)) {
+    const read = withoutQueriedStrings(entry, replacement, depth + 1);
+    if (read === entry) continue;
+    if (result === value) result = { ...value };
+    result[key] = read;
+  }
+  return result;
+};
+
+/** A GraphQL error with its message and its extensions read. */
+const withoutQueriedError = (error: unknown, replacement: string): unknown => {
+  if (!isPayload(error)) return error;
+  const read = redactFields(error, MESSAGE, replacement);
+  if (error.extensions === undefined) return read;
+  const extensions = withoutQueriedStrings(error.extensions, replacement);
+  return extensions === error.extensions ? read : { ...read, extensions };
+};
 
 export function withoutQueriedValues(
   type: EntryType,
@@ -136,11 +248,18 @@ export function withoutQueriedValues(
     case 'graphql':
       if (Array.isArray(result.errors)) {
         const errors = result.errors.map((error: unknown) =>
-          isPayload(error) ? redactFields(error, MESSAGE, replacement) : error,
+          withoutQueriedError(error, replacement),
         );
         if (errors.some((error, index) => error !== (result.errors as unknown[])[index])) {
           result = { ...result, errors };
         }
+      }
+      break;
+    case 'batch':
+      // A batch records each item's failure as a line of its own.
+      if (Array.isArray(result.errors)) {
+        const errors = withoutQueriedStrings(result.errors, replacement);
+        if (errors !== result.errors) result = { ...result, errors };
       }
       break;
     default:

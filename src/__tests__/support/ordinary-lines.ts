@@ -15,4 +15,6 @@ export const ORDINARY_LINES: readonly string[] = [
   'i18n: missing translation for Key (checkout.title)=(Proceed to payment) in locale de',
   'i18n: Key (nav.home)=(Home) loaded from fallback locale en',
   'Cache Key (user:42)=(hit) served in 3ms',
+  "Search query: 'running shoes size 42' returned 12 results",
+  'Report where: region eu-west-2, parameters: none',
 ];
