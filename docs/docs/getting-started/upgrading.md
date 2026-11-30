@@ -175,6 +175,15 @@ these back. To keep them, write the preset's settings out instead of naming it,
 with `exception` kept whatever its status — see
 [the production stance](../advanced/performance.md#the-production-stance-in-one-setting).
 
+### An exception's cause has its stack sanitised, and shown
+
+The stack of the exception an entry replaced — its `cause` — was stored whole
+whatever `security.stackTraceSanitization` said: with `full` the exception kept
+no trace and its cause its whole one, and with `partial` in production the
+cause kept every absolute path. It is now sanitised as the exception's own is,
+and the detail page shows it under **Cause Stack Trace**. Entries stored before
+0.21.1 keep what they stored; prune them if a trace there should not be read.
+
 ### A rate beside `failures-only` keeps what it picks
 
 `preset: 'failures-only'` with `sampling: { rate: 0.05 }` kept the failures
