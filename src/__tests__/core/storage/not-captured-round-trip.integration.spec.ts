@@ -23,6 +23,15 @@ import { GraphQLPayload, RequestEntry } from '../../../types';
 
 const REDIS_URL = process.env.REDIS_URL;
 
+/**
+ * One case per driver. Redis's is skipped, and reported as skipped, unless
+ * `REDIS_URL` names one; it used to pass without checking anything.
+ */
+const eachDriver = (title: string, run: (name: string) => Promise<void>): void => {
+  it.each(['memory', 'sqlite'])(title, run);
+  it.skipIf(!REDIS_URL)(title.replace('%s', 'redis'), () => run('redis'));
+};
+
 const KEPT_OUT: GraphQLPayload['notCaptured'] = [
   { field: 'responseData', option: 'watchers.graphql.captureResponse' },
   { field: 'headers', option: 'watchers.graphql.captureHeaders' },
@@ -61,13 +70,11 @@ describe('the fields an entry lists as not captured', () => {
         keyPrefix: 'nestlens-not-captured-test:',
       });
 
-      try {
-        await redis.initialize();
-        await redis.clear();
-        backends.push({ name: 'redis', storage: redis });
-      } catch {
-        await redis.close().catch(() => undefined);
-      }
+      // Named, so it has to answer: a Redis that cannot be reached fails the
+      // suite rather than leaving its cases passing with nothing checked.
+      await redis.initialize();
+      await redis.clear();
+      backends.push({ name: 'redis', storage: redis });
     }
   });
 
@@ -79,6 +86,12 @@ describe('the fields an entry lists as not captured', () => {
     rmSync(workspace, { recursive: true, force: true });
   });
 
+  const backendNamed = (name: string): { name: string; storage: StorageInterface } => {
+    const backend = backends.find((candidate) => candidate.name === name);
+    if (!backend) throw new Error(`no ${name} backend was opened`);
+    return backend;
+  };
+
   const collectorFor = (storage: StorageInterface): CollectorService =>
     new CollectorService(
       storage,
@@ -89,11 +102,10 @@ describe('the fields an entry lists as not captured', () => {
       }),
     );
 
-  it.each(['memory', 'sqlite', 'redis'])(
+  eachDriver(
     '%s hands them back as written, through masking terms that contain their names',
     async (name) => {
-      const backend = backends.find((candidate) => candidate.name === name);
-      if (!backend) return;
+      const backend = backendNamed(name);
       await backend.storage.clear();
       const collector = collectorFor(backend.storage);
 
@@ -116,65 +128,57 @@ describe('the fields an entry lists as not captured', () => {
     },
   );
 
-  it.each(['memory', 'sqlite', 'redis'])(
-    '%s hands back a response recorded as null as null, not as absent',
-    async (name) => {
-      const backend = backends.find((candidate) => candidate.name === name);
-      if (!backend) return;
-      await backend.storage.clear();
-      // The default terms: `response` would rightly mask `responseData` itself.
-      const collector = new CollectorService(
-        backend.storage,
-        {} as NestLensConfig,
-        new DataMaskerService({}),
-      );
+  eachDriver('%s hands back a response recorded as null as null, not as absent', async (name) => {
+    const backend = backendNamed(name);
+    await backend.storage.clear();
+    // The default terms: `response` would rightly mask `responseData` itself.
+    const collector = new CollectorService(
+      backend.storage,
+      {} as NestLensConfig,
+      new DataMaskerService({}),
+    );
 
-      await collector.collect('graphql', {
-        operationType: 'query',
-        query: '{ boom }',
-        queryHash: 'h',
-        duration: 1,
-        statusCode: 200,
-        hasErrors: true,
-        responseData: null,
-      });
-      await collector.flush();
+    await collector.collect('graphql', {
+      operationType: 'query',
+      query: '{ boom }',
+      queryHash: 'h',
+      duration: 1,
+      statusCode: 200,
+      hasErrors: true,
+      responseData: null,
+    });
+    await collector.flush();
 
-      const [stored] = await backend.storage.find({ type: 'graphql' });
+    const [stored] = await backend.storage.find({ type: 'graphql' });
 
-      expect(stored.payload).toHaveProperty('responseData', null);
-      await collector.onModuleDestroy();
-    },
-  );
+    expect(stored.payload).toHaveProperty('responseData', null);
+    await collector.onModuleDestroy();
+  });
 
-  it.each(['memory', 'sqlite', 'redis'])(
-    '%s keeps them on a request, next to the fields that were recorded',
-    async (name) => {
-      const backend = backends.find((candidate) => candidate.name === name);
-      if (!backend) return;
-      await backend.storage.clear();
-      const collector = collectorFor(backend.storage);
+  eachDriver('%s keeps them on a request, next to the fields that were recorded', async (name) => {
+    const backend = backendNamed(name);
+    await backend.storage.clear();
+    const collector = collectorFor(backend.storage);
 
-      const notCaptured: RequestEntry['payload']['notCaptured'] = [
-        { field: 'body', option: 'watchers.request.captureBody' },
-        { field: 'session', option: 'watchers.request.captureSession' },
-      ];
-      await collector.collect('request', {
-        method: 'POST',
-        url: '/orders',
-        path: '/orders',
-        query: {},
-        params: {},
-        statusCode: 201,
-        duration: 2,
-        notCaptured,
-      });
-      await collector.flush();
+    const notCaptured: RequestEntry['payload']['notCaptured'] = [
+      { field: 'body', option: 'watchers.request.captureBody' },
+      { field: 'session', option: 'watchers.request.captureSession' },
+    ];
+    await collector.collect('request', {
+      method: 'POST',
+      url: '/orders',
+      path: '/orders',
+      query: {},
+      params: {},
+      statusCode: 201,
+      duration: 2,
+      notCaptured,
+    });
+    await collector.flush();
 
-      const [stored] = await backend.storage.find({ type: 'request' });
+    const [stored] = await backend.storage.find({ type: 'request' });
 
-      expect((stored as RequestEntry).payload.notCaptured).toEqual(notCaptured);
-      await collector.onModuleDestroy();
-    },
-  );
+    expect((stored as RequestEntry).payload.notCaptured).toEqual(notCaptured);
+    await collector.onModuleDestroy();
+  });
 });
