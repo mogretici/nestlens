@@ -146,6 +146,100 @@ describe('redactErrorValues', () => {
     expect(redactErrorValues(line, R)).toBe(line);
   });
 
+  /**
+   * A value holding a newline puts the text that closes it on a later line:
+   * read line by line, its second line was kept. The bound keeps a cut
+   * message from reaching into unrelated lines.
+   */
+  describe('a value over more than one line', () => {
+    it.each([
+      [
+        'a MySQL duplicate',
+        "Duplicate entry 'line1\nada-second@example.com' for key 'users.email'",
+        `Duplicate entry '${R}' for key 'users.email'`,
+      ],
+      [
+        'a MySQL duplicate in a stack, its frames kept',
+        "QueryFailedError: Duplicate entry 'line1\nline2\nada-third@example.com' for key 'users.email'\n    at Query.onResult (query.js:90:20)",
+        `QueryFailedError: Duplicate entry '${R}' for key 'users.email'\n    at Query.onResult (query.js:90:20)`,
+      ],
+      [
+        'a Postgres value of the wrong type',
+        'invalid input syntax for type integer: "forty\ntwo-secret"',
+        `invalid input syntax for type integer: "${R}"`,
+      ],
+      [
+        "a Postgres key's detail",
+        'Key (bio)=(first line\nada-second@example.com) already exists.',
+        `Key (bio)=(${R}) already exists.`,
+      ],
+      [
+        'a SQL Server duplicate',
+        'The duplicate key value is (line1\nada-second@example.com).',
+        `The duplicate key value is (${R}).`,
+      ],
+    ])('takes all of it out of %s', (_name, message, expected) => {
+      expect(redactErrorValues(message, R)).toBe(expected);
+    });
+
+    it('reads each error of a text on its own line', () => {
+      const text = [
+        "Error: Duplicate entry 'ada@example.com' for key 'users.email'",
+        '    at Query.onResult (query.js:90:20) {',
+        `  sqlMessage: "Duplicate entry 'ada@example.com' for key 'users.email'",`,
+        '}',
+      ].join('\n');
+
+      expect(redactErrorValues(text, R)).toBe(
+        [
+          `Error: Duplicate entry '${R}' for key 'users.email'`,
+          '    at Query.onResult (query.js:90:20) {',
+          `  sqlMessage: "Duplicate entry '${R}' for key 'users.email'",`,
+          '}',
+        ].join('\n'),
+      );
+    });
+
+    it('does not reach past its bound for the closing text', () => {
+      const frames = Array.from({ length: 6 }, (_, i) => `    at frame${i} (app.js:${i}:1)`);
+      const text = [
+        "Duplicate entry 'cut-short",
+        ...frames,
+        "Duplicate entry 'x' for key 'users.email'",
+      ].join('\n');
+
+      expect(redactErrorValues(text, R)).toBe(
+        [`Duplicate entry '${R}`, ...frames, `Duplicate entry '${R}' for key 'users.email'`].join(
+          '\n',
+        ),
+      );
+    });
+
+    it('does not reach past a thousand characters for it', () => {
+      const long = 'x'.repeat(1200);
+      const text = `Duplicate entry 'cut-short\n${long}' for key 'users.email'`;
+
+      expect(redactErrorValues(text, R)).toBe(
+        `Duplicate entry '${R}\n${long}' for key 'users.email'`,
+      );
+    });
+
+    it.each([
+      [
+        'a column',
+        'Migrating column "status" on table orders\nERROR: column "ada@example.com" does not exist',
+        `Migrating column "status" on table orders\nERROR: column "${R}" does not exist`,
+      ],
+      [
+        'a number',
+        'Feature flag value "checkout_v2" is on\nERROR: value "99999999999" is out of range for type integer',
+        `Feature flag value "checkout_v2" is on\nERROR: value "${R}" is out of range for type integer`,
+      ],
+    ])('reads %s on its own line only', (_name, text, expected) => {
+      expect(redactErrorValues(text, R)).toBe(expected);
+    });
+  });
+
   it.each([
     'duplicate key value violates unique constraint "nl_err_users_email_key"',
     'value too long for type character varying(3)',

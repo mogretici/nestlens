@@ -36,6 +36,7 @@ import { ORDINARY_LINES } from '../support/ordinary-lines';
 
 const EMAIL = 'ada@example.com';
 const WORD = 'forty-two';
+const SECOND_LINE = 'ada-second@example.com';
 
 /** What mysql2 throws for a duplicate: an Error carrying the driver's fields. */
 const mysqlDuplicate = (): Error =>
@@ -91,8 +92,21 @@ const prismaValidation = (): Error =>
     { name: 'PrismaClientValidationError', clientVersion: '6.19.3' },
   );
 
+/** mysql2's duplicate for a value holding a newline: what closes the value is on its second line. */
+const mysqlMultilineDuplicate = (): Error =>
+  Object.assign(new Error(`Duplicate entry 'line1\n${SECOND_LINE}' for key 'nl_err_users.email'`), {
+    code: 'ER_DUP_ENTRY',
+    errno: 1062,
+    sqlMessage: `Duplicate entry 'line1\n${SECOND_LINE}' for key 'nl_err_users.email'`,
+  });
+
 @Controller('users')
 class UsersController {
+  @Get('multiline')
+  multiline(): never {
+    throw mysqlMultilineDuplicate();
+  }
+
   @Get('ordinary')
   ordinary(): never {
     const logger = new Logger('Flags');
@@ -237,6 +251,25 @@ describe('a failed query’s values, wherever its error is recorded', () => {
     );
     return storage.find({ limit: 1000 });
   };
+
+  it('keeps none of a value whose closing text is on a later line', async () => {
+    await start('production');
+    const entries = await storedAfter('/users/multiline');
+    const unquoted = "Duplicate entry '***REDACTED***' for key 'nl_err_users.email'";
+
+    expect(JSON.stringify(entries)).not.toContain(SECOND_LINE);
+    const exception = entries.find(({ type }) => type === 'exception')?.payload as
+      { message: string; stack: string } | undefined;
+    expect(exception?.message).toBe(unquoted);
+    expect(exception?.stack).toContain(unquoted);
+    const logged = entries.filter(({ type }) => type === 'log').map(({ payload }) => payload);
+    expect(logged).toContainEqual(
+      expect.objectContaining({ level: 'error', message: expect.stringContaining(unquoted) }),
+    );
+    const failed = entries.find(({ type }) => type === 'request')?.payload as
+      { responseBody?: { error?: string } } | undefined;
+    expect(failed?.responseBody?.error).toBe(unquoted);
+  });
 
   it('leaves an ordinary line as it was, logged or thrown', async () => {
     await start('production');

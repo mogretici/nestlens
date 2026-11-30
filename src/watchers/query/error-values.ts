@@ -14,7 +14,8 @@
  * Where a query's parameters are not recorded, that line was the one place
  * the value still reached storage. Each shape is read by what comes before
  * the value and what comes after it, the last occurrence of that on the line,
- * so a value holding a quote or a parenthesis is taken out whole. Names —
+ * so a value holding a quote or a parenthesis is taken out whole; one holding
+ * a newline is read to where it closes, a few lines below at most. Names —
  * the key, the column, the type, the table — stay: they are what the line is
  * read for. SQLite and Prisma (`Unique constraint failed on the fields:
  * (`email`)`) quote no value. SQL Server's `The duplicate key value is (…)`
@@ -45,6 +46,8 @@ interface ValueShape {
    * value is taken out only where what follows it is there.
    */
   readonly unmistakable?: boolean;
+  /** The value is a name or a number, on one line: what follows is not looked for below it. */
+  readonly oneLine?: boolean;
 }
 
 const SHAPES: readonly ValueShape[] = [
@@ -56,15 +59,24 @@ const SHAPES: readonly ValueShape[] = [
   { before: /invalid input value for enum [^:"]+: "/, after: ['"'], unmistakable: true },
   // SQL Server: `… The duplicate key value is (ada@example.com).`
   { before: /The duplicate key value is \(/, after: [').'], unmistakable: true },
-  { before: /value "/, after: ['" is out of range for type'] },
+  { before: /value "/, after: ['" is out of range for type'], oneLine: true },
   // A name, quoted as one — and what was meant as a value when it was written
   // in double quotes: `WHERE email = "ada@example.com"` on Postgres.
-  { before: /column "/, after: ['" of relation', '" does not exist'], nearest: true },
+  {
+    before: /column "/,
+    after: ['" of relation', '" does not exist'],
+    nearest: true,
+    oneLine: true,
+  },
   {
     before: /Key \([^)]*\)=\(/,
     after: [') already exists', ') is not present in table', ') conflicts with existing key'],
   },
 ];
+
+/** How far below its opening a value's closing text is looked for: lines, and characters of value. */
+const MAX_VALUE_LINES = 4;
+const MAX_VALUE_LENGTH = 1000;
 
 const DUP_KEY = 'dup key: {';
 
@@ -147,20 +159,64 @@ const closingIn = (
   return nearest ? Math.min(...ends) : Math.max(...ends);
 };
 
-export function redactErrorValues(message: string, replacement: string): string {
-  let redacted = redactDuplicateKey(message, replacement);
+/**
+ * The first line below `opened`, within the bound, holding what follows a
+ * value of which `length` characters are on the line it opened on.
+ */
+const closingBelow = (
+  lines: readonly string[],
+  opened: number,
+  length: number,
+  shape: ValueShape,
+): { line: number; end: number } | undefined => {
+  let spanned = length;
+  const last = Math.min(lines.length - 1, opened + MAX_VALUE_LINES);
+  for (let line = opened + 1; line <= last; line += 1) {
+    const end = closingIn(lines[line], 0, shape);
+    // The newline before this line is part of the value.
+    if (end !== undefined) return spanned + 1 + end <= MAX_VALUE_LENGTH ? { line, end } : undefined;
+    spanned += 1 + lines[line].length;
+    if (spanned > MAX_VALUE_LENGTH) return undefined;
+  }
+  return undefined;
+};
 
-  for (const shape of SHAPES) {
-    const opening = shape.before.exec(redacted);
-    if (!opening) continue;
+/**
+ * `text` with the values the driver errors in it quote replaced: each line on
+ * its own, but for a value that closes on a line below the one it opened on,
+ * which is replaced up to there, the lines it held with it.
+ */
+export function redactErrorValues(text: string, replacement: string): string {
+  const lines = text.split('\n');
+  const result: string[] = [];
 
-    const start = opening.index + opening[0].length;
-    const end =
-      closingIn(redacted, start, shape) ?? (shape.unmistakable ? redacted.length : undefined);
-    if (end === undefined) continue;
+  for (let index = 0; index < lines.length; index += 1) {
+    let line = redactDuplicateKey(lines[index], replacement);
 
-    redacted = `${redacted.slice(0, start)}${replacement}${redacted.slice(end)}`;
+    for (const shape of SHAPES) {
+      const opening = shape.before.exec(line);
+      if (!opening) continue;
+
+      const start = opening.index + opening[0].length;
+      const end = closingIn(line, start, shape);
+      if (end !== undefined) {
+        line = `${line.slice(0, start)}${replacement}${line.slice(end)}`;
+        continue;
+      }
+
+      const below = shape.oneLine
+        ? undefined
+        : closingBelow(lines, index, line.length - start, shape);
+      if (below) {
+        line = `${line.slice(0, start)}${replacement}${lines[below.line].slice(below.end)}`;
+        index = below.line;
+      } else if (shape.unmistakable) {
+        line = `${line.slice(0, start)}${replacement}`;
+      }
+    }
+
+    result.push(line);
   }
 
-  return redacted;
+  return result.join('\n');
 }

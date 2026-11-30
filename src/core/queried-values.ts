@@ -12,7 +12,8 @@ import { removeSqlLiterals } from '../watchers/query/sql-literals';
  * `responseBody.error`, the line Nest's ExceptionsHandler logs, a GraphQL
  * operation's errors, a job's or a schedule's `error` — and each kept
  * `Duplicate entry 'ada@example.com' for key …` whole. Read line by line, so
- * a stack's first line loses its value and its frames are left as they are.
+ * a stack's first line loses its value and its frames are left as they are;
+ * a value holding a newline is taken out to the line it closes on.
  *
  * Nest's ExceptionsHandler logs an error as `util.inspect` prints it, with the
  * driver's own fields after the stack — mysql2's `sqlMessage` and its `sql`,
@@ -33,13 +34,11 @@ type Payload = Record<string, unknown>;
 /** `  sql: "INSERT … VALUES ('ada@example.com')",` as `util.inspect` prints a driver's field. */
 const INSPECTED_SQL = /^(\s*sql: )(["'`])(.*)\2(,?)$/;
 
-const unquotedLine = (line: string, replacement: string): string => {
+const withoutSqlLiterals = (line: string): string => {
   const sql = INSPECTED_SQL.exec(line);
-  if (sql) {
-    const [, label, quote, statement, comma] = sql;
-    return `${label}${quote}${removeSqlLiterals(statement).text}${quote}${comma}`;
-  }
-  return redactErrorValues(line, replacement);
+  if (!sql) return line;
+  const [, label, quote, statement, comma] = sql;
+  return `${label}${quote}${removeSqlLiterals(statement).text}${quote}${comma}`;
 };
 
 /** Prisma's header: ``Invalid `prisma.user.create()` invocation:``, or `… invocation in`. */
@@ -81,9 +80,10 @@ const mayQuoteValues = (text: string): boolean =>
 const lineByLine = (text: string, replacement: string): string =>
   !mayQuoteValues(text)
     ? text
-    : withoutPrismaCalls(text.split('\n'), replacement)
-        .map((line) => unquotedLine(line, replacement))
-        .join('\n');
+    : redactErrorValues(
+        withoutPrismaCalls(text.split('\n'), replacement).map(withoutSqlLiterals).join('\n'),
+        replacement,
+      );
 
 /**
  * `holder` with each named string field redacted; the same object, and

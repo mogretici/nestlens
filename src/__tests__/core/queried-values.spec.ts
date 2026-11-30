@@ -160,6 +160,47 @@ describe('withoutQueriedValues', () => {
     }
   });
 
+  describe('a quoted value holding a newline', () => {
+    const MULTILINE = "Duplicate entry 'line1\nada-second@example.com' for key 'users.email'";
+    const UNQUOTED = `Duplicate entry '${R}' for key 'users.email'`;
+    const FRAME = '    at Query.onResult (node_modules/mysql2/lib/commands/query.js:90:20)';
+
+    it("keeps none of it in an exception's message and stack", () => {
+      const payload = withoutQueriedValues(
+        'exception',
+        {
+          name: 'QueryFailedError',
+          message: MULTILINE,
+          stack: `QueryFailedError: ${MULTILINE}\n${FRAME}`,
+        },
+        R,
+      );
+
+      expect(payload.message).toBe(UNQUOTED);
+      expect(payload.stack).toBe(`QueryFailedError: ${UNQUOTED}\n${FRAME}`);
+    });
+
+    it('keeps none of it in an error log line', () => {
+      const message = [`Error: ${MULTILINE}`, `${FRAME} {`, "  code: 'ER_DUP_ENTRY',", '}'].join(
+        '\n',
+      );
+
+      expect(withoutQueriedValues('log', { level: 'error', message }, R).message).toBe(
+        [`Error: ${UNQUOTED}`, `${FRAME} {`, "  code: 'ER_DUP_ENTRY',", '}'].join('\n'),
+      );
+    });
+
+    it("keeps none of it in a failed request's recorded error", () => {
+      const payload = withoutQueriedValues(
+        'request',
+        { statusCode: 500, responseBody: { error: MULTILINE, name: 'QueryFailedError' } },
+        R,
+      );
+
+      expect(payload.responseBody).toEqual({ error: UNQUOTED, name: 'QueryFailedError' });
+    });
+  });
+
   it('leaves what is the application’s data to the masker', () => {
     const payload = { level: 'error', message: 'saved', metadata: { note: DUPLICATE } };
 
