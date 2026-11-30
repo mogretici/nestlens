@@ -1,3 +1,52 @@
+## [0.21.1](https://github.com/mogretici/nestlens/compare/v0.21.0...v0.21.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **alerting:** count an error logged by a request as part of its failure ([3a694c4](https://github.com/mogretici/nestlens/commit/3a694c4012625c6deb7c0e99820af95408894ab9))
+* **alerting:** page for a resolver's 5xx only, once per request ([5c57ab1](https://github.com/mogretici/nestlens/commit/5c57ab17efdb01449f44fab2e212af80e7826090))
+* **alerting:** page once for a failed HTTP request, and not for a 4xx ([0ed4b9a](https://github.com/mogretici/nestlens/commit/0ed4b9ad308c9943ffdad763acf4f9883a1cf722))
+* **alerting:** say what failed, whichever entry opens a request's page ([ceb4786](https://github.com/mogretici/nestlens/commit/ceb4786d03e4a27d4a034b8a37e22a9d1d54faa4))
+* **api:** read production from the configured variable before sending a stack ([8023e1c](https://github.com/mogretici/nestlens/commit/8023e1c6f5b5d63e435838d3a30bc03f2806aaba))
+* **command:** leave a handler's result out when the payload is left out ([9b6929f](https://github.com/mogretici/nestlens/commit/9b6929f7e0649150129080da62cdd45c99159efd))
+* **command:** record a message's metadata only when its payload is recorded ([69fc590](https://github.com/mogretici/nestlens/commit/69fc59022bb82c16054ed57a29706ee7f9d8a4f1))
+* **dashboard:** say when a statement was recorded without its values, and offer no plan of it ([ca761ed](https://github.com/mogretici/nestlens/commit/ca761ed72a55a0f09994593d30ad315bfb74b34e))
+* **dashboard:** show the stack of the exception an entry replaced ([ef95807](https://github.com/mogretici/nestlens/commit/ef95807bf935926f32c0e27c26e38f665e741b40))
+* **exception:** see a request-scoped filter of the application's ahead of NestLens's ([05a2724](https://github.com/mogretici/nestlens/commit/05a27246770429b2c28cb49604d5c8eab34bb2dd))
+* **exception:** take a driver's quoted values out of a thrown object before cutting it ([2977b47](https://github.com/mogretici/nestlens/commit/2977b47f185e64680da2f405eb3991ddab9f8274))
+* **masking:** keep no value a failed query quotes in any entry its error reaches ([e1db199](https://github.com/mogretici/nestlens/commit/e1db199226f72766ee7921a64efad74c54cad0c1))
+* **masking:** mask a field named cookie in bodies and query strings by default ([75cf63c](https://github.com/mogretici/nestlens/commit/75cf63c4b0a9b0cf04155b482ebf7a6eb25c564d))
+* **masking:** read production for partial stack sanitisation from the configured variable ([67e87db](https://github.com/mogretici/nestlens/commit/67e87db08a84fee23c7023f3912e0c1a570bdaea))
+* **masking:** sanitise an exception cause's stack as its own ([8f3d0fe](https://github.com/mogretici/nestlens/commit/8f3d0fe632d435595437b50d6c34145c60af790d))
+* **presets:** ask the rate once about an entry no request owns ([6671acc](https://github.com/mogretici/nestlens/commit/6671accece4f2ec0e08bd36821f6ff91be0dd038))
+* **presets:** keep exceptions under failures-only by the rule alerting pages by ([953b5f6](https://github.com/mogretici/nestlens/commit/953b5f6c09ff1fa7d67c5c7201d3f3cd2ce96501))
+* **presets:** keep what a rate picks beside failures-only ([d2b516a](https://github.com/mogretici/nestlens/commit/d2b516a1ed79d036fc89f998d92e62b02598c161))
+* **query:** keep a column a constraint's message names ([b502f04](https://github.com/mogretici/nestlens/commit/b502f047eef18ea22254c70fe49416f13bac7aa9))
+* **query:** keep no value in a statement or its error where parameters are not recorded ([ace7954](https://github.com/mogretici/nestlens/commit/ace79541f4cdaacff61f46e7819c333fc3f5c5e9))
+* **query:** mask an unattributed parameter in a statement naming a sensitive column, in linear time ([a3f0f3f](https://github.com/mogretici/nestlens/commit/a3f0f3f08b606802cb8af786281209cb9a1a9c89))
+* **query:** mask every value of a statement on a table a masking term covers ([e925cfb](https://github.com/mogretici/nestlens/commit/e925cfb15f984e2a93b3c4d47fbc176e46d7d8cf))
+* **query:** read a driver's statement fields only in a database's error ([3b57464](https://github.com/mogretici/nestlens/commit/3b57464c6d5164457a3dafa9f6cd880f04d24dc3))
+* **query:** read a statement's literals in its connection's dialect, and empty its comments ([632d6c7](https://github.com/mogretici/nestlens/commit/632d6c7a9aa5c81edab3ff7a9fdad648d4b1da0a))
+* **query:** read value, column and Key openings only with the driver's closing text ([1bb39e6](https://github.com/mogretici/nestlens/commit/1bb39e6920c5a6379938a7f9fb2d981d9ffec093))
+* **query:** record parameters only in development by default, and mask them by column ([d9d7691](https://github.com/mogretici/nestlens/commit/d9d769114c874026a52b2820fbd3f26931ee4e6f))
+* **query:** take an ORM's statement, parameters and driver fields out of every error text ([2a4c428](https://github.com/mogretici/nestlens/commit/2a4c428997e4082ebb58c5cf9fb29d6b85d6120d))
+* **query:** take out a quoted value that runs onto the lines below ([0784b25](https://github.com/mogretici/nestlens/commit/0784b25c42d8bceb2ce4fdfcc221ead1b296d0c9))
+* **query:** take the values out of MongoDB, SQL Server and more Postgres errors ([929f6b9](https://github.com/mogretici/nestlens/commit/929f6b903e3b71691333f0bf28c97cbe94b0b522))
+* **query:** write every removed comment as a block comment ([f3578fd](https://github.com/mogretici/nestlens/commit/f3578fd48a7bc28678dd7546891e3caff78f15e5))
+* **request:** record a request whose caller left as soon as it fails ([7d83f9b](https://github.com/mogretici/nestlens/commit/7d83f9bba7bbf0f5e1266a77aa68168d1eb5900a))
+* **storage:** define the tag reference script on the client before its pipelines ([b329c47](https://github.com/mogretici/nestlens/commit/b329c475b02812d80778b2b599c8dcd493fbf55a))
+* **storage:** let go of an evicted Redis entry's id in every set that holds it ([6ef6375](https://github.com/mogretici/nestlens/commit/6ef637584b5526841a0612c85d0ba120e0899085))
+* **storage:** open one Redis connection per storage, and stop the repair on clear ([a6e840b](https://github.com/mogretici/nestlens/commit/a6e840bb6e81887932b34497b1d4977076cbdda8))
+* **storage:** repair entry references in the background, and add tags to them atomically ([2bd5eb2](https://github.com/mogretici/nestlens/commit/2bd5eb21d320dc96c013661bab8d4da7691c80fb))
+* **storage:** take an evicted Redis entry out of the indexes, and warn about allkeys eviction ([850b6db](https://github.com/mogretici/nestlens/commit/850b6db0ddf5095cc8f2a0ba64d67172789238e7))
+* **storage:** write the tags in an entry's reference so none can hold the separator ([fe47c98](https://github.com/mogretici/nestlens/commit/fe47c986b4ef13ef40abda06e061550a718952fb))
+
+
+### Performance Improvements
+
+* **masking:** allocate nothing for an entry no queried value is taken from ([a08aeae](https://github.com/mogretici/nestlens/commit/a08aeae63e98da8bfa0101fee93505343c8c9a59))
+* **masking:** let a line that quotes no value through on one test ([c6cc0ea](https://github.com/mogretici/nestlens/commit/c6cc0ea79f2ada1dc233f34a39f916d915f01906))
+
 # [0.21.0](https://github.com/mogretici/nestlens/compare/v0.20.3...v0.21.0) (2026-11-29)
 
 
