@@ -302,8 +302,9 @@ longer existed. A store an earlier version wrote is repaired once, in the
 background after startup, resuming where it stopped if the application
 restarts first.
 
-`entries:refs` costs about 140 to 200 bytes per entry — 194 measured with a
-request, a family and two tags — and more with more tags; count it when
+`entries:refs` costs about 140 to 240 bytes per entry — 194 and 238 measured
+with a request, a family and two tags, in stores of 20,000 and 90,000 — and
+more with more tags; count it when
 sizing `maxEntries` against `maxmemory`.
 
 Give NestLens an instance whose policy is `noeviction`, or a `volatile-*` one

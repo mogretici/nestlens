@@ -214,6 +214,23 @@ describe.skipIf(!REDIS_URL)('Redis structures holding the id of an evicted entry
   });
 
   /**
+   * `clear()` while the repair ran left its progress marker behind: the repair
+   * wrote it again after the keys were gone, so a cleared store was not empty.
+   */
+  it('a clear stops the repair, and leaves nothing behind', { timeout: 10_000 }, async () => {
+    const ids = await write(0, CEILING);
+    await evict(ids.slice(0, CEILING / 3));
+    await asLeftBy0210();
+
+    const upgraded = await reopen();
+    await upgraded.clear();
+    await upgraded.repaired;
+    await upgraded.close();
+
+    expect(await keys()).toEqual([]);
+  });
+
+  /**
    * Two `addTags` on one entry at once — the collector's tags just after a
    * save, and the N+1 detector's — each read the reference, added its own
    * tag and wrote it back, and one of them lost: on eviction that tag's index

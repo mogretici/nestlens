@@ -198,6 +198,9 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
   private readonly limitCheckEvery: number;
   private readonly config: RedisStorageConfig;
   private repair: Promise<void> = Promise.resolve();
+  private initializing: Promise<void> | undefined;
+  /** Set by a full `clear()`: there is nothing left to repair. */
+  private repairStopped = false;
 
   constructor(config: RedisStorageOptions = {}) {
     this.config = config;
@@ -294,6 +297,14 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
   }
 
   async initialize(): Promise<void> {
+    // Once. A second call replaced the client and left the first one open — a
+    // socket nothing would close, and a process that then never ended.
+    if (this.initializing) return this.initializing;
+    this.initializing = this.connect();
+    return this.initializing;
+  }
+
+  private async connect(): Promise<void> {
     const client = await this.loadRedisClient();
 
     // Closed while this was still running, which is what happens when a caller
@@ -341,7 +352,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     // the counts and the sets stop including them.
     if (reachable) {
       this.repair = this.repairReferences(client).catch((error: unknown) => {
-        if (this.closed) return;
+        if (this.closed || this.repairStopped) return;
         const reason = error instanceof Error ? error.message : String(error);
         this.logger.warn(`Could not finish repairing the entry references: ${reason}`);
       });
@@ -495,7 +506,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
     if (progress.phase !== 'sets') {
       let after = Number(progress.after ?? 0) || 0;
       for (;;) {
-        if (this.closed) return;
+        if (this.closed || this.repairStopped) return;
         const ids = await client.zrangebyscore(
           this.key('entries', 'all'),
           `(${after}`,
@@ -550,7 +561,7 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
 
     for (; pattern < patterns.length; pattern += 1, cursor = '0') {
       do {
-        if (this.closed) return;
+        if (this.closed || this.repairStopped) return;
         const [next, keys] = await client.scan(cursor, 'MATCH', patterns[pattern], 'COUNT', 500);
         cursor = next;
         released += await this.releaseGoneMembers(client, keys);
@@ -1058,6 +1069,12 @@ export class RedisStorage implements StorageInterface, OnModuleDestroy {
 
       return ids.length;
     }
+
+    // A repair still running would write its progress back after the keys
+    // are gone, so a cleared store was not empty. Its steps are short, and an
+    // empty store has nothing to repair.
+    this.repairStopped = true;
+    await this.repair;
 
     const client = this.getClient();
     let cursor = '0';
