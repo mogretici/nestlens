@@ -312,6 +312,16 @@ answers as Nest does only when there is none. A catch-all of yours provided as
 NestLens's first; before 0.21.0 it then answered with Nest's default, a 500,
 where your filter answers otherwise.
 
+A filter of yours provided as `APP_FILTER` with `scope: Scope.REQUEST` (or
+transient) is made per request, and Nest tries it before every global filter,
+NestLens's included. A catch-all of that kind answers every exception a
+handler throws, and NestLens records it through the request watcher, once,
+with the status your filter answered — measured on Express and Fastify. With
+the request watcher off nothing reaches NestLens's filter, and
+`GET …/api/watchers` says so. Nest does not apply such a filter outside a
+controller — a middleware's exception, an unknown route — and NestLens's
+filter answers those as Nest would.
+
 The same holds for a GraphQL resolver's exception and a microservice's: the
 filter Nest would have chosen answers — a `GqlExceptionFilter` of yours with the
 `GraphQLError` it returns, its message and `extensions.code` — and with none,

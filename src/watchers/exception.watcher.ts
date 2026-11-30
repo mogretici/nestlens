@@ -266,16 +266,28 @@ export class ExceptionWatcher
     const own = globals.findIndex((filter) => filter instanceof ExceptionWatcher);
     if (own < 0) return [];
 
-    return globals
-      .slice(own + 1)
-      .reverse()
-      .map((filter) => {
-        const catches =
-          (Reflect.getMetadata(FILTER_CATCH_EXCEPTIONS_KEY, filter.constructor) as
-            ExceptionType[] | undefined) ?? [];
+    const described = (type: Function): { name: string; catches: ExceptionType[] } => ({
+      name: type.name,
+      catches:
+        (Reflect.getMetadata(FILTER_CATCH_EXCEPTIONS_KEY, type) as ExceptionType[] | undefined) ??
+        [],
+    });
 
-        return { name: filter.constructor.name, catches };
-      });
+    // A request- or transient-scoped `APP_FILTER` is made per request and kept
+    // apart from the list above. Nest appends those to it before reversing, so
+    // they are tried ahead of every global filter, the last registered first.
+    const scoped = (this.applicationConfig?.getGlobalRequestFilters?.() ?? [])
+      .map((wrapper) => wrapper.metatype)
+      .filter((type): type is Function => typeof type === 'function')
+      .reverse();
+
+    return [
+      ...scoped.map(described),
+      ...globals
+        .slice(own + 1)
+        .reverse()
+        .map((filter) => described(filter.constructor)),
+    ];
   }
 
   /**
