@@ -104,21 +104,44 @@ The values do not reach storage by the two other ways they used to:
 
 - **Inlined literals.** The statement is recorded with each literal replaced
   by `?`, as OpenTelemetry sanitises `db.query.text`: strings (`'…'`, `N'…'`,
-  `E'…'`, `$$…$$`), numbers, and a double-quoted run that cannot be a name.
-  Identifiers, keywords, placeholders and comments stay, so a parameterised
-  statement — what TypeORM and Prisma send — is unchanged but for its inlined
-  numbers (Prisma's `1=1` reads `?=?`). From an unterminated quote or comment,
-  or a backslash inside `'…'`, the rest of the statement is one `?`. The entry
-  says `literalsRemoved: true` when anything was replaced, and a plan of it is
-  refused with `literals-removed`: the text that ran is not there to plan. N+1
-  detection reads the statement as it ran, before this, and is not affected.
+  `E'…'`, `$$…$$`) and numbers. A comment keeps its place and loses what is in
+  it — `/* ? */`, `-- ?`, `# ?` — because a comment carries values as readily
+  as a string does (`/* user=ada@example.com */`, sqlcommenter's tags).
+  Identifiers, keywords and placeholders stay, so a parameterised statement —
+  what TypeORM and Prisma send — is unchanged but for its inlined numbers
+  (Prisma's `1=1` reads `?=?`).
+
+  The statement is read in its connection's dialect, which the watcher takes
+  from the TypeORM `type` or the Prisma provider:
+
+  | Dialect | `"…"` | `#` | `\` in `'…'` |
+  | --- | --- | --- | --- |
+  | Postgres | a name, kept | an operator | a character |
+  | SQLite on better-sqlite3 (TypeORM `better-sqlite3`, `@prisma/adapter-better-sqlite3`) | a name, kept | a character | a character |
+  | Other SQLite (Prisma 6's Rust engine, TypeORM `sqlite`, `sqljs`, …) | a value | a character | a character |
+  | MySQL, MariaDB | a value | starts a comment | an escape |
+  | Not known (a custom integration) | the rest is `?` | the rest is `?` | the rest is `?` |
+
+  better-sqlite3 is built with `SQLITE_DQS=0`, where `"…"` can only be a name;
+  Prisma 6's Rust engine takes `SELECT "x"` as the string `x` (both measured).
+  From an unterminated quote or comment the rest of the statement is one `?`.
+  The entry says `literalsRemoved: true` when anything was replaced, and a plan
+  of it is refused with `literals-removed`: the text that ran is not there to
+  plan. N+1 detection counts the statement as it ran, and the N+1 a request's
+  entry names is read from the sanitised statement, so it carries no value
+  either.
 - **The value a failure quotes.** The error line keeps names and loses values:
   `Duplicate entry '***REDACTED***' for key 'users.email'`, `Incorrect integer
   value: '***REDACTED***' for column 'age'`, `invalid input syntax for type
   integer: "***REDACTED***"`, `invalid input value for enum role:
-  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.` SQLite and
-  Prisma (`Unique constraint failed on the fields: (`email`)`) quote none.
-  Formats other than these are kept as the driver wrote them.
+  "***REDACTED***"`, `Key (email)=(***REDACTED***) already exists.`,
+  `value "***REDACTED***" is out of range for type integer`, `column
+  "***REDACTED***" does not exist` — a column named in double quotes is often a
+  value someone meant as a string — SQL Server's `The duplicate key value
+  is (***REDACTED***).`, and MongoDB's `E11000 … dup key: { email:
+  ***REDACTED*** }`, its field names kept. SQLite and Prisma (`Unique constraint failed on the
+  fields: (`email`)`) quote none. Formats other than these are kept as the
+  driver wrote them.
 
 Where they are recorded, both stay as they ran.
 

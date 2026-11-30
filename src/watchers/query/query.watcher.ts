@@ -42,7 +42,7 @@ import { maskReplacementOf } from '../../core/mask-replacement';
 import { createTermMatcher } from '../../core/term-matcher';
 import { cachedParameterColumns } from './parameter-columns';
 import { redactErrorValues } from './error-values';
-import { cachedRemoveSqlLiterals } from './sql-literals';
+import { cachedRemoveSqlLiterals, SqlDialect } from './sql-literals';
 
 export interface QueryData {
   query: string;
@@ -53,7 +53,52 @@ export interface QueryData {
   requestId?: string;
   success?: boolean;
   error?: unknown;
+  /** The SQL the connection speaks, where it is known: how its literals are read. */
+  dialect?: SqlDialect;
 }
+
+/** TypeORM's `type`s, by the SQL they speak. */
+const TYPEORM_DIALECTS: Record<string, SqlDialect> = {
+  postgres: 'postgres',
+  cockroachdb: 'postgres',
+  'aurora-postgres': 'postgres',
+  mysql: 'mysql',
+  mariadb: 'mysql',
+  'aurora-mysql': 'mysql',
+  // better-sqlite3 is built with SQLITE_DQS=0: a double-quoted run is a name.
+  'better-sqlite3': 'sqlite',
+  // The rest are not measured, so a double-quoted run may be a string.
+  sqlite: 'sqlite-dqs',
+  sqljs: 'sqlite-dqs',
+  capacitor: 'sqlite-dqs',
+  cordova: 'sqlite-dqs',
+  expo: 'sqlite-dqs',
+  'react-native': 'sqlite-dqs',
+  nativescript: 'sqlite-dqs',
+};
+
+/** Prisma's `activeProvider`s, by the SQL they speak. */
+const PRISMA_DIALECTS: Record<string, SqlDialect> = {
+  postgresql: 'postgres',
+  postgres: 'postgres',
+  cockroachdb: 'postgres',
+  mysql: 'mysql',
+  // Prisma 6's Rust query engine takes `SELECT "x"` as a string (measured);
+  // on `@prisma/adapter-better-sqlite3` it is a name — see `prismaDialectOf`.
+  sqlite: 'sqlite-dqs',
+};
+
+/** The SQL a Prisma client speaks, from its engine configuration. */
+const prismaDialectOf = (client: unknown): SqlDialect | undefined => {
+  const config = (
+    client as { _engineConfig?: { activeProvider?: string; adapter?: { adapterName?: string } } }
+  )._engineConfig;
+  const dialect = PRISMA_DIALECTS[config?.activeProvider ?? ''];
+  return dialect === 'sqlite-dqs' &&
+    config?.adapter?.adapterName === '@prisma/adapter-better-sqlite3'
+    ? 'sqlite'
+    : dialect;
+};
 
 /** A query event's parameters arrive as JSON text: `'["x",-1,0]'`. */
 const parseQueryParams = (params: string | undefined): unknown[] | undefined => {
@@ -521,7 +566,11 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
     // Installed before the mark names this watcher, so a DataSource that
     // refuses the subscriber is not left marked as held by it.
-    const failures = new OneRecordPerQuery((data) => this.handleQuery(data), ds.options?.type);
+    const dialect = TYPEORM_DIALECTS[ds.options?.type ?? ''];
+    const failures = new OneRecordPerQuery(
+      (data) => this.handleQuery(dialect ? { ...data, dialect } : data),
+      ds.options?.type,
+    );
     const subscriber = new NestLensQuerySubscriber(failures.broadcast, connectionName);
     if (Array.isArray(ds.subscribers)) {
       ds.subscribers.push(subscriber as unknown);
@@ -734,7 +783,9 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
 
   /** Installed once per client; records through whichever watcher owns it at the time. */
   private installPrismaRecording(client: PrismaClient, attachment: PrismaAttachment): void {
-    const record = (data: QueryData): void => attachment.owner?.handleQuery(data);
+    const dialect = prismaDialectOf(client);
+    const record = (data: QueryData): void =>
+      attachment.owner?.handleQuery(dialect ? { ...data, dialect } : data);
 
     if (client.$use) {
       this.attachPrismaMiddleware(client.$use.bind(client), record);
@@ -842,7 +893,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     const sanitised =
       this.recordsParameters || data.source === 'mongodb'
         ? undefined
-        : cachedRemoveSqlLiterals(data.query);
+        : cachedRemoveSqlLiterals(data.query, data.dialect);
     const redact = this.recordsParameters
       ? undefined
       : (line: string) => redactErrorValues(line, this.maskReplacement);
@@ -858,7 +909,9 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
       ...(data.success === false ? { error: errorSummary(data.error, data.source, redact) } : {}),
     };
 
-    const onSaved = this.countRepeat(data);
+    // The N+1 finding names the statement on the request's entry, so it is
+    // read from the same sanitised text where parameters are not recorded.
+    const onSaved = this.countRepeat(data, sanitised?.text ?? data.query);
     if (onSaved) this.collector.collect('query', payload, data.requestId, onSaved);
     else this.collector.collect('query', payload, data.requestId);
   }
@@ -868,7 +921,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
    * what to call once its entry is saved. A failed one is not counted: Prisma
    * records a failure as an entry of its own beside the statement's.
    */
-  private countRepeat(data: QueryData): ((entryId: number) => void) | undefined {
+  private countRepeat(data: QueryData, statement: string): ((entryId: number) => void) | undefined {
     if (!this.nPlusOne?.enabled || data.success === false) return undefined;
 
     const requestId = data.requestId ?? currentRequestId();
@@ -877,7 +930,7 @@ export class QueryWatcher implements OnApplicationBootstrap, OnModuleDestroy, Re
     // A MongoDB command is recorded as its shape, values already taken out:
     // that shape is its fingerprint, and the SQL reading would misread a
     // field name such as `a--b` as a comment.
-    const fingerprint = data.source === 'mongodb' ? data.query : cachedSqlFingerprint(data.query);
+    const fingerprint = data.source === 'mongodb' ? data.query : cachedSqlFingerprint(statement);
     if (
       data.source === 'mongodb'
         ? NOT_A_MONGODB_QUERY.test(fingerprint)
