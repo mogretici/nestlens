@@ -11,6 +11,7 @@ import { DiscoveryModule } from '@nestjs/core';
 import { CollectorService } from '../../../core/collector.service';
 import { NESTLENS_CONFIG, NestLensConfig } from '../../../nestlens.config';
 import { QueryWatcher } from '../../../watchers/query/query.watcher';
+import { NPlusOneDetector } from '../../../watchers/query/n-plus-one-detector';
 
 const RAW = "SELECT * FROM users WHERE email = 'ada@example.com' AND age > 40 LIMIT 10";
 
@@ -58,7 +59,10 @@ describe('the values a query ran with, where parameters are not recorded', () =>
 
   it('leaves a parameterised statement as it ran, and says nothing', async () => {
     const query = 'SELECT "User"."id" FROM "user" "User" WHERE "User"."email" = $1';
-    const payload = await record({ watchers: { query: true } }, { query, parameters: ['x'] });
+    const payload = await record(
+      { watchers: { query: true } },
+      { query, parameters: ['x'], dialect: 'postgres' },
+    );
 
     expect(payload.query).toBe(query);
     expect(payload).not.toHaveProperty('literalsRemoved');
@@ -119,5 +123,41 @@ describe('the values a query ran with, where parameters are not recorded', () =>
     );
 
     expect(payload.query).toBe('users.find({ age: ? })');
+  });
+
+  /**
+   * The request's entry names each N+1 it ran by the statement's fingerprint,
+   * which was read from the statement as it ran: on MySQL a quote inside a `#`
+   * comment paired with the next one, and the email after it was printed.
+   */
+  it("names an N+1 on the request's entry without the values", async () => {
+    const config: NestLensConfig = {
+      watchers: { query: { nPlusOne: { minRepeats: 3, minTotalDuration: 0 } } },
+    };
+    const moduleRef = await Test.createTestingModule({
+      imports: [DiscoveryModule],
+      providers: [
+        QueryWatcher,
+        NPlusOneDetector,
+        { provide: CollectorService, useValue: collector },
+        { provide: NESTLENS_CONFIG, useValue: config },
+      ],
+    }).compile();
+    const watcher = moduleRef.get(QueryWatcher) as unknown as { handleQuery: (d: unknown) => void };
+
+    for (let i = 0; i < 4; i += 1) {
+      watcher.handleQuery({
+        query:
+          "SELECT * FROM users # it's the lookup\nWHERE email = 'ada@example.com' AND token = \"sk_live_abc\"",
+        duration: 1,
+        source: 'typeorm',
+        dialect: 'mysql',
+        requestId: 'request-1',
+      });
+    }
+    const findings = moduleRef.get(NPlusOneDetector).finish('request-1');
+
+    expect(findings).toHaveLength(1);
+    expect(JSON.stringify(findings)).not.toMatch(/ada|sk_live_abc|the lookup/);
   });
 });

@@ -56,8 +56,10 @@ sections below.
    `***REDACTED***` in bodies, query strings, variables and payloads, not only
    in headers.
 7. Where query parameters are not recorded, a statement's inlined literals
-   read `?` (the entry says `literalsRemoved: true`, and a plan of it is
-   refused), and a failed query's error keeps no value it quotes.
+   read `?` and every comment `/* ? */` (the entry says `literalsRemoved: true`,
+   and a plan of it is refused), and a failed query's error keeps no value it
+   quotes. On SQLite drivers other than better-sqlite3, a double-quoted name
+   reads `?` too.
 
 ### Query parameters are recorded only where plans may be asked for
 
@@ -142,9 +144,10 @@ database number of its own does not help, as memory is the instance's. See
 Turning parameters off left two ways for a value in: a literal written into
 the SQL (a raw query, an ORM's inlined `LIMIT`), and the value a failure
 quotes (`Duplicate entry 'ada@example.com' for key …`). Where parameters are
-not recorded, the statement's literals are now replaced with `?`, as
-OpenTelemetry sanitises `db.query.text`, and the error line keeps the key and
-column names and loses the values. A statement TypeORM or Prisma
+not recorded, the statement's literals and the contents of its comments are
+now replaced with `?`, as OpenTelemetry sanitises `db.query.text`, read in the
+connection's dialect, and the error line keeps the key and column names and
+loses the values. A statement TypeORM or Prisma
 parameterised is unchanged but for inlined numbers. Development keeps both as
 they ran. See
 [Where parameters are not recorded](../watchers/query.md#where-parameters-are-not-recorded).

@@ -75,6 +75,26 @@ describe('redactErrorValues', () => {
       'Key (tenant, email)=(7, a(b)@x) already exists.',
       `Key (tenant, email)=(${R}) already exists.`,
     ],
+    [
+      'a SQL Server duplicate',
+      "Violation of UNIQUE KEY constraint 'UQ_users_email'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (ada@example.com).",
+      `Violation of UNIQUE KEY constraint 'UQ_users_email'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (${R}).`,
+    ],
+    [
+      'a Postgres number out of range',
+      'value "99999999999" is out of range for type integer',
+      `value "${R}" is out of range for type integer`,
+    ],
+    [
+      'a Postgres column that does not exist, which can be a mistyped value',
+      'column "ada@example.com" does not exist',
+      `column "${R}" does not exist`,
+    ],
+    [
+      'a Postgres column of a relation that does not exist',
+      'column "ada@example.com" of relation "users" does not exist',
+      `column "${R}" of relation "users" does not exist`,
+    ],
   ])('takes the value out of %s', (_name, message, expected) => {
     expect(redactErrorValues(message, R)).toBe(expected);
   });
@@ -96,5 +116,42 @@ describe('redactErrorValues', () => {
     expect(redactErrorValues('invalid input syntax for type integer: "x"', '[hidden]')).toBe(
       'invalid input syntax for type integer: "[hidden]"',
     );
+  });
+
+  /**
+   * MongoDB names the index and then prints the key it clashed on as a
+   * document: the field names are what the line is read for, the values are
+   * the application's data.
+   */
+  describe("MongoDB's duplicate key", () => {
+    it.each([
+      [
+        'one field',
+        'E11000 duplicate key error collection: db.users index: email_1 dup key: { email: "ada@example.com" }',
+        `E11000 duplicate key error collection: db.users index: email_1 dup key: { email: ${R} }`,
+      ],
+      [
+        'a compound key, with a number and a string holding a comma and a brace',
+        'E11000 duplicate key error collection: db.members index: tenant_1_name_1 dup key: { tenant: 7, name: "Lovelace, Ada }" }',
+        `E11000 duplicate key error collection: db.members index: tenant_1_name_1 dup key: { tenant: ${R}, name: ${R} }`,
+      ],
+      [
+        'an ObjectId',
+        "E11000 duplicate key error collection: db.users index: _id_ dup key: { _id: ObjectId('65a1b2c3d4e5f60718293a4b') }",
+        `E11000 duplicate key error collection: db.users index: _id_ dup key: { _id: ${R} }`,
+      ],
+      [
+        'a nested document and a dotted path',
+        'E11000 duplicate key error collection: db.users index: profile.handle_1 dup key: { profile.handle: "ada", meta: { a: 1, b: "x" } }',
+        `E11000 duplicate key error collection: db.users index: profile.handle_1 dup key: { profile.handle: ${R}, meta: ${R} }`,
+      ],
+      [
+        'a key cut off by the line limit',
+        'E11000 duplicate key error collection: db.users index: email_1 dup key: { email: "ada@exa',
+        `E11000 duplicate key error collection: db.users index: email_1 dup key: { email: ${R}`,
+      ],
+    ])('keeps the field names of %s, and none of the values', (_name, message, expected) => {
+      expect(redactErrorValues(message, R)).toBe(expected);
+    });
   });
 });

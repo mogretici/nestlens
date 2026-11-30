@@ -10,24 +10,46 @@
  * - strings: `'…'` with `''` doubled, `N'…'`, `X'…'`, `B'…'`, `E'…'` with its
  *   backslash escapes, and Postgres's `$$…$$` and `$tag$…$tag$`;
  * - numbers: `42`, `3.5e2`, `0x1F` — a sign before one is kept;
- * - a double-quoted run, where it cannot be a name: always in a statement that
- *   quotes names with backticks (MySQL, where `"…"` is a string), and
- *   otherwise when its content is not an identifier (`"ada@example.com"`).
+ * - the contents of a comment, which carries values as readily as a string
+ *   does — `/* user=ada@example.com *\/`, sqlcommenter's tags — and keeps its
+ *   place as `/* ? *\/`, a line comment (`--`, MySQL's `#`) included, so the
+ *   statement still reads right once it is shown on one line.
  *
- * Identifiers, keywords, placeholders (`$1`, `?`, `?1`, `@0`, `:name`) and
- * comments are kept, and a quote inside a comment is not read as one. Single
- * pass, linear in the statement.
+ * Read in the connection's dialect, because what a statement means depends on
+ * it:
  *
- * What it cannot read with certainty is not kept: from an unterminated quote
- * or comment, or a backslash inside a plain `'…'` — which Postgres takes as a
- * character and MySQL as an escape, so where that string ends is a guess —
- * the rest of the statement is one `?`.
+ * | Dialect    | `"…"`               | `#`             | `\` in `'…'`    |
+ * | ---------- | ------------------- | --------------- | --------------- |
+ * | postgres   | an identifier, kept | an operator     | a character     |
+ * | sqlite     | an identifier, kept | a character     | a character     |
+ * | sqlite-dqs | a string            | a character     | a character     |
+ * | mysql      | a string            | opens a comment | an escape       |
+ * | unknown    | the rest is `?`     | the rest is `?` | the rest is `?` |
+ *
+ * `sqlite` is a SQLite built with `SQLITE_DQS=0`, where `"…"` can only be a
+ * name: better-sqlite3's, and so Prisma's `@prisma/adapter-better-sqlite3`
+ * (measured: `SELECT "x"` is `no such column`). `sqlite-dqs` is one that may
+ * still take `"…"` as a string when it names no column — measured on Prisma
+ * 6's Rust query engine — and every SQLite driver not measured.
+ *
+ * Read the other way, MySQL's `WHERE token = "abc123"` was kept as a name,
+ * and a quote inside a `#` comment paired with the next one, so the string
+ * after it was kept as SQL. A statement of unknown dialect that quotes names
+ * with backticks is read as MySQL.
+ *
+ * Identifiers, keywords and placeholders (`$1`, `?`, `?1`, `@0`, `:name`) are
+ * kept. Single pass, linear in the statement. What it cannot read with
+ * certainty is not kept: from an unterminated quote or comment, or a token
+ * the dialect leaves ambiguous, the rest of the statement is one `?`.
  */
 export interface SanitisedSql {
   readonly text: string;
   /** Whether anything was replaced: the text is then not the one that ran. */
   readonly removed: boolean;
 }
+
+/** The SQL a connection speaks, where the watcher knows it. */
+export type SqlDialect = 'postgres' | 'mysql' | 'sqlite' | 'sqlite-dqs';
 
 const isDigit = (char: string | undefined): boolean =>
   char !== undefined && char >= '0' && char <= '9';
@@ -42,15 +64,16 @@ const isWordChar = (char: string | undefined): boolean =>
 const isHexDigit = (char: string | undefined): boolean =>
   char !== undefined && /[0-9a-fA-F]/.test(char);
 
-const IDENTIFIER = /^[A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*$/;
+/** How a backslash inside `'…'` is read: escaping the next character, as itself, or not knowable. */
+type Backslash = 'escape' | 'character' | 'unknown';
 
 /** Where a `'…'` opened at `start` closes, past it; `undefined` if it never does or cannot be read. */
-const endOfString = (sql: string, start: number, escapes: boolean): number | undefined => {
+const endOfString = (sql: string, start: number, backslash: Backslash): number | undefined => {
   for (let i = start + 1; i < sql.length; i += 1) {
     const char = sql[i];
     if (char === '\\') {
-      if (!escapes) return undefined;
-      i += 1;
+      if (backslash === 'unknown') return undefined;
+      if (backslash === 'escape') i += 1;
       continue;
     }
     if (char !== "'") continue;
@@ -64,8 +87,17 @@ const endOfString = (sql: string, start: number, escapes: boolean): number | und
 };
 
 /** Where a run quoted by `quote`, doubled to escape, closes; `undefined` if it never does. */
-const endOfQuoted = (sql: string, start: number, quote: string): number | undefined => {
+const endOfQuoted = (
+  sql: string,
+  start: number,
+  quote: string,
+  escapes = false,
+): number | undefined => {
   for (let i = start + 1; i < sql.length; i += 1) {
+    if (escapes && sql[i] === '\\') {
+      i += 1;
+      continue;
+    }
     if (sql[i] !== quote) continue;
     if (sql[i + 1] === quote) {
       i += 1;
@@ -76,8 +108,12 @@ const endOfQuoted = (sql: string, start: number, quote: string): number | undefi
   return undefined;
 };
 
-export function removeSqlLiterals(sql: string): SanitisedSql {
-  const backticks = sql.includes('`');
+const STRING_PREFIXES = new Set(['E', 'e', 'N', 'n', 'X', 'x', 'B', 'b']);
+
+export function removeSqlLiterals(sql: string, dialect?: SqlDialect): SanitisedSql {
+  const read: SqlDialect | undefined = dialect ?? (sql.includes('`') ? 'mysql' : undefined);
+  const backslash: Backslash =
+    read === 'mysql' ? 'escape' : read === undefined ? 'unknown' : 'character';
   let out = '';
   let removed = false;
   let i = 0;
@@ -86,6 +122,23 @@ export function removeSqlLiterals(sql: string): SanitisedSql {
     out += '?';
     removed = true;
     i = end;
+  };
+  /**
+   * A comment, kept where it was with nothing in it, always as `/* ? *\/`. The
+   * recorded statement is shown on one line, and a line comment there — `-- ?`,
+   * `# ?` — read as if everything after it were commented out. A line comment
+   * is replaced even when empty, for the same reason; the newline that ended it
+   * stays.
+   */
+  const comment = (open: string, contentEnd: number, close: string): void => {
+    const content = sql.slice(i + open.length, contentEnd);
+    if (close !== '' && content.trim() === '') {
+      out += sql.slice(i, contentEnd + close.length);
+    } else {
+      out += '/* ? */';
+      removed = true;
+    }
+    i = contentEnd + close.length;
   };
   /** Nothing past here can be told apart from a value. */
   const giveUp = (): SanitisedSql => ({ text: `${out}?`, removed: true });
@@ -96,42 +149,32 @@ export function removeSqlLiterals(sql: string): SanitisedSql {
 
     if (char === '-' && next === '-') {
       const end = sql.indexOf('\n', i);
-      const stop = end === -1 ? sql.length : end;
-      out += sql.slice(i, stop);
-      i = stop;
+      comment('--', end === -1 ? sql.length : end, '');
+    } else if (char === '#' && (read === 'mysql' || read === undefined)) {
+      if (read === undefined) return giveUp();
+      const end = sql.indexOf('\n', i);
+      comment('#', end === -1 ? sql.length : end, '');
     } else if (char === '/' && next === '*') {
       const end = sql.indexOf('*/', i + 2);
       if (end === -1) return giveUp();
-      out += sql.slice(i, end + 2);
-      i = end + 2;
+      comment('/*', end, '*/');
     } else if (char === "'") {
-      const end = endOfString(sql, i, false);
+      const end = endOfString(sql, i, backslash);
       if (end === undefined) return giveUp();
       literal(end);
-    } else if (
-      (char === 'E' ||
-        char === 'e' ||
-        char === 'N' ||
-        char === 'n' ||
-        char === 'X' ||
-        char === 'x' ||
-        char === 'B' ||
-        char === 'b') &&
-      next === "'" &&
-      !isWordChar(sql[i - 1])
-    ) {
-      const end = endOfString(sql, i + 1, char === 'E' || char === 'e');
+    } else if (STRING_PREFIXES.has(char) && next === "'" && !isWordChar(sql[i - 1])) {
+      const end = endOfString(sql, i + 1, char === 'E' || char === 'e' ? 'escape' : backslash);
       if (end === undefined) return giveUp();
       literal(end);
     } else if (char === '"') {
-      const end = endOfQuoted(sql, i, '"');
+      if (read === undefined) return giveUp();
+      const end = endOfQuoted(sql, i, '"', read === 'mysql');
       if (end === undefined) return giveUp();
-      const content = sql.slice(i + 1, end - 1);
-      if (backticks || !IDENTIFIER.test(content)) {
-        literal(end);
-      } else {
+      if (read === 'postgres' || read === 'sqlite') {
         out += sql.slice(i, end);
         i = end;
+      } else {
+        literal(end);
       }
     } else if (char === '`') {
       const end = endOfQuoted(sql, i, '`');
@@ -205,27 +248,28 @@ const MAX_CACHED_SQL = 4096;
 const cache = new Map<string, SanitisedSql>();
 
 /**
- * {@link removeSqlLiterals}, remembered by the statement's text: an ORM sends
- * the same text every time it runs a query, and sanitising a 400-character
- * Prisma SELECT again cost 13 µs, on every query outside development. The
- * most recently used {@link SANITISED_SQL_CACHE_SIZE} are kept, each at most
- * 4096 characters.
+ * {@link removeSqlLiterals}, remembered by the statement's text and dialect:
+ * an ORM sends the same text every time it runs a query, and sanitising a
+ * 400-character Prisma SELECT again cost 13 µs, on every query outside
+ * development. The most recently used {@link SANITISED_SQL_CACHE_SIZE} are
+ * kept, each at most 4096 characters.
  */
-export function cachedRemoveSqlLiterals(sql: string): SanitisedSql {
-  const known = cache.get(sql);
+export function cachedRemoveSqlLiterals(sql: string, dialect?: SqlDialect): SanitisedSql {
+  const key = `${dialect ?? ''}\u0000${sql}`;
+  const known = cache.get(key);
   if (known !== undefined) {
-    cache.delete(sql);
-    cache.set(sql, known);
+    cache.delete(key);
+    cache.set(key, known);
     return known;
   }
 
-  const sanitised = removeSqlLiterals(sql);
+  const sanitised = removeSqlLiterals(sql, dialect);
   if (sql.length <= MAX_CACHED_SQL) {
     if (cache.size >= SANITISED_SQL_CACHE_SIZE) {
       const oldest = cache.keys().next();
       if (!oldest.done) cache.delete(oldest.value);
     }
-    cache.set(sql, sanitised);
+    cache.set(key, sanitised);
   }
   return sanitised;
 }
