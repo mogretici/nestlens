@@ -215,7 +215,10 @@ since a GraphQL response is a 200 however its fields failed: the error's
 403, `NOT_FOUND` 404), else 500. A resolver's `UnauthorizedException`,
 `ForbiddenException`, `NotFoundException` or `BAD_USER_INPUT` does not page; a
 `TypeError` does. One request pages once however many of its resolvers fail —
-the first failure is sent, with its message.
+the first failure is sent, with its message. A batch — Apollo's
+`allowBatchedHttpRequests`, Mercurius's `allowBatchedQueries` — is one request:
+its operations are recorded apart, each with its own errors, resolvers and N+1
+warnings, under the request's one id, and page once.
 
 Adding `'graphql'` alerts on *every* operation rather than the failed ones;
 narrow it with a filter if that is what you want:
