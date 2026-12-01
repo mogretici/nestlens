@@ -20,6 +20,7 @@ import { newRequestId } from '../core/request-context';
 import { MessageEntry, MessageTransportContext } from '../types';
 import { MessageWatcherConfig, NestLensConfig, NESTLENS_CONFIG } from '../nestlens.config';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { NPlusOneDetector, nPlusOneOf } from './query/n-plus-one-detector';
 import { ExceptionWatcher } from './exception.watcher';
 import {
@@ -155,6 +156,21 @@ export class MessageWatcher implements NestInterceptor, OnModuleDestroy, Reports
           duration: Date.now() - started,
           ...nPlusOneOf(this.nPlusOne, requestId),
           context: transportContext,
+          ...notCaptured(
+            {
+              field: 'data',
+              option: 'watchers.message.captureData',
+              on: this.config.captureData !== false,
+            },
+            {
+              field: 'response',
+              option: 'watchers.message.captureResponse',
+              on: this.config.captureResponse !== false,
+              // An event handler answers nothing, and a failed one answered
+              // with its error.
+              applies: kind === 'request' && !failed,
+            },
+          ),
         };
 
         this.collector.collect('message', payload, requestId);

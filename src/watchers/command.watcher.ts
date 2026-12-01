@@ -7,6 +7,7 @@ import { CommandEntry, CommandKind } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { InternalLogger } from '../core/internal-logger';
 import { MethodOutcome, wrapMethodPreservingShape } from './wrap-method';
 
@@ -296,6 +297,16 @@ export class CommandWatcher implements OnModuleInit, OnModuleDestroy, ReportsWat
       error:
         error === undefined ? undefined : error instanceof Error ? error.message : String(error),
       metadata: recordsContent ? this.extractMetadata(message) : undefined,
+      ...notCaptured(
+        { field: 'payload', option: 'watchers.command.capturePayload', on: recordsPayload },
+        {
+          field: 'result',
+          option: 'watchers.command.captureResult',
+          on: recordsResult,
+          // A published event returns nothing; a failed execution has no result.
+          applies: status === 'completed' && kind !== 'event',
+        },
+      ),
     };
 
     void this.collector.collect('command', payload);

@@ -14,6 +14,8 @@ import { RequestWatcher, REQUEST_ID_HEADER } from '../../watchers/request.watche
 import { CollectorService } from '../../core/collector.service';
 import { DataMaskerService } from '../../core/data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from '../../core/entry-payload-shapes';
+import { MemoryStorage } from '../../core/storage/memory.storage';
+import { RequestEntry } from '../../types';
 import { NESTLENS_CONFIG } from '../../nestlens.config';
 
 // Mock HttpAdapterHost whose adapter delegates to the response mock, mirroring
@@ -1477,6 +1479,184 @@ describe('RequestWatcher', () => {
         }),
         expect.any(String),
       );
+    });
+  });
+
+  // ============================================================================
+  // Falsy bodies
+  // ============================================================================
+
+  describe('a body or an answer that is falsy', () => {
+    it.each([
+      ['false', false],
+      ['0', 0],
+      ['an empty string', ''],
+    ])('records an answer of %s as what was sent', async (_name, answer) => {
+      await watcher.intercept(createMockContext(), createMockHandler(answer)).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded).toHaveProperty('responseBody', answer);
+    });
+
+    it('records a body of 0 as what was sent', async () => {
+      const context = createMockContext({ request: { method: 'POST', body: 0 } });
+
+      await watcher.intercept(context, createMockHandler()).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded).toHaveProperty('body', 0);
+    });
+
+    it('records no body for null, which is what a request without one carries', async () => {
+      const context = createMockContext({ request: { method: 'GET', body: null } });
+
+      await watcher.intercept(context, createMockHandler()).toPromise();
+
+      const recorded = mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+      expect(recorded.body).toBeUndefined();
+    });
+  });
+
+  // ============================================================================
+  // What the capture options kept out
+  // ============================================================================
+
+  describe('what the capture options kept out', () => {
+    const OFF = {
+      captureHeaders: false,
+      captureBody: false,
+      captureResponse: false,
+      captureResponseHeaders: false,
+      captureUser: false,
+      captureSession: false,
+    };
+
+    const watcherWith = async (request: Record<string, unknown>): Promise<RequestWatcher> => {
+      const module = await Test.createTestingModule({
+        providers: [
+          RequestWatcher,
+          { provide: CollectorService, useValue: mockCollector },
+          httpAdapterHostProvider,
+          {
+            provide: NESTLENS_CONFIG,
+            useValue: { path: '/nestlens', watchers: { request: { enabled: true, ...request } } },
+          },
+        ],
+      }).compile();
+
+      return module.get<RequestWatcher>(RequestWatcher);
+    };
+
+    const aPost = (): ExecutionContext =>
+      createMockContext({
+        request: {
+          method: 'POST',
+          headers: { 'user-agent': 'test-agent', authorization: 'Bearer x' },
+          body: { name: 'ada' },
+          user: { id: 1, name: 'Ada' },
+          session: { cart: 3 },
+        },
+        response: {
+          statusCode: 201,
+          setHeader: vi.fn(),
+          getHeaders: vi.fn().mockReturnValue({ 'content-type': 'application/json' }),
+        },
+      });
+
+    const recorded = (): Record<string, unknown> =>
+      mockCollector.collect.mock.calls[0][1] as Record<string, unknown>;
+
+    it('names the option that kept each field out', async () => {
+      const watcher = await watcherWith(OFF);
+
+      await watcher.intercept(aPost(), createMockHandler({ id: 7 })).toPromise();
+
+      expect(recorded().notCaptured).toEqual([
+        { field: 'headers', option: 'watchers.request.captureHeaders' },
+        { field: 'body', option: 'watchers.request.captureBody' },
+        { field: 'responseBody', option: 'watchers.request.captureResponse' },
+        { field: 'responseHeaders', option: 'watchers.request.captureResponseHeaders' },
+        { field: 'user', option: 'watchers.request.captureUser' },
+        { field: 'session', option: 'watchers.request.captureSession' },
+      ]);
+    });
+
+    it('records the Host it was sent to as hostname, whatever captureHeaders says', async () => {
+      const off = await watcherWith({ captureHeaders: false });
+      const context = createMockContext({
+        request: { headers: { host: 'shop.example:8080', 'user-agent': 'test-agent' } },
+      });
+
+      await off.intercept(context, createMockHandler()).toPromise();
+
+      expect(recorded().headers).toBeUndefined();
+      expect(recorded().hostname).toBe('shop.example:8080');
+    });
+
+    it('records no headers when captureHeaders is off, which it used to ignore', async () => {
+      const watcher = await watcherWith({ captureHeaders: false });
+
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+
+      expect(recorded().headers).toBeUndefined();
+      // The client is still described: it is read before the headers are dropped.
+      expect(recorded().userAgent).toBe('test-agent');
+    });
+
+    it('lists nothing with the defaults', async () => {
+      const watcher = await watcherWith({});
+
+      await watcher.intercept(aPost(), createMockHandler({ id: 7 })).toPromise();
+
+      expect(recorded()).not.toHaveProperty('notCaptured');
+      expect(recorded().headers).toMatchObject({ 'user-agent': 'test-agent' });
+    });
+
+    it('gives each entry a list of its own, which masking off does not copy', async () => {
+      const storage = new MemoryStorage();
+      await storage.initialize();
+      // No masker: what a watcher hands over is what is stored.
+      const collector = new CollectorService(storage, { watchers: { request: OFF } });
+      const module = await Test.createTestingModule({
+        providers: [
+          RequestWatcher,
+          { provide: CollectorService, useValue: collector },
+          httpAdapterHostProvider,
+          {
+            provide: NESTLENS_CONFIG,
+            useValue: { path: '/nestlens', watchers: { request: { enabled: true, ...OFF } } },
+          },
+        ],
+      }).compile();
+      const watcher = module.get<RequestWatcher>(RequestWatcher);
+
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+      await watcher.intercept(aPost(), createMockHandler()).toPromise();
+      await collector.flush();
+      const [first, second] = (await storage.find({ type: 'request' })) as RequestEntry[];
+
+      first.payload.notCaptured?.pop();
+
+      expect(second.payload.notCaptured).toHaveLength(6);
+      await collector.onModuleDestroy();
+    });
+
+    it('names them on a failed request too, except the response, which is the error', async () => {
+      const watcher = await watcherWith(OFF);
+
+      await watcher
+        .intercept(aPost(), { handle: () => throwError(() => new Error('boom')) })
+        .toPromise()
+        .catch(() => undefined);
+      await vi.waitFor(() => expect(mockCollector.collect).toHaveBeenCalled());
+
+      expect(recorded().notCaptured).toEqual([
+        { field: 'headers', option: 'watchers.request.captureHeaders' },
+        { field: 'body', option: 'watchers.request.captureBody' },
+        { field: 'responseHeaders', option: 'watchers.request.captureResponseHeaders' },
+        { field: 'user', option: 'watchers.request.captureUser' },
+        { field: 'session', option: 'watchers.request.captureSession' },
+      ]);
     });
   });
 });

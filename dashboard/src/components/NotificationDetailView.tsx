@@ -3,6 +3,8 @@ import { Bell, Clock, CheckCircle, XCircle, Send } from 'lucide-react';
 import { NotificationEntry, JsonValue } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
+import { NotCapturedText } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 import ClickableBadge from './ClickableBadge';
 import Tabs from './Tabs';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
@@ -37,6 +39,8 @@ export default function NotificationDetailView({ entry }: NotificationDetailView
       ),
     },
   ] : [];
+
+  const messageOption = notCapturedOption(payload, 'message');
 
   // Format recipients for display
   const recipients = Array.isArray(payload.recipient) ? payload.recipient : [payload.recipient];
@@ -151,7 +155,7 @@ export default function NotificationDetailView({ entry }: NotificationDetailView
                 value={payload.title}
               />
             )}
-            {payload.message && (
+            {payload.message ? (
               <DetailRow
                 label="Message"
                 value={
@@ -160,7 +164,9 @@ export default function NotificationDetailView({ entry }: NotificationDetailView
                   </span>
                 }
               />
-            )}
+            ) : messageOption ? (
+              <DetailRow label="Message" value={<NotCapturedText option={messageOption} />} />
+            ) : null}
             <DetailRow
               label="Status"
               value={

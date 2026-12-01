@@ -178,6 +178,56 @@ describe('MessageWatcher', () => {
     });
   });
 
+  it('says which option kept the data and the answer out', async () => {
+    const off = make({ captureData: false, captureResponse: false });
+    await firstValueFrom(
+      off.watcher.intercept(rpcContext(OrdersController.prototype.get, { id: 1 }), answering('a')),
+    );
+    off.watcher.onModuleDestroy();
+
+    expect(recorded(off.collect).notCaptured).toEqual([
+      { field: 'data', option: 'watchers.message.captureData' },
+      { field: 'response', option: 'watchers.message.captureResponse' },
+    ]);
+  });
+
+  it('lists nothing as not captured when both are on', async () => {
+    const on = make(true);
+    await firstValueFrom(
+      on.watcher.intercept(rpcContext(OrdersController.prototype.get, { id: 1 }), answering('a')),
+    );
+    on.watcher.onModuleDestroy();
+
+    expect(recorded(on.collect)).not.toHaveProperty('notCaptured');
+  });
+
+  it('does not list the answer of an event handler, which gives none', async () => {
+    const off = make({ captureResponse: false });
+    await firstValueFrom(
+      off.watcher.intercept(
+        rpcContext(OrdersController.prototype.created, {}),
+        answering(undefined),
+      ),
+    );
+    off.watcher.onModuleDestroy();
+
+    expect(recorded(off.collect)).not.toHaveProperty('notCaptured');
+  });
+
+  it('does not list the answer of a handler that failed, which has none to keep', async () => {
+    const off = make({ captureResponse: false });
+    await expect(
+      firstValueFrom(
+        off.watcher.intercept(rpcContext(OrdersController.prototype.get, {}), {
+          handle: () => throwError(() => new Error('down')),
+        }),
+      ),
+    ).rejects.toThrow('down');
+    off.watcher.onModuleDestroy();
+
+    expect(recorded(off.collect)).not.toHaveProperty('notCaptured');
+  });
+
   it('records nothing for an ignored pattern, and the handler still answers', async () => {
     const { watcher, collect } = make({ ignorePatterns: ['orders.get'] });
 

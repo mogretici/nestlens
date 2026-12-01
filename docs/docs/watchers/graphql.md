@@ -133,6 +133,36 @@ than trusting figures from someone else's.
 | `maxTrackedMessages` | number | `100` | Maximum messages to track per subscription |
 | `trackConnectionEvents` | boolean | `true` | Track connection/disconnection events |
 
+### When an option is off
+
+An option that keeps part of an operation out says so on its entry:
+`payload.notCaptured` lists each field it left out with the option that did,
+such as `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
+`captureVariables` covers `variables`, `captureHeaders` `headers`,
+`captureResponse` `responseData` and, on a subscription's messages,
+`subscriptions.captureMessageData` `responseData`.
+
+The dashboard shows *Not captured — captureResponse is off for the GraphQL
+watcher* in that field's tab, with the option to turn on, instead of an empty
+viewer. `captureResponse` is off by default, and the `failures-only` preset
+turns it off, so that is what most operations show. A response that was
+recorded is shown as it was, `{}` included, and a failed operation's
+`data: null` as `null`. A field absent for any other reason — a response
+without `data`, or an entry recorded by an earlier version, which lists
+nothing — reads *Not recorded*.
+
+A subscription's variables are bounded by `maxVariablesSize` as an operation's
+are.
+
+`captureVariables: false` keeps the variables off every entry NestLens makes of
+the operation. The request watcher records nothing for the GraphQL endpoint, so
+no request body carries them either: Apollo (on Express) and Mercurius (on
+Fastify) answer it outside Nest's controllers, and where a Nest `@Resolver`
+runs, Nest calls the global interceptors in the `graphql` context, which the
+request watcher leaves to this one. What a
+resolver does with a value is recorded by the watcher that sees it: a query's
+parameters, a log line, a mail.
+
 ## Payload Structure
 
 ```typescript
@@ -183,6 +213,9 @@ interface GraphQLEntry {
 
     // Field traces (opt-in)
     fieldTraces?: GraphQLFieldTrace[];
+
+    // Left out by configuration
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

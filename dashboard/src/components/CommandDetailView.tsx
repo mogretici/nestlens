@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { Terminal, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { CommandEntry, CommandKind, JsonValue } from '../types';
+import { CommandEntry, CommandKind } from '../types';
 import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge from './ClickableBadge';
 import Tabs from './Tabs';
-import { ControlledInlineJson } from './JsonViewerWithToolbar';
+import { RecordedJson } from './NotCaptured';
+import { recordedField, recordedValue } from '../utils/recordedField';
 import { useJsonToolbar } from './useJsonToolbar';
 import CopyButton from './CopyButton';
 
@@ -39,66 +40,31 @@ export default function CommandDetailView({ entry }: CommandDetailViewProps) {
     : { icon: XCircle, color: 'text-red-500', bg: 'bg-red-100 dark:bg-red-900/30' };
   const StatusIcon = statusConfig.icon;
 
-  // Build tabs
-  const tabs = [];
-
-  if (payload.payload !== undefined) {
-    tabs.push({
-      id: 'payload',
-      label: 'Payload',
-      content: (
-        <ControlledInlineJson
-          data={payload.payload as JsonValue}
-          toolbarState={payloadToolbar.state}
-          searchBar={payloadToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
-    });
-  }
-
-  if (payload.result !== undefined) {
-    tabs.push({
-      id: 'result',
-      label: 'Result',
-      content: (
-        <ControlledInlineJson
-          data={payload.result as JsonValue}
-          toolbarState={resultToolbar.state}
-          searchBar={resultToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
-    });
-  }
-
-  if (payload.metadata !== undefined) {
-    tabs.push({
-      id: 'metadata',
+  // A tab for each field that was recorded, or that an option kept out — the
+  // note says which. One absent without a reason has no tab, as before.
+  const fields = {
+    payload: { label: 'Payload', field: recordedField(payload, 'payload'), toolbar: payloadToolbar },
+    result: { label: 'Result', field: recordedField(payload, 'result'), toolbar: resultToolbar },
+    metadata: {
       label: 'Metadata',
-      content: (
-        <ControlledInlineJson
-          data={payload.metadata as JsonValue}
-          toolbarState={metadataToolbar.state}
-          searchBar={metadataToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
-    });
-  }
+      field: recordedField(payload, 'metadata'),
+      toolbar: metadataToolbar,
+    },
+  };
+
+  const tabs = Object.entries(fields)
+    .filter(([, { field }]) => field.state !== 'not-recorded')
+    .map(([id, { label, field, toolbar }]) => ({
+      id,
+      label,
+      content: <RecordedJson field={field} toolbar={toolbar} />,
+    }));
 
   // Get toolbar for current tab
   const getCurrentToolbar = () => {
-    if (activeTab === 'payload' && payload.payload !== undefined) {
-      return <payloadToolbar.Toolbar data={payload.payload as JsonValue} />;
-    }
-    if (activeTab === 'result' && payload.result !== undefined) {
-      return <resultToolbar.Toolbar data={payload.result as JsonValue} />;
-    }
-    if (activeTab === 'metadata' && payload.metadata !== undefined) {
-      return <metadataToolbar.Toolbar data={payload.metadata as JsonValue} />;
-    }
-    return undefined;
+    const current = fields[activeTab as keyof typeof fields];
+    const data = recordedValue(current?.field);
+    return current && data !== undefined ? <current.toolbar.Toolbar data={data} /> : undefined;
   };
 
   return (

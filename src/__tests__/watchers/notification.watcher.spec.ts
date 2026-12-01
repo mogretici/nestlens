@@ -612,6 +612,38 @@ describe('NotificationWatcher', () => {
       );
     });
 
+    it('names captureMessage when it kept the message out, as it does by default', async () => {
+      // Arrange
+      mockConfig.watchers = { notification: { enabled: true } };
+      const service = createNotificationService();
+      watcher = await createWatcher(mockConfig, service);
+      watcher.onModuleInit();
+
+      // Act
+      await service.sendEmail({ to: 'test@example.com', subject: 'Test', body: 'Secret' });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).notCaptured).toEqual([
+        { field: 'message', option: 'watchers.notification.captureMessage' },
+      ]);
+    });
+
+    it('lists nothing as not captured when the message is kept', async () => {
+      // Arrange
+      mockConfig.watchers = { notification: { enabled: true, captureMessage: true } };
+      const service = createNotificationService();
+      watcher = await createWatcher(mockConfig, service);
+      watcher.onModuleInit();
+
+      // Act
+      await service.sendEmail({ to: 'test@example.com', subject: 'Test', body: 'Hello' });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it('should truncate large message', async () => {
       // Arrange
       mockConfig.watchers = { notification: { enabled: true, captureMessage: true } };

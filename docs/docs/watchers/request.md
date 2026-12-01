@@ -54,7 +54,7 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable request tracking |
 | `ignorePaths` | string[] | `[]` | Paths to exclude from tracking: a request is left out when its path starts with one. A plain prefix, so `'/auth/'` covers `/auth/login` and `'/auth/*'` matches nothing |
 | `maxBodySize` | number | `64 * 1024` | Maximum body size to capture (bytes) |
-| `captureHeaders` | boolean | `true` | Capture request headers |
+| `captureHeaders` | boolean | `true` | Capture request headers. The Host is recorded as `hostname` either way: to hide it, add `host` to `security.dataMasking.sensitiveHeaders` |
 | `captureBody` | boolean | `true` | Capture request body |
 | `captureResponse` | boolean | `true` | Capture response body |
 | `captureUser` | boolean | `true` | Capture authenticated user info |
@@ -76,6 +76,31 @@ isolation, which is why the option exists. See
 [Performance](/docs/advanced/performance#request-watcher-memory).
 :::
 
+### When an option is off
+
+`captureHeaders`, `captureBody`, `captureResponse`, `captureResponseHeaders`,
+`captureUser` and `captureSession` each leave their field out of the entry —
+`headers`, `body`, `responseBody`, `responseHeaders`, `user` and `session` — and
+the entry lists it under `payload.notCaptured` with the option, such as
+`{ field: 'body', option: 'watchers.request.captureBody' }`. A failed request's
+`responseBody` is its error, recorded whatever `captureResponse` says, so it is
+not listed there.
+
+The dashboard shows *Not captured — captureBody is off for the Request watcher*
+in the field's tab, and request replay starts that field empty and says why. A
+field absent for any other reason — a GET has no body, and an entry recorded by
+an earlier version lists nothing — reads *Not recorded*. `captureMemory` and
+`captureControllerInfo` record measurements rather than content and are not
+listed.
+
+The Host a request was sent to is recorded as `hostname` whatever
+`captureHeaders` says: the hostname filter and request replay read it. It
+is masked wherever the `host` header is: a `security.dataMasking`
+`sensitiveHeaders` or `sensitiveParams` term covering `host` hides both. A
+masked hostname matches no hostname filter, and a replay of it goes to
+`localhost`, as one whose Host header was masked always did. An
+exception the request threw keeps its body out by the same `captureBody`.
+
 ## Payload Structure
 
 ```typescript
@@ -87,7 +112,8 @@ interface RequestEntry {
     path: string;                 // Path only
     query: Record<string, unknown>;   // Query parameters
     params: Record<string, unknown>;  // Route parameters
-    headers: Record<string, string>;
+    headers?: Record<string, string>; // Absent with captureHeaders: false
+    hostname?: string;            // The Host header, port included, recorded whatever captureHeaders says
     body?: unknown;               // Request body
     ip?: string;                  // Client IP
     userAgent?: string;           // User agent
@@ -107,6 +133,7 @@ interface RequestEntry {
     session?: Record<string, unknown>;
     tags?: string[];              // Custom tags
     replayOf?: number;            // Entry it replays, when sent by request replay
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

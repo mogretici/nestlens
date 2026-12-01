@@ -38,6 +38,13 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `false` | Enable/disable view tracking |
 | `captureData` | boolean | `false` | Capture template data/locals |
 
+### When an option is off
+
+`captureData` is off by default, and every entry then lists the locals it left
+out under `payload.notCaptured`:
+`{ field: 'locals', option: 'watchers.view.captureData' }`. The dashboard shows
+a *Locals* tab saying *Not captured — captureData is off for the View watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -53,6 +60,7 @@ interface ViewEntry {
     locals?: Record<string, unknown>; // Template data (if captureData: true)
     cacheHit?: boolean;         // Template cache hit
     error?: string;             // Error message
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

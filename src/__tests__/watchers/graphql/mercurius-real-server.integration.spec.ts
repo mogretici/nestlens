@@ -245,6 +245,29 @@ describeMercurius('Mercurius, running', () => {
     expect(payload.variables).toBeUndefined();
   });
 
+  it('records the response when captureResponse is on', async () => {
+    const payload = await run('{ hello }', { captureResponse: true });
+
+    expect(payload.responseData).toEqual({ hello: 'hello world' });
+    expect(payload).not.toHaveProperty('notCaptured');
+  });
+
+  it('records a failed operation whose data was null as null', async () => {
+    const payload = await run('{ boom }', { captureResponse: true });
+
+    expect(payload.hasErrors).toBe(true);
+    expect(payload).toHaveProperty('responseData', null);
+  });
+
+  it('says captureResponse kept the response out when it is off, as it is by default', async () => {
+    const payload = await run('{ hello }');
+
+    expect(payload.responseData).toBeUndefined();
+    expect(payload.notCaptured).toEqual([
+      { field: 'responseData', option: 'watchers.graphql.captureResponse' },
+    ]);
+  });
+
   it('records that an operation failed', async () => {
     const payload = await run('{ boom }');
 

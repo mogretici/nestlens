@@ -620,6 +620,38 @@ describe('ViewWatcher', () => {
       );
     });
 
+    it('names captureData when it kept the locals out, as it does by default', async () => {
+      // Arrange
+      mockConfig.watchers = { view: { enabled: true } };
+      const engine = createViewEngine();
+      watcher = await createWatcher(mockConfig, engine);
+      watcher.onModuleInit();
+
+      // Act
+      await engine.render('home.ejs', { sensitive: 'data' });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).notCaptured).toEqual([
+        { field: 'locals', option: 'watchers.view.captureData' },
+      ]);
+    });
+
+    it('lists nothing as not captured when the locals are kept', async () => {
+      // Arrange
+      mockConfig.watchers = { view: { enabled: true, captureData: true } };
+      const engine = createViewEngine();
+      watcher = await createWatcher(mockConfig, engine);
+      watcher.onModuleInit();
+
+      // Act
+      await engine.render('home.ejs', { title: 'Home' });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it('should truncate large locals', async () => {
       // Arrange
       mockConfig.watchers = { view: { enabled: true, captureData: true } };

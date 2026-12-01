@@ -166,6 +166,17 @@ NestLensModule.forRoot({
 | `sensitiveResponseParams` | string[] | `[]` | Response body fields to mask, added to a built-in list (`access_token`, `refresh_token`, `api_key`, `api_secret`, `private_key`, `secret`, `token`) and to `security.dataMasking.sensitiveParams` with its defaults |
 | `diagnosticsChannels` | boolean | `true` | Record `fetch`, `http.request` and `https.request` calls through Node's diagnostics channels. `false` records only an axios instance handed over |
 
+### When an option is off
+
+`captureRequestBody` and `captureResponseBody` leave `requestBody` and
+`responseBody` out, and the entry lists each under `payload.notCaptured` with
+the option, such as
+`{ field: 'responseBody', option: 'watchers.httpClient.captureResponseBody' }`.
+A call no answer came back to has no response body to leave out, and does not
+list one. The dashboard shows *Not captured — captureResponseBody is off for the
+HTTP Client watcher* in that tab; a body absent for any other reason reads *Not
+recorded*.
+
 ## Payload Structure
 
 ```typescript
@@ -183,6 +194,7 @@ interface HttpClientEntry {
     responseBody?: unknown;     // Masked if sensitive
     duration: number;           // Request duration (ms)
     error?: string;             // Error message
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

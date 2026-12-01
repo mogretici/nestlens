@@ -39,6 +39,14 @@ NestLensModule.forRoot({
 | `ignoreEntities` | string[] | `[]` | Entity names to ignore |
 | `captureData` | boolean | `false` | Capture entity data (with masking) |
 
+### When an option is off
+
+`captureData` is off by default, and an insert, an update or a Prisma call then
+lists the entity it left out under `payload.notCaptured`:
+`{ field: 'data', option: 'watchers.model.captureData' }`. A load or a delete
+records no entity either way and lists nothing. The dashboard shows a *Data*
+tab saying *Not captured — captureData is off for the Model watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -53,6 +61,7 @@ interface ModelEntry {
     data?: unknown;             // Entity data (masked, if captureData: true)
     where?: unknown;            // Query conditions
     error?: string;             // Error message
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

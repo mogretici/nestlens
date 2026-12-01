@@ -14,6 +14,8 @@ import { hashQuery, truncateQuery } from '../utils/query-parser';
 import { sanitizeVariables, sanitizeResponse } from '../utils/variable-sanitizer';
 import { ConnectionStore, createConnectionStore } from './connection.store';
 import { InternalLogger } from '../../../core/internal-logger';
+import { capturePayload } from '../../capture-payload';
+import { notCaptured } from '../../not-captured';
 
 /**
  * Subscription metrics for verification
@@ -245,12 +247,16 @@ export class SubscriptionTracker {
       operationType: 'subscription',
       query: truncateQuery(event.query || '', this.graphqlConfig.maxQuerySize),
       queryHash: hashQuery(event.query || ''),
+      // Sanitized, then bounded, as an operation's: see the Apollo adapter.
       variables: this.graphqlConfig.captureVariables
-        ? sanitizeVariables(
-            event.variables,
-            this.graphqlConfig.sensitiveVariables,
-            this.graphqlConfig.maskReplacement,
-          )
+        ? (capturePayload(
+            sanitizeVariables(
+              event.variables,
+              this.graphqlConfig.sensitiveVariables,
+              this.graphqlConfig.maskReplacement,
+            ),
+            this.graphqlConfig.maxVariablesSize,
+          ) as Record<string, unknown> | undefined)
         : undefined,
       duration: 0,
       statusCode: 200,
@@ -259,6 +265,11 @@ export class SubscriptionTracker {
       subscriptionEvent: 'start',
       ip: connection?.ip,
       userAgent: connection?.userAgent,
+      ...notCaptured({
+        field: 'variables',
+        option: 'watchers.graphql.captureVariables',
+        on: this.graphqlConfig.captureVariables,
+      }),
     };
 
     await this.collector.collect('graphql', payload, requestId);
@@ -323,6 +334,11 @@ export class SubscriptionTracker {
         : undefined,
       ip: connection?.ip,
       userAgent: connection?.userAgent,
+      ...notCaptured({
+        field: 'responseData',
+        option: 'watchers.graphql.subscriptions.captureMessageData',
+        on: this.config.captureMessageData,
+      }),
     };
 
     await this.collector.collect('graphql', payload, subscription.requestId);

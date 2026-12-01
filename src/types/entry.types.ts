@@ -71,6 +71,22 @@ export interface NPlusOneFinding {
   duration: number;
 }
 
+/**
+ * A payload field the watcher's configuration kept out of the entry — a path
+ * for a nested one, `origin.data` — and the option that did, as written in
+ * `NestLensModule.forRoot`:
+ * `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
+ *
+ * An absent field is otherwise ambiguous: a GraphQL error has no data, a GET
+ * has no body. Listed whenever the option is off on a path where the field is
+ * recorded, whether or not there was anything to record, so a reader is told
+ * which switch to turn rather than shown nothing.
+ */
+export type NotCaptured<F extends string = string> = {
+  field: F;
+  option: string;
+};
+
 export interface RequestEntry extends BaseEntry {
   type: 'request';
   payload: TraceCorrelation & {
@@ -79,7 +95,14 @@ export interface RequestEntry extends BaseEntry {
     path: string;
     query: Record<string, unknown>;
     params: Record<string, unknown>;
-    headers: Record<string, string>;
+    /** Absent where `captureHeaders` is off. */
+    headers?: Record<string, string>;
+    /**
+     * The Host the request was sent to, as its `Host` header named it, port
+     * included: recorded whatever `captureHeaders` says, for the hostname
+     * filter and for replay. Absent on entries recorded before 0.21.2.
+     */
+    hostname?: string;
     body?: unknown;
     ip?: string;
     userAgent?: string;
@@ -125,6 +148,13 @@ export interface RequestEntry extends BaseEntry {
      * replay. Absent otherwise. Such a request is tagged `REPLAY`.
      */
     replayOf?: number;
+    /**
+     * What `captureHeaders`, `captureBody`, `captureResponse`,
+     * `captureResponseHeaders`, `captureUser` or `captureSession` kept out.
+     */
+    notCaptured?: NotCaptured<
+      'headers' | 'body' | 'responseBody' | 'responseHeaders' | 'user' | 'session'
+    >[];
   };
 }
 
@@ -148,6 +178,8 @@ export interface QueryEntry extends BaseEntry {
     error?: string;
     /** Never set by the watcher; for a custom integration that has one to give. */
     stack?: string;
+    /** `parameters`, where `captureParameters` is off: by default outside development, local and test. */
+    notCaptured?: NotCaptured<'parameters'>[];
   };
 }
 
@@ -187,6 +219,11 @@ export interface ExceptionEntry extends BaseEntry {
       transport?: string;
       data?: unknown;
     };
+    /**
+     * `request.body`, where the request watcher's `captureBody` is off;
+     * `origin.data`, where the message or WebSocket watcher's `captureData` is.
+     */
+    notCaptured?: NotCaptured<'request.body' | 'origin.data'>[];
   };
 }
 
@@ -282,6 +319,8 @@ export interface HttpClientEntry extends BaseEntry {
     responseBody?: unknown;
     duration: number;
     error?: string;
+    /** What `captureRequestBody` or `captureResponseBody` kept out. */
+    notCaptured?: NotCaptured<'requestBody' | 'responseBody'>[];
   };
 }
 
@@ -309,6 +348,8 @@ export interface ModelEntry extends BaseEntry {
     data?: unknown;
     where?: unknown;
     error?: string;
+    /** `data`, on an insert, an update or a Prisma call, where `captureData` is off. */
+    notCaptured?: NotCaptured<'data'>[];
   };
 }
 
@@ -323,6 +364,8 @@ export interface NotificationEntry extends BaseEntry {
     status: 'sent' | 'failed';
     duration: number;
     error?: string;
+    /** `message`, where `captureMessage` is off, which is the default. */
+    notCaptured?: NotCaptured<'message'>[];
   };
 }
 
@@ -338,6 +381,8 @@ export interface ViewEntry extends BaseEntry {
     locals?: Record<string, unknown>;
     cacheHit?: boolean;
     error?: string;
+    /** `locals`, where `captureData` is off, which is the default. */
+    notCaptured?: NotCaptured<'locals'>[];
   };
 }
 
@@ -364,6 +409,11 @@ export interface CommandEntry extends BaseEntry {
     result?: unknown;
     error?: string;
     metadata?: Record<string, unknown>;
+    /**
+     * What `capturePayload` or `captureResult` kept out. The metadata is read
+     * out of the payload and goes with it.
+     */
+    notCaptured?: NotCaptured<'payload' | 'result'>[];
   };
 }
 
@@ -378,6 +428,8 @@ export interface GateEntry extends BaseEntry {
     reason?: string;
     duration: number;
     context?: Record<string, unknown>;
+    /** `context`, where `captureContext` is off. */
+    notCaptured?: NotCaptured<'context'>[];
   };
 }
 
@@ -463,6 +515,8 @@ export interface MessageEntry extends BaseEntry {
     context?: MessageTransportContext;
     /** The statements this handler ran as an N+1, when the query watcher found any. */
     nPlusOne?: NPlusOneFinding[];
+    /** What `captureData` or `captureResponse` kept out. */
+    notCaptured?: NotCaptured<'data' | 'response'>[];
   };
 }
 
@@ -492,6 +546,8 @@ export interface WebSocketEntry extends BaseEntry {
     duration: number;
     /** The statements this handler ran as an N+1, when the query watcher found any. */
     nPlusOne?: NPlusOneFinding[];
+    /** What `captureData` or `captureResponse` kept out. */
+    notCaptured?: NotCaptured<'data' | 'response'>[];
   };
 }
 

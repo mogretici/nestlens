@@ -120,6 +120,60 @@ describe('query parameters', () => {
       expect(payload).not.toHaveProperty('parameters');
     });
 
+    it.each([
+      ['production by default', 'production', { watchers: { query: true } }],
+      [
+        'development with captureParameters: false',
+        'development',
+        {
+          watchers: { query: { captureParameters: false } },
+        },
+      ],
+    ])('names captureParameters when it kept them out, in %s', async (_name, env, config) => {
+      process.env.NODE_ENV = env;
+
+      const payload = await record(config as NestLensConfig);
+
+      expect(payload.notCaptured).toEqual([
+        { field: 'parameters', option: 'watchers.query.captureParameters' },
+      ]);
+    });
+
+    it('gives each entry a list of its own', async () => {
+      process.env.NODE_ENV = 'production';
+      const moduleRef = await Test.createTestingModule({
+        imports: [DiscoveryModule],
+        providers: [
+          QueryWatcher,
+          { provide: CollectorService, useValue: collector },
+          { provide: NESTLENS_CONFIG, useValue: { watchers: { query: true } } },
+        ],
+      }).compile();
+      const handle = (
+        moduleRef.get(QueryWatcher) as unknown as {
+          handleQuery: (data: unknown) => void;
+        }
+      ).handleQuery.bind(moduleRef.get(QueryWatcher));
+
+      handle({ query: 'SELECT 1', duration: 1, source: 'typeorm' });
+      handle({ query: 'SELECT 2', duration: 1, source: 'typeorm' });
+      const [first, second] = collector.collect.mock.calls.map(
+        ([, payload]) => payload as { notCaptured: unknown[] },
+      );
+
+      expect(first.notCaptured).not.toBe(second.notCaptured);
+      first.notCaptured.pop();
+      expect(second.notCaptured).toHaveLength(1);
+    });
+
+    it('lists nothing as not captured where they are recorded', async () => {
+      process.env.NODE_ENV = 'development';
+
+      const payload = await record({ watchers: { query: true } });
+
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it("leaves out a MongoDB command's document, which holds its values", async () => {
       process.env.NODE_ENV = 'production';
 

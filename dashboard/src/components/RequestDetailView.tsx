@@ -11,8 +11,14 @@ import UserCard from './UserCard';
 import RelatedEntries from './RelatedEntries';
 import RequestTimeline from './RequestTimeline';
 import RequestReplay from './RequestReplay';
-import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
+import { NotCapturedNote, NotCapturedText, RecordedJson } from './NotCaptured';
+import {
+  notCapturedOption,
+  RecordedField,
+  recordedField,
+  recordedValue,
+} from '../utils/recordedField';
 
 interface RequestDetailViewProps {
   entry: RequestEntry;
@@ -32,12 +38,24 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
-function extractHostname(url: string, headers: Record<string, string>): string {
-  // Try to get from headers first (case-insensitive lookup)
-  if (headers) {
-    const hostKey = Object.keys(headers).find(k => k.toLowerCase() === 'host');
-    if (hostKey && headers[hostKey]) return headers[hostKey];
-  }
+/** A host, with an optional port: what a Host header holds, and a mask does not. */
+const HOST = /^[A-Za-z0-9.-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/;
+
+function extractHostname(
+  url: string,
+  hostname: string | undefined,
+  headers: Record<string, string> | undefined,
+): string {
+  // The recorded hostname, kept whatever `captureHeaders` says, then the Host
+  // header, which older entries have alone. A term can mask one and not the
+  // other, so the first that is a host wins, as it does for replay; if
+  // neither is, the mask is shown rather than nothing.
+  const hostKey = headers && Object.keys(headers).find(k => k.toLowerCase() === 'host');
+  const candidates = [hostname, hostKey ? headers[hostKey] : undefined].filter(
+    (candidate): candidate is string => Boolean(candidate),
+  );
+  const found = candidates.find((candidate) => HOST.test(candidate)) ?? candidates[0];
+  if (found) return found;
   // Try to parse from URL
   try {
     const urlObj = new URL(url);
@@ -57,7 +75,7 @@ function getDisplayMethod(path: string, method: string): string {
 
 export default function RequestDetailView({ entry, related = [] }: RequestDetailViewProps) {
   const { payload, createdAt } = entry;
-  const hostname = extractHostname(payload.url, payload.headers);
+  const hostname = extractHostname(payload.url, payload.hostname, payload.headers);
   const displayMethod = getDisplayMethod(payload.path, payload.method);
 
   // Filter out method from tags (already shown in header)
@@ -71,9 +89,10 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
   const [activeRequestTab, setActiveRequestTab] = useState('payload');
   const [activeResponseTab, setActiveResponseTab] = useState('response');
 
-  // Build payload content for request tab
+  // Build payload content for request tab: the body, when one was recorded,
+  // beside the query string and the route's parameters, which always are.
   const payloadContent: Record<string, unknown> = {};
-  if (payload.body) {
+  if (payload.body !== undefined) {
     payloadContent.body = payload.body;
   }
   if (payload.query && Object.keys(payload.query).length > 0) {
@@ -82,17 +101,25 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
   if (payload.params && Object.keys(payload.params).length > 0) {
     payloadContent.params = payload.params;
   }
+  const bodyOption = notCapturedOption(payload, 'body');
+  const requestPayload: RecordedField<JsonValue> =
+    Object.keys(payloadContent).length > 0
+      ? { state: 'recorded', value: payloadContent as JsonValue }
+      : bodyOption
+        ? { state: 'not-captured', option: bodyOption }
+        : { state: 'not-recorded' };
 
-  // Data for each tab
-  const requestData = {
-    payload: (Object.keys(payloadContent).length > 0 ? payloadContent : {}) as JsonValue,
-    headers: (payload.headers || {}) as JsonValue,
+  // What was recorded of each, or why nothing was: an option that kept it
+  // out, or an entry from before entries said.
+  const requestData: Record<string, RecordedField<JsonValue>> = {
+    payload: requestPayload,
+    headers: recordedField(payload, 'headers') as RecordedField<JsonValue>,
   };
 
-  const responseData = {
-    response: (payload.responseBody || {}) as JsonValue,
-    'response-headers': (payload.responseHeaders ?? {}) as JsonValue,
-    session: (payload.session && Object.keys(payload.session).length > 0 ? payload.session : {}) as JsonValue,
+  const responseData: Record<string, RecordedField<JsonValue>> = {
+    response: recordedField(payload, 'responseBody'),
+    'response-headers': recordedField(payload, 'responseHeaders') as RecordedField<JsonValue>,
+    session: recordedField(payload, 'session'),
   };
 
   // Request tabs - always show both Payload and Headers
@@ -101,25 +128,21 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
       id: 'payload',
       label: 'Payload',
       content: (
-        <ControlledInlineJson
-          data={requestData.payload}
-          toolbarState={requestToolbar.state}
-          searchBar={requestToolbar.SearchBar}
-          maxHeight={400}
-        />
+        <>
+          <RecordedJson field={requestData.payload} toolbar={requestToolbar} />
+          {/* The query string and the parameters are there; the body is not. */}
+          {requestPayload.state === 'recorded' && bodyOption && (
+            <div className="border-t border-gray-100 dark:border-gray-700">
+              <NotCapturedNote option={bodyOption} />
+            </div>
+          )}
+        </>
       ),
     },
     {
       id: 'headers',
       label: 'Headers',
-      content: (
-        <ControlledInlineJson
-          data={requestData.headers}
-          toolbarState={requestToolbar.state}
-          searchBar={requestToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={requestData.headers} toolbar={requestToolbar} />,
     },
   ];
 
@@ -128,40 +151,21 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
     {
       id: 'response',
       label: 'Response',
-      content: (
-        <ControlledInlineJson
-          data={responseData.response}
-          toolbarState={responseToolbar.state}
-          searchBar={responseToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={responseData.response} toolbar={responseToolbar} />,
     },
     {
       id: 'response-headers',
       label: 'Headers',
-      content: (
-        <ControlledInlineJson
-          data={responseData['response-headers']}
-          toolbarState={responseToolbar.state}
-          searchBar={responseToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={responseData['response-headers']} toolbar={responseToolbar} />,
     },
     {
       id: 'session',
       label: 'Session',
-      content: (
-        <ControlledInlineJson
-          data={responseData.session}
-          toolbarState={responseToolbar.state}
-          searchBar={responseToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={responseData.session} toolbar={responseToolbar} />,
     },
   ];
+
+  const userOption = notCapturedOption(payload, 'user');
 
   return (
     <div className="space-y-6">
@@ -290,6 +294,9 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
                 }
               />
             )}
+            {userOption && (
+              <DetailRow label="User" value={<NotCapturedText option={userOption} />} />
+            )}
           </dl>
         </div>
       </div>
@@ -306,7 +313,7 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
         tabs={requestTabs}
         defaultTab="payload"
         hashKey="req"
-        headerRight={<requestToolbar.Toolbar data={requestData[activeRequestTab as keyof typeof requestData]} />}
+        headerRight={<requestToolbar.Toolbar data={recordedValue(requestData[activeRequestTab])} />}
         onTabChange={setActiveRequestTab}
       />
 
@@ -315,7 +322,7 @@ export default function RequestDetailView({ entry, related = [] }: RequestDetail
         tabs={responseTabs}
         defaultTab="response"
         hashKey="res"
-        headerRight={<responseToolbar.Toolbar data={responseData[activeResponseTab as keyof typeof responseData]} />}
+        headerRight={<responseToolbar.Toolbar data={recordedValue(responseData[activeResponseTab])} />}
         onTabChange={setActiveResponseTab}
       />
 

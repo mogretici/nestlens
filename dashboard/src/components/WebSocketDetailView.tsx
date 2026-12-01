@@ -10,6 +10,8 @@ import CopyButton from './CopyButton';
 import Tabs from './Tabs';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
+import { NotCapturedNote } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 
 interface WebSocketDetailViewProps {
   entry: WebSocketEntry;
@@ -30,6 +32,9 @@ export default function WebSocketDetailView({ entry }: WebSocketDetailViewProps)
   const statusColor = failed ? 'text-red-500' : 'text-green-500';
   const statusBg = failed ? 'bg-red-100 dark:bg-red-900/30' : 'bg-green-100 dark:bg-green-900/30';
 
+  const dataOption = notCapturedOption(payload, 'data');
+  const responseOption = notCapturedOption(payload, 'response');
+
   const tabs = [
     {
       id: 'data',
@@ -42,6 +47,8 @@ export default function WebSocketDetailView({ entry }: WebSocketDetailViewProps)
             searchBar={dataToolbar.SearchBar}
             maxHeight={400}
           />
+        ) : dataOption ? (
+          <NotCapturedNote option={dataOption} />
         ) : (
           <Empty>No data recorded</Empty>
         ),
@@ -57,6 +64,8 @@ export default function WebSocketDetailView({ entry }: WebSocketDetailViewProps)
             searchBar={responseToolbar.SearchBar}
             maxHeight={400}
           />
+        ) : responseOption ? (
+          <NotCapturedNote option={responseOption} />
         ) : (
           <Empty>The handler returned nothing</Empty>
         ),

@@ -36,7 +36,11 @@ const countingMessage = (): { data: Record<string, unknown>; walks: () => number
   };
 };
 
-const trackerWith = (): {
+const trackerWith = (
+  options: Parameters<typeof resolveGraphQLConfig>[0] = {
+    subscriptions: { enabled: true, trackMessages: true, captureMessageData: true },
+  },
+): {
   tracker: ReturnType<typeof createSubscriptionTracker>;
   recorded: GraphQLPayload[];
 } => {
@@ -49,9 +53,7 @@ const trackerWith = (): {
     },
   } as unknown as CollectorService;
 
-  const config = resolveGraphQLConfig({
-    subscriptions: { enabled: true, trackMessages: true, captureMessageData: true },
-  });
+  const config = resolveGraphQLConfig(options);
 
   return { tracker: createSubscriptionTracker(collector, config), recorded };
 };
@@ -109,6 +111,71 @@ describe('a subscription message', () => {
     const data = recorded.find((payload) => payload.subscriptionEvent === 'data');
 
     expect(data?.responseData).toEqual({ rows: [1, 2, 3] });
+  });
+
+  it('says captureMessageData kept its data out when it is off, as it is by default', async () => {
+    const { tracker, recorded } = trackerWith({
+      captureVariables: false,
+      subscriptions: { enabled: true, trackMessages: true },
+    });
+    tracker.handleConnection('c1');
+    await tracker.handleStart({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'start',
+      query: 'subscription { ticks }',
+    });
+    await tracker.handleData({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'data',
+      data: { rows: [1] },
+    });
+
+    const start = recorded.find((payload) => payload.subscriptionEvent === 'start');
+    const data = recorded.find((payload) => payload.subscriptionEvent === 'data');
+
+    expect(start?.notCaptured).toEqual([
+      { field: 'variables', option: 'watchers.graphql.captureVariables' },
+    ]);
+    expect(data?.responseData).toBeUndefined();
+    expect(data?.notCaptured).toEqual([
+      { field: 'responseData', option: 'watchers.graphql.subscriptions.captureMessageData' },
+    ]);
+  });
+
+  it("bounds a subscription's variables by maxVariablesSize, as an operation's", async () => {
+    const { tracker, recorded } = trackerWith({ maxVariablesSize: 64 });
+    tracker.handleConnection('c1');
+    await tracker.handleStart({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'start',
+      query: 'subscription ($q: String) { ticks(q: $q) }',
+      variables: { q: 'x'.repeat(1000) },
+    });
+
+    const start = recorded.find((payload) => payload.subscriptionEvent === 'start');
+    expect(start?.variables).toEqual({ _truncated: true, _size: expect.any(Number) });
+  });
+
+  it('lists nothing on a message whose data was kept', async () => {
+    const { tracker, recorded } = trackerWith();
+    tracker.handleConnection('c1');
+    await tracker.handleStart({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'start',
+      query: 'subscription { ticks }',
+    });
+    await tracker.handleData({
+      connectionId: 'c1',
+      subscriptionId: 's1',
+      event: 'data',
+      data: { rows: [1] },
+    });
+
+    for (const payload of recorded) expect(payload).not.toHaveProperty('notCaptured');
   });
 
   it('leaves nothing behind once the subscription ends', async () => {

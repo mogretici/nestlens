@@ -549,7 +549,7 @@ describe('request replay refusals', () => {
 
   describe('masked values', () => {
     it('refuses the masked authorization the entry was recorded with', async () => {
-      const recordedAuthorization = Object.entries(original.payload.headers).find(
+      const recordedAuthorization = Object.entries(original.payload.headers ?? {}).find(
         ([name]) => name.toLowerCase() === 'authorization',
       );
       expect(recordedAuthorization?.[1]).toBe('***REDACTED***');
@@ -835,5 +835,65 @@ describe('request replay and the HTTP client watcher', () => {
     expect(urls.filter((url) => url.includes('/orders/outgoing'))).toEqual([
       `http://127.0.0.1:${port}/orders/outgoing`,
     ]);
+  });
+});
+
+describe('replaying a request recorded without its headers', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await build({ ...ENABLED, watchers: { request: { captureHeaders: false } } });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('sends it to the Host it was sent to, which is recorded whatever captureHeaders says', async () => {
+    const original = await recordOriginal(app, (agent) =>
+      agent.get('/orders/echo').set('Host', 'shop.example:8080'),
+    );
+    expect(original.payload.headers).toBeUndefined();
+    expect(original.payload.hostname).toBe('shop.example:8080');
+
+    const response = await replay(app, {
+      entryId: original.id,
+      method: 'GET',
+      path: '/orders/echo',
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body.data.response.body).headers.host).toBe('shop.example:8080');
+  });
+});
+
+describe('replaying a request whose recorded hostname was masked', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    // A term that names `hostname` and not `host`: the copy is masked, the
+    // header is not.
+    app = await build({ ...ENABLED, security: { dataMasking: { sensitiveParams: ['hostname'] } } });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('sends it to the Host header it was recorded with, not to localhost', async () => {
+    const original = await recordOriginal(app, (agent) =>
+      agent.get('/orders/echo').set('Host', 'shop.example:8080'),
+    );
+    expect(original.payload.hostname).toBe('***REDACTED***');
+    expect(original.payload.headers?.host).toBe('shop.example:8080');
+
+    const response = await replay(app, {
+      entryId: original.id,
+      method: 'GET',
+      path: '/orders/echo',
+    });
+
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body.data.response.body).headers.host).toBe('shop.example:8080');
   });
 });

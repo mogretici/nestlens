@@ -21,13 +21,53 @@ for how long.
 from the version you are on; they are cumulative, and the ones that need an
 edit are `0.17.0` (`storage.redis.maxEntries`), `0.8.0` (configuration keys,
 entry points) and `0.6.0` (the `path` option). `0.18.0` asks for nothing in the
-code, but for Node 22.13 or later, and `0.19.0` only changes how the MCP server
-is started.
+code, but for Node 22.13 or later, `0.19.0` only changes how the MCP server
+is started, and `0.21.2` asks for one only where `captureHeaders: false` was
+keeping the Host out.
 
 The quickest way to find out where you stand is to install and compile: every
 removed configuration key is a TypeScript error. At runtime a removed key is
 ignored, so a configuration written in JavaScript has to be checked against the
 sections below.
+
+## 0.21.1 → 0.21.2
+
+One edit, if you used `watchers.request.captureHeaders: false` to keep the
+Host out of storage: add `host` to `security.dataMasking.sensitiveHeaders`.
+Every request entry now records its Host as `hostname`, whatever
+`captureHeaders` says, and that term masks the header and `hostname` both.
+
+What is recorded changes in these places:
+
+1. **`watchers.request.captureHeaders: false` now keeps the headers out.** It
+   was ignored: every request's headers were recorded. A request recorded
+   with it off has no `headers`.
+2. **Every request records its Host as `hostname`**, with the port, so the
+   hostname filter and replay work without the headers.
+3. **An HTTP exception's `request.body` follows the request watcher**: kept
+   out with `watchers.request.captureBody: false` and bounded by
+   `maxBodySize`. It was recorded whole whatever those said.
+4. **A body or an answer of `false`, `0` or `''` is recorded** on a request,
+   where it used to be dropped. A handler's answer reaches it on either
+   platform; a body does only where the platform's parser accepts one:
+   Express's `express.json()` refuses a bare JSON `0` or `false` with a 400,
+   while Fastify's parser takes it.
+5. **`watchers.message.captureData: false` now keeps the data out of the
+   exception a failed handler records too**, under `origin.data`, which kept
+   it when the exception reached NestLens's filter first.
+6. **`watchers.graphql.captureResponse: true` now records the response on
+   Mercurius**, which ignored it. On either server, a failed operation's
+   `data: null` is recorded as `null`.
+7. **A GraphQL subscription's `variables` are bounded by `maxVariablesSize`**,
+   as an operation's are: larger ones are recorded as
+   `{ _truncated: true, _size }`.
+
+An entry now lists each field a capture option kept out under
+`payload.notCaptured`, with the option:
+`{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`. The
+dashboard says *Not captured — captureResponse is off for the GraphQL watcher*
+where it used to show an empty `{}`, and *Not recorded* for a field an entry
+lacks for another reason, entries from earlier versions included.
 
 ## 0.21.0 → 0.21.1
 

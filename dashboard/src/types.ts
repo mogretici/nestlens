@@ -103,13 +103,27 @@ export function traceOf(entry: Entry): TraceCorrelation | undefined {
   };
 }
 
+/**
+ * A payload field the watcher's configuration kept out, and the option that
+ * did, as written in `NestLensModule.forRoot`:
+ * `{ field: 'responseData', option: 'watchers.graphql.captureResponse' }`.
+ * Read with `notCapturedOption`, which trusts nothing storage handed back.
+ */
+export interface NotCaptured<F extends string = string> {
+  field: F;
+  option: string;
+}
+
 export interface RequestPayload {
   method: string;
   url: string;
   path: string;
   query: JsonObject;
   params: JsonObject;
-  headers: Record<string, string>;
+  /** Absent where `captureHeaders` is off. */
+  headers?: Record<string, string>;
+  /** The Host it was sent to, recorded whatever `captureHeaders` says; absent on older entries. */
+  hostname?: string;
   body?: JsonValue;
   ip?: string;
   userAgent?: string;
@@ -128,6 +142,9 @@ export interface RequestPayload {
   nPlusOne?: NPlusOneFinding[];
   /** The entry this request replays, when request replay sent it. */
   replayOf?: number;
+  notCaptured?: NotCaptured<
+    'headers' | 'body' | 'responseBody' | 'responseHeaders' | 'user' | 'session'
+  >[];
 }
 
 /** `GET replay/status`: whether a replay may be sent, and what a draft is checked for. */
@@ -197,6 +214,7 @@ export interface QueryPayload {
   stack?: string;
   /** The driver's message, when the query failed; absent when it succeeded. */
   error?: string;
+  notCaptured?: NotCaptured<'parameters'>[];
 }
 
 export interface ExceptionPayload {
@@ -225,6 +243,11 @@ export interface ExceptionPayload {
     transport?: string;
     data?: JsonValue;
   };
+  /**
+   * `request.body`, where the request watcher's `captureBody` is off;
+   * `origin.data`, where the message or WebSocket watcher's `captureData` is.
+   */
+  notCaptured?: NotCaptured<'request.body' | 'origin.data'>[];
 }
 
 export interface LogPayload {
@@ -298,6 +321,7 @@ export interface HttpClientPayload {
   responseBody?: JsonValue;
   duration: number;
   error?: string;
+  notCaptured?: NotCaptured<'requestBody' | 'responseBody'>[];
 }
 
 export interface RedisPayload {
@@ -319,6 +343,7 @@ export interface ModelPayload {
   data?: JsonValue;
   where?: JsonValue;
   error?: string;
+  notCaptured?: NotCaptured<'data'>[];
 }
 
 export interface NotificationPayload {
@@ -330,6 +355,7 @@ export interface NotificationPayload {
   status: 'sent' | 'failed';
   duration: number;
   error?: string;
+  notCaptured?: NotCaptured<'message'>[];
 }
 
 export interface ViewPayload {
@@ -342,6 +368,7 @@ export interface ViewPayload {
   locals?: JsonObject;
   cacheHit?: boolean;
   error?: string;
+  notCaptured?: NotCaptured<'locals'>[];
 }
 
 /** Which CQRS bus a command entry was recorded on. */
@@ -359,6 +386,8 @@ export interface CommandPayload {
   result?: JsonValue;
   error?: string;
   metadata?: JsonObject;
+  /** The metadata is read out of the payload, and is kept out with it. */
+  notCaptured?: NotCaptured<'payload' | 'result'>[];
 }
 
 export interface GatePayload {
@@ -370,6 +399,7 @@ export interface GatePayload {
   reason?: string;
   duration: number;
   context?: JsonObject;
+  notCaptured?: NotCaptured<'context'>[];
 }
 
 export interface BatchPayload {
@@ -431,6 +461,7 @@ export interface MessagePayload {
   context?: MessageTransportContext;
   /** The statements this handler ran as an N+1, when the query watcher found any. */
   nPlusOne?: NPlusOneFinding[];
+  notCaptured?: NotCaptured<'data' | 'response'>[];
 }
 
 export interface WebSocketPayload {
@@ -448,6 +479,7 @@ export interface WebSocketPayload {
   duration: number;
   /** The statements this handler ran as an N+1, when the query watcher found any. */
   nPlusOne?: NPlusOneFinding[];
+  notCaptured?: NotCaptured<'data' | 'response'>[];
 }
 
 /**
@@ -515,6 +547,7 @@ export interface GraphQLPayload {
   messageCount?: number;
   subscriptionDuration?: number;
   fieldTraces?: GraphQLFieldTrace[];
+  notCaptured?: NotCaptured<'variables' | 'headers' | 'responseData'>[];
 }
 
 // Base entry interface

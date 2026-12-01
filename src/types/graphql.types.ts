@@ -1,4 +1,4 @@
-import { BaseEntry, RequestUser } from './entry.types';
+import { BaseEntry, NotCaptured, RequestUser } from './entry.types';
 import { TraceCorrelation } from './trace.types';
 
 /**
@@ -183,6 +183,12 @@ export interface GraphQLPayload {
   // Field traces (opt-in, disabled by default)
   /** Field-level timing traces */
   fieldTraces?: GraphQLFieldTrace[];
+
+  /**
+   * What `captureVariables`, `captureHeaders`, `captureResponse` or, on a
+   * subscription's message, `subscriptions.captureMessageData` kept out.
+   */
+  notCaptured?: NotCaptured<'variables' | 'headers' | 'responseData'>[];
 }
 
 /**

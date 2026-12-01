@@ -4,6 +4,8 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { getReplayStatus, replayRequest } from '../api';
 import type { ReplayMethod, ReplayResult, ReplayStatus, RequestEntry } from '../types';
 import { SECONDARY_BUTTON } from './buttonStyles';
+import { NotCapturedText } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 
 const METHODS: readonly ReplayMethod[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
@@ -170,6 +172,8 @@ export default function RequestReplay({ entry }: { entry: RequestEntry }) {
   const [error, setError] = useState<string | null>(null);
 
   const omittedBody = isOmittedBody(entry.payload.body);
+  const bodyOption = notCapturedOption(entry.payload, 'body');
+  const headersOption = notCapturedOption(entry.payload, 'headers');
 
   const open = useCallback(async () => {
     setLoading(true);
@@ -316,6 +320,11 @@ export default function RequestReplay({ entry }: { entry: RequestEntry }) {
                 >
                   Headers
                 </label>
+                {headersOption && (
+                  <p className="text-xs mb-1">
+                    <NotCapturedText option={headersOption} />. Write the headers to send.
+                  </p>
+                )}
                 <textarea
                   id="replay-headers"
                   value={draft.headers}
@@ -333,6 +342,12 @@ export default function RequestReplay({ entry }: { entry: RequestEntry }) {
                 >
                   Body
                 </label>
+                {bodyOption && (
+                  <p className="text-xs mb-1">
+                    <NotCapturedText option={bodyOption} />. Write the body to send, or leave
+                    it empty.
+                  </p>
+                )}
                 {omittedBody && (
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-1">
                     The recorded body was too large to keep, so NestLens stored only its size.

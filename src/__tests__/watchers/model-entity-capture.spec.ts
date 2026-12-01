@@ -25,6 +25,7 @@ interface Recorded {
   action: string;
   entity: string;
   data?: unknown;
+  notCaptured?: unknown;
 }
 
 const build = (captureData: boolean) => {
@@ -42,6 +43,8 @@ const build = (captureData: boolean) => {
   const handlers = Object.getPrototypeOf(watcher) as {
     handleBeforeInsert: (event: unknown) => void;
     handleAfterInsert: (event: unknown) => void;
+    handleBeforeRemove: (event: unknown) => void;
+    handleAfterRemove: (event: unknown) => void;
   };
 
   return {
@@ -49,6 +52,10 @@ const build = (captureData: boolean) => {
     insert: (entity: unknown) => {
       handlers.handleBeforeInsert.call(watcher, { metadata: { name: 'Order' } });
       handlers.handleAfterInsert.call(watcher, { metadata: { name: 'Order' }, entity });
+    },
+    remove: (entity: unknown) => {
+      handlers.handleBeforeRemove.call(watcher, { metadata: { name: 'Order' } });
+      handlers.handleAfterRemove.call(watcher, { metadata: { name: 'Order' }, entity });
     },
   };
 };
@@ -94,6 +101,32 @@ describe('recording an entity that points back at itself', () => {
     insert(bidirectional());
 
     expect(recorded[0].data).toBeUndefined();
+  });
+
+  it('names captureData when it kept the entity out', () => {
+    const { insert, recorded } = build(false);
+
+    insert(bidirectional());
+
+    expect(recorded[0].notCaptured).toEqual([
+      { field: 'data', option: 'watchers.model.captureData' },
+    ]);
+  });
+
+  it('lists nothing as not captured when the entity is kept', () => {
+    const { insert, recorded } = build(true);
+
+    insert({ id: 1 });
+
+    expect(recorded[0]).not.toHaveProperty('notCaptured');
+  });
+
+  it('does not name it on a delete, which records no entity either way', () => {
+    const { remove, recorded } = build(false);
+
+    remove({ id: 1 });
+
+    expect(recorded[0]).not.toHaveProperty('notCaptured');
   });
 
   it('records the size of an entity too large to keep', () => {

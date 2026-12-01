@@ -8,6 +8,7 @@ import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { WrappedMethods, wrapMethodPreservingShape } from './wrap-method';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { serializePayload } from '../core/storage/serialize-payload';
 import { InternalLogger } from '../core/internal-logger';
 
@@ -328,6 +329,11 @@ export class ViewWatcher implements OnModuleInit, OnModuleDestroy, ReportsWatche
       locals: this.captureLocals(locals),
       cacheHit,
       error,
+      ...notCaptured({
+        field: 'locals',
+        option: 'watchers.view.captureData',
+        on: this.config.captureData === true,
+      }),
     };
 
     this.collector.collect('view', payload);

@@ -39,6 +39,14 @@ NestLensModule.forRoot({
 | `captureContext` | boolean | `true` | Capture authorization context |
 | `ignoreAbilities` | string[] | `[]` | Skip a check whose gate or action equals one of these, or whose `gate:action` does |
 
+### When an option is off
+
+`captureContext: false` leaves `context` out, and the entry lists it under
+`payload.notCaptured` as
+`{ field: 'context', option: 'watchers.gate.captureContext' }`. The dashboard
+shows a *Context* tab saying *Not captured — captureContext is off for the Gate
+watcher*.
+
 ## Payload Structure
 
 ```typescript
@@ -53,6 +61,7 @@ interface GateEntry {
     reason?: string;            // Denial reason
     duration: number;           // Check time (ms)
     context?: Record<string, unknown>; // Additional context
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

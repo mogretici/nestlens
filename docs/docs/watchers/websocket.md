@@ -87,6 +87,17 @@ NestLensModule.forRoot({
 | `maxPayloadSize` | number | `65536` | Bytes of data and of response kept, each; a larger value is recorded as its size. `0` keeps none |
 | `ignoreEvents` | string[] | `[]` | `@SubscribeMessage` event names not to record |
 
+### When an option is off
+
+`captureData: false` and `captureResponse: false` leave `data` and `response`
+out, and the entry lists each under `payload.notCaptured` with the option, such
+as `{ field: 'data', option: 'watchers.websocket.captureData' }`. A failed
+handler answered with its error and lists no response. The dashboard's *Data*
+and *Response* tabs say *Not captured — captureData is off for the WebSocket
+watcher*, where they would otherwise read as a handler that returned nothing.
+The [exception](./exception) a failed handler records leaves the data out too,
+and lists it there as `origin.data`.
+
 ## Payload Structure
 
 ```typescript
@@ -105,6 +116,7 @@ interface WebSocketEntry {
     status: 'completed' | 'failed';
     error?: string;
     duration: number;            // ms
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

@@ -8,6 +8,7 @@ import { NotificationEntry } from '../types';
 import { resolveWatcherConfig } from './watcher-config';
 import { ReportsWatcherStatus, WatcherStatus, hostWatcherStatus } from './watcher-status';
 import { capturePayload } from './capture-payload';
+import { notCaptured } from './not-captured';
 import { InternalLogger } from '../core/internal-logger';
 
 type NotificationMethod = (...args: unknown[]) => unknown;
@@ -247,6 +248,11 @@ export class NotificationWatcher implements OnModuleInit, OnModuleDestroy, Repor
       status,
       duration,
       error,
+      ...notCaptured({
+        field: 'message',
+        option: 'watchers.notification.captureMessage',
+        on: this.config.captureMessage === true,
+      }),
     };
 
     this.collector.collect('notification', payload);

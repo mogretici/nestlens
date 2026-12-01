@@ -7,6 +7,8 @@ import Tabs from './Tabs';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
 import StackTraceViewer from './StackTraceViewer';
+import { NotCapturedNote } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 
 interface ExceptionDetailViewProps {
   entry: ExceptionEntry;
@@ -20,18 +22,24 @@ export default function ExceptionDetailView({ entry }: ExceptionDetailViewProps)
   // What the failing handler was given: a request's body, or a message's data.
   const handedData = payload.request?.body ?? origin?.data;
 
-  const requestBodyTabs = handedData ? [
+  // The body or the message's data, when an option of the watcher that owns
+  // it kept it out.
+  const handedDataOption = notCapturedOption(payload, payload.request ? 'request.body' : 'origin.data');
+
+  const requestBodyTabs = handedData !== undefined || handedDataOption ? [
     {
       id: 'request-body',
       label: payload.request ? 'Request Body' : origin?.type === 'websocket' ? 'Event Data' : 'Message Data',
-      content: (
+      content: handedData !== undefined ? (
         <ControlledInlineJson
           data={handedData as JsonValue}
           toolbarState={requestBodyToolbar.state}
           searchBar={requestBodyToolbar.SearchBar}
           maxHeight={400}
         />
-      ),
+      ) : handedDataOption ? (
+        <NotCapturedNote option={handedDataOption} />
+      ) : null,
     },
   ] : [];
 

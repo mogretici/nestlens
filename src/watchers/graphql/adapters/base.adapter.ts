@@ -12,6 +12,7 @@ import { selectsIntrospection } from '../utils/query-parser';
 import { graphqlErrorStatus } from '../utils/error-status';
 import { assignKey } from '../../../core/safe-assign';
 import { createTermMatcher } from '../../../core/term-matcher';
+import { notCaptured } from '../../not-captured';
 
 /** What an error from either server carries, of which four parts are read. */
 export interface GraphQLErrorLike {
@@ -201,6 +202,31 @@ export abstract class BaseGraphQLAdapter {
     }
 
     return resolveClientIp(request as unknown as AddressableRequest, this.config?.trustProxy);
+  }
+
+  /**
+   * What this watcher's capture options keep out of an operation's entry. The
+   * response's data is listed whether or not there was any: the option is
+   * what decided.
+   */
+  protected notCapturedOfOperation(): Pick<GraphQLPayload, 'notCaptured'> {
+    return notCaptured(
+      {
+        field: 'variables',
+        option: 'watchers.graphql.captureVariables',
+        on: this.config.captureVariables,
+      },
+      {
+        field: 'headers',
+        option: 'watchers.graphql.captureHeaders',
+        on: this.config.captureHeaders,
+      },
+      {
+        field: 'responseData',
+        option: 'watchers.graphql.captureResponse',
+        on: this.config.captureResponse,
+      },
+    );
   }
 
   /**

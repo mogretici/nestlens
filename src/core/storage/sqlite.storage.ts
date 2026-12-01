@@ -885,7 +885,8 @@ export class SqliteStorage implements StorageInterface, OnModuleInit, OnModuleDe
     }
 
     // Requests & HTTP Client: hostnames filter
-    // For requests: search in headers.host or headers.Host
+    // For requests: payload.hostname, recorded whatever captureHeaders says,
+    // or headers.host / headers.Host on entries recorded before it
     // For http-client: search in payload.hostname
     if (filters.hostnames && filters.hostnames.length > 0) {
       const hostnameConditions = filters.hostnames

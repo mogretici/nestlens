@@ -6,6 +6,8 @@ import { parseDate } from '../utils/date';
 import DetailRow from './DetailRow';
 import ClickableBadge from './ClickableBadge';
 import SqlViewer from './SqlViewer';
+import { NotCapturedText } from './NotCaptured';
+import { notCapturedOption } from '../utils/recordedField';
 
 interface QueryDetailViewProps {
   entry: QueryEntry;
@@ -121,6 +123,7 @@ function ExplainPanel({
 
 export default function QueryDetailView({ entry }: QueryDetailViewProps) {
   const { payload, createdAt } = entry;
+  const parametersOption = notCapturedOption(payload, 'parameters');
 
   return (
     <div className="space-y-6">
@@ -179,6 +182,12 @@ export default function QueryDetailView({ entry }: QueryDetailViewProps) {
                 )
               }
             />
+            {parametersOption && (
+              <DetailRow
+                label="Parameters"
+                value={<NotCapturedText option={parametersOption} />}
+              />
+            )}
             {payload.literalsRemoved && (
               <DetailRow
                 label="Values"

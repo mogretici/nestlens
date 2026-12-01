@@ -192,6 +192,15 @@ without parameters keeps it, and says that Postgres 12 and later plan it
 generically while MySQL, MariaDB and SQLite refuse a statement with
 placeholders.
 
+### When parameters are not recorded
+
+Where `captureParameters` is off — by default outside `development`, `local`
+and `test` — every entry lists its parameters under `payload.notCaptured`:
+`{ field: 'parameters', option: 'watchers.query.captureParameters' }`. The
+dashboard adds a *Parameters* row saying *Not captured — captureParameters is
+off for the Query watcher*, beside the *Values removed* row of a statement
+whose literals were replaced.
+
 ## Payload Structure
 
 ```typescript
@@ -207,6 +216,7 @@ interface QueryEntry {
     connection?: string;        // TypeORM DataSource name; MongoDB database; Prisma has none
     stack?: string;             // Never set by the watcher; for a custom integration
     error?: string;             // When it failed: the message's first line (≤ 500 chars)
+    notCaptured?: { field: string; option: string }[]; // What a capture option kept out
   };
 }
 ```

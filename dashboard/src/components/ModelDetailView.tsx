@@ -8,6 +8,8 @@ import ClickableBadge from './ClickableBadge';
 import Tabs from './Tabs';
 import { ControlledInlineJson } from './JsonViewerWithToolbar';
 import { useJsonToolbar } from './useJsonToolbar';
+import { RecordedJson } from './NotCaptured';
+import { recordedField, recordedValue } from '../utils/recordedField';
 import CopyButton from './CopyButton';
 
 interface ModelDetailViewProps {
@@ -23,18 +25,13 @@ export default function ModelDetailView({ entry }: ModelDetailViewProps) {
   // Build tabs
   const tabs = [];
 
-  if (payload.data !== undefined) {
+  // A tab when the entity was recorded, or when captureData kept it out.
+  const data = recordedField(payload, 'data');
+  if (data.state !== 'not-recorded') {
     tabs.push({
       id: 'data',
       label: 'Data',
-      content: (
-        <ControlledInlineJson
-          data={payload.data as JsonValue}
-          toolbarState={dataToolbar.state}
-          searchBar={dataToolbar.SearchBar}
-          maxHeight={400}
-        />
-      ),
+      content: <RecordedJson field={data} toolbar={dataToolbar} />,
     });
   }
 
@@ -55,8 +52,8 @@ export default function ModelDetailView({ entry }: ModelDetailViewProps) {
 
   // Get toolbar for current tab
   const getCurrentToolbar = () => {
-    if (activeTab === 'data' && payload.data !== undefined) {
-      return <dataToolbar.Toolbar data={payload.data as JsonValue} />;
+    if (activeTab === 'data' && data.state === 'recorded') {
+      return <dataToolbar.Toolbar data={recordedValue(data)} />;
     }
     if (activeTab === 'where' && payload.where !== undefined) {
       return <whereToolbar.Toolbar data={payload.where as JsonValue} />;

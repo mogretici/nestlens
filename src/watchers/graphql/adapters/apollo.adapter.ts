@@ -381,16 +381,21 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
           ) as Record<string, unknown> | undefined)
         : undefined;
 
-      // Sanitize response
-      const responseData =
-        adapter.config.captureResponse && ctx.response.body?.singleResult?.data
-          ? sanitizeResponse(
-              ctx.response.body.singleResult.data,
-              adapter.config.sensitiveVariables,
-              adapter.config.maxResponseSize,
-              adapter.config.maskReplacement,
-            )
-          : undefined;
+      // Sanitize response. `data: null` is what a failed operation answers,
+      // and is recorded as what it is; a response without `data` has none.
+      const data = ctx.response.body?.singleResult?.data;
+      const responseData = !adapter.config.captureResponse
+        ? undefined
+        : data === null
+          ? null
+          : data
+            ? sanitizeResponse(
+                data,
+                adapter.config.sensitiveVariables,
+                adapter.config.maxResponseSize,
+                adapter.config.maskReplacement,
+              )
+            : undefined;
 
       // Get field traces
       const fieldTraces = fieldTracer?.isActive() ? fieldTracer.getTraces() : undefined;
@@ -437,6 +442,7 @@ export class ApolloAdapter extends BaseGraphQLAdapter {
         headers,
         user,
         fieldTraces,
+        ...adapter.notCapturedOfOperation(),
       };
 
       // Get custom tags if configured

@@ -783,6 +783,37 @@ describe('GateWatcher', () => {
       );
     });
 
+    it('names captureContext when it kept the context out', async () => {
+      // Arrange
+      mockConfig.watchers = { gate: { enabled: true, captureContext: false } };
+      const service = createGateService();
+      watcher = await createWatcher(mockConfig, service);
+      watcher.onModuleInit();
+
+      // Act
+      await service.check('Policy', 'action', { id: 1 }, { id: 2, email: 'test@example.com' });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect((payload as any).notCaptured).toEqual([
+        { field: 'context', option: 'watchers.gate.captureContext' },
+      ]);
+    });
+
+    it('lists nothing as not captured with the defaults', async () => {
+      // Arrange
+      const service = createGateService();
+      watcher = await createWatcher(mockConfig, service);
+      watcher.onModuleInit();
+
+      // Act
+      await service.check('Policy', 'action', { id: 1 }, { id: 2 });
+
+      // Assert
+      const [, payload] = mockCollector.collect.mock.calls[0] ?? [];
+      expect(payload).not.toHaveProperty('notCaptured');
+    });
+
     it('should return undefined context when no details available', async () => {
       // Arrange
       const service = createGateService();
