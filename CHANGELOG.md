@@ -1,3 +1,10 @@
+## [0.21.3](https://github.com/mogretici/nestlens/compare/v0.21.2...v0.21.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **dashboard:** update react-router to 7.18.7 ([9a2d3f1](https://github.com/mogretici/nestlens/commit/9a2d3f1f27812de896a50e354c6288fa7d74969a))
+
 ## [0.21.2](https://github.com/mogretici/nestlens/compare/v0.21.1...v0.21.2) (2026-12-01)
 
 
