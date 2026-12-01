@@ -1,3 +1,34 @@
+## [0.21.2](https://github.com/mogretici/nestlens/compare/v0.21.1...v0.21.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **command:** name no result as kept out of a published event ([19951da](https://github.com/mogretici/nestlens/commit/19951daa5aa5bb0aab168b529f71ef633e1b6b2b))
+* **dashboard:** copy a recorded 0, null, false or empty string ([b2618c3](https://github.com/mogretici/nestlens/commit/b2618c3b502bd52c609b9dfca3f153c6505d2c52))
+* **dashboard:** name the option that kept an exception's message data out ([8633469](https://github.com/mogretici/nestlens/commit/8633469130004d41b734b6b9be40769f8a856dcf))
+* **dashboard:** name the option that kept an exception's request body out ([843687a](https://github.com/mogretici/nestlens/commit/843687a3a37ae0fbd9d269370b1cc81cb34330ca))
+* **dashboard:** read a request's hostname from the entry, not only its headers ([87c3311](https://github.com/mogretici/nestlens/commit/87c33117b11a12744f7215029bba683f1ec5e3dd))
+* **dashboard:** say which option kept a field out instead of showing {} ([3d435c7](https://github.com/mogretici/nestlens/commit/3d435c75010408701f445266ad214670274cf4ff))
+* **dashboard:** show a request body of false, 0 or '' on the request and exception pages ([daa1c9c](https://github.com/mogretici/nestlens/commit/daa1c9ca247b8ae074fdefe989b120f14a691809))
+* **dashboard:** show a request's Host header when its recorded hostname is masked ([ad39247](https://github.com/mogretici/nestlens/commit/ad392472d374d68a52ed5999b8bf8e8edeb11490))
+* **exception:** keep a message's data out when its watcher's captureData is off ([6428b62](https://github.com/mogretici/nestlens/commit/6428b62286ed2f455c625ff6e9c84f0cc31c5160))
+* **exception:** keep a request's body out and bounded as the request watcher does ([27c003c](https://github.com/mogretici/nestlens/commit/27c003cc1c229f18342e42980fb548baacc5d733))
+* **graphql:** bound a subscription's variables by maxVariablesSize ([f697c23](https://github.com/mogretici/nestlens/commit/f697c23fa351ac8d725db256945ff6d547fea3dd))
+* **graphql:** record a failed operation's null data as null ([b94f294](https://github.com/mogretici/nestlens/commit/b94f2945951d9a613b472b5f6c426c2fbffe9675))
+* **graphql:** record the response on Mercurius when captureResponse is on ([e5cfb09](https://github.com/mogretici/nestlens/commit/e5cfb097d9ed024f1aaf0d67ed4ca1e57cc17560))
+* **replay:** send a replay to the first recorded host that is one ([b53f55c](https://github.com/mogretici/nestlens/commit/b53f55cd969ef9350cf0d4b9e8e28f3551da1db9))
+* **request:** give each entry its own list of what was not captured ([1951ed5](https://github.com/mogretici/nestlens/commit/1951ed5615d1bcf4c3832bc93cda38076eb3a19f))
+* **request:** keep the headers out when captureHeaders is off ([ead374a](https://github.com/mogretici/nestlens/commit/ead374a5d226e4a2f08ccc38f0853f484a2f5b1b))
+* **request:** mask the recorded hostname wherever the Host header is masked ([cbe98d8](https://github.com/mogretici/nestlens/commit/cbe98d8debc3163d6e70b32c539fabeed7fc8b61))
+* **request:** record a body or an answer of false, 0 or '' as what was sent ([07a2228](https://github.com/mogretici/nestlens/commit/07a2228a70b89532313f338a38e7108558d4f7ed))
+* **request:** record the Host as hostname, so captureHeaders: false keeps it findable ([1316102](https://github.com/mogretici/nestlens/commit/13161025681c52baf614239ace90f6da988b651a))
+* **watchers:** name on the entry the option that kept a field out ([ec8fb72](https://github.com/mogretici/nestlens/commit/ec8fb72f557f4788862a78b46aec6ece4ef812cb))
+
+
+### Performance Improvements
+
+* **query:** decide once whether parameters are kept out, and copy it per entry ([5608edf](https://github.com/mogretici/nestlens/commit/5608edf1b103488350d89c13d724d02c060ce80f))
+
 ## [0.21.1](https://github.com/mogretici/nestlens/compare/v0.21.0...v0.21.1) (2026-11-30)
 
 
