@@ -10,9 +10,14 @@ NestLens is a Laravel Telescope-inspired debugging and monitoring tool for NestJ
 
 ### npm
 Every `package.json` with a lockfile pins **npm 11.21.3** (`packageManager`
-and `devEngines`, exact). npm 10.9 and later refuse every command — `npm ci`,
-`npm run`, `npm test`, the husky hooks — with `EBADDEVENGINES` under any other
-version — which includes the npm Node 22 ships. Install it with
+and `devEngines`, exact). npm 10.9 and later warn about any other version on
+every command — `npm ci`, `npm run`, `npm test`, the husky hooks — and that
+includes the npm Node 22 ships; a lockfile written by another npm does not
+agree with the pinned one. `devEngines` says `onFail: "warn"` rather than
+`"error"` because Dependabot runs its own npm and reads no
+`devEngines.packageManager` (dependabot/dependabot-core#13722): with `error`
+every security update for the root and the dashboard failed with
+`EBADDEVENGINES`. Install it with
 `npm install --global npm@11.21.3`, or without touching the global npm:
 ```bash
 npm install --global --prefix /tmp/npm-11.21.3 npm@11.21.3

@@ -22,7 +22,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-hot-toast": "^2.6.0",
-    "react-router-dom": "^7.1.0",
+    "react-router-dom": "^7.18.7",
     "sql-formatter": "^15.8.2"
   },
   "devDependencies": {
@@ -52,7 +52,7 @@
     "packageManager": {
       "name": "npm",
       "version": "11.21.3",
-      "onFail": "error"
+      "onFail": "warn"
     }
   },
   "allowScripts": {

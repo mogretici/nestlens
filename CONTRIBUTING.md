@@ -21,7 +21,10 @@ taking part, you agree to uphold it.
    any other npm do not agree with it — an npm 11 lock has failed `npm ci` on
    npm 10, npm 10.9 has crashed resolving the dashboard, and npm 11.6.2 and
    11.21.3 write the example's lockfile differently — so npm 10.9 and later
-   refuse to run here at all unless they are that version (`EBADDEVENGINES`).
+   warn on every command here unless they are that version. Take the warning
+   as an error: a lockfile another npm writes is one CI will not accept. (It is
+   a warning rather than a refusal so that Dependabot, which runs its own npm,
+   can still open security updates.)
    Node itself has to be 22.13 or later, which is what `engines` asks for; the
    test suite (Vitest, on Vite 8) needs 22.12. Any supported Node will do, but
    run the suite under the one you installed with: better-sqlite3's native

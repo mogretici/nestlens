@@ -124,8 +124,16 @@ describe('the pinned npm', () => {
       );
     });
 
+    /**
+     * `warn`, not `error`: Dependabot runs its own npm (12.2.0 when this was
+     * written) whatever the manifest pins, reads no `devEngines.packageManager`
+     * (dependabot/dependabot-core#13722), and calls npm without `--force` on
+     * the way to a security update. With `error` every update for the root and
+     * the dashboard failed with EBADDEVENGINES. The pin itself is held by CI's
+     * setup-node action and by the override below, which `npm run` puts first.
+     */
     it.each(lockedDirectories())(
-      '%s pins the same npm, and devEngines refuses every other version',
+      '%s pins the same npm, and devEngines warns about every other version',
       (directory) => {
         const { packageManager, devEngines } = manifest(directory);
 
@@ -133,7 +141,7 @@ describe('the pinned npm', () => {
         expect(devEngines?.packageManager).toEqual({
           name: 'npm',
           version: pinnedVersion(),
-          onFail: 'error',
+          onFail: 'warn',
         });
       },
     );

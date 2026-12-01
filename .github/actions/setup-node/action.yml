@@ -23,9 +23,8 @@ description: >-
 # spec checks the lockfile installed it.
 #
 # Caching is not left to actions/setup-node. It finds the cache directory with
-# `npm config get cache`, run with the npm Node ships, and npm 10.9 enforces
-# `devEngines` on every command — so on Node 22 the setup step itself fails with
-# EBADDEVENGINES before there is a chance to install the right npm
+# `npm config get cache`, run with the npm Node ships, before the pinned npm is
+# installed — under the `devEngines` check that npm 10.9 runs on every command
 # (actions/setup-node#1553). The cache is restored here instead, once the
 # pinned npm is the one answering, under a key per job: jobs install different
 # trees, and the first to save a shared key would decide the others' cache.

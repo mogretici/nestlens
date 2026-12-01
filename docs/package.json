@@ -74,7 +74,7 @@
     "packageManager": {
       "name": "npm",
       "version": "11.21.3",
-      "onFail": "error"
+      "onFail": "warn"
     }
   },
   "allowScripts": {
