@@ -14,12 +14,12 @@
  *   node scripts/smoke-published-package.mjs 0.9.0           # a specific published version
  *   node scripts/smoke-published-package.mjs --tarball x.tgz # before publishing
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { waitForInstallable } from './registry-wait.mjs';
+import { retryWhileNotTarget, waitForInstallable } from './registry-wait.mjs';
 
 const PORT = 3987;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -90,22 +90,37 @@ try {
   if (!tarball) await waitForRegistry(version);
 
   writeFileSync(join(workspace, 'package.json'), JSON.stringify({ name: 'smoke', private: true }));
-  run(
-    'npm',
-    [
-      'install',
-      '--no-audit',
-      '--no-fund',
-      '--loglevel=error',
-      tarball ?? `nestlens@${version}`,
-      '@nestjs/common',
-      '@nestjs/core',
-      '@nestjs/platform-express',
-      'reflect-metadata',
-      'rxjs',
-    ],
-    { cwd: workspace, stdio: 'inherit', env: { ...process.env, npm_config_prefer_online: 'true' } },
+  const install = await retryWhileNotTarget(
+    async () => {
+      const result = spawnSync(
+        'npm',
+        [
+          'install',
+          '--no-audit',
+          '--no-fund',
+          '--loglevel=error',
+          tarball ?? `nestlens@${version}`,
+          '@nestjs/common',
+          '@nestjs/core',
+          '@nestjs/platform-express',
+          'reflect-metadata',
+          'rxjs',
+        ],
+        {
+          cwd: workspace,
+          encoding: 'utf8',
+          stdio: ['ignore', 'inherit', 'pipe'],
+          env: { ...process.env, npm_config_prefer_online: 'true' },
+        },
+      );
+      process.stderr.write(result.stderr ?? '');
+      return result;
+    },
+    { retries: tarball ? 0 : 6, intervalMs: 30_000, label: `nestlens@${version}` },
   );
+  if (install.status !== 0) {
+    throw new Error(`npm install exited with ${install.status ?? install.signal}`);
+  }
 
   writeFileSync(join(workspace, 'main.js'), APP);
 
