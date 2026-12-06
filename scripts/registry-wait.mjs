@@ -72,3 +72,35 @@ export async function waitForInstallable(
     `${missing.map(([name, version]) => `${name}@${version}`).join(', ')} never became installable`,
   );
 }
+
+const NOT_TARGET = /\bETARGET\b|\bnotarget\b/;
+
+/**
+ * Runs `attempt` again while what it printed says npm found no such version,
+ * up to `retries` more times, and returns the last result whatever it was.
+ *
+ * The wait above reads the document install reads, and still an install right
+ * after it can get ETARGET from another copy of that document: 0.21.4's
+ * library smoke jobs saw the version installable on the sixteenth round and
+ * failed on the next command, on both runners. A version npm says does not
+ * exist is worth asking about again rather than failing a release that did
+ * publish. Any other failure is returned at once.
+ */
+export async function retryWhileNotTarget(
+  attempt,
+  {
+    retries,
+    intervalMs,
+    label,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log = console.log,
+  },
+) {
+  let result = await attempt();
+  for (let retry = 1; retry <= retries && NOT_TARGET.test(result?.stderr ?? ''); retry += 1) {
+    log(`  … npm could not see ${label} yet, asking again (${retry}/${retries})`);
+    await sleep(intervalMs);
+    result = await attempt();
+  }
+  return result;
+}

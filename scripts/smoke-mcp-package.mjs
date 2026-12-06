@@ -24,8 +24,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { setTimeout as delay } from 'node:timers/promises';
-import { waitForInstallable } from './registry-wait.mjs';
+import { retryWhileNotTarget, waitForInstallable } from './registry-wait.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name) => {
@@ -185,12 +184,11 @@ try {
   // The wait reads the same document npx does, but two CDN edges can still
   // disagree for a moment; a version npm says does not exist is worth asking
   // about again rather than failing a release that did publish.
-  let result = await handshake(command, args, workspace);
-  for (let retry = 1; !tarball && retry <= 3 && /ETARGET/.test(result.stderr); retry += 1) {
-    console.log(`  … npx could not see nestlens-mcp@${version} yet, asking again (${retry}/3)`);
-    await delay(30_000);
-    result = await handshake(command, args, workspace);
-  }
+  const result = await retryWhileNotTarget(() => handshake(command, args, workspace), {
+    retries: tarball ? 0 : 6,
+    intervalMs: 30_000,
+    label: `nestlens-mcp@${version}`,
+  });
   if (result.error) {
     check('answers initialize and tools/list', false, `${result.error}\n${result.stderr}`);
   } else {

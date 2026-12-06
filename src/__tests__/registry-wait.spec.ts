@@ -15,6 +15,7 @@ import { join, resolve } from 'path';
 import {
   INSTALL_ACCEPT,
   installable,
+  retryWhileNotTarget,
   waitForInstallable,
   type FetchLike,
 } from '../../scripts/registry-wait.mjs';
@@ -179,5 +180,76 @@ describe('registry-wait', () => {
     const source = readFileSync(join(ROOT, 'scripts', 'smoke-mcp-package.mjs'), 'utf8');
 
     expect(source).toMatch(/\['nestlens-mcp', target\],\s*\['nestlens', target\]/);
+  });
+
+  /**
+   * The wait read an installable document and the install that followed still
+   * got ETARGET: on 0.21.4 the library's smoke jobs saw nestlens@0.21.4
+   * installable on the sixteenth round and failed on the next command, on both
+   * runners, from another copy of the same document. The install is asked
+   * again rather than the release reported broken.
+   */
+  it('asks again while npm says the version does not exist, then returns the answer', async () => {
+    // Arrange
+    const answers = [
+      { stderr: 'npm error code ETARGET\nnpm error notarget No matching version found' },
+      { stderr: 'npm error notarget No matching version found for nestlens@0.21.4.' },
+      { stderr: '' },
+    ];
+    let calls = 0;
+    let slept = 0;
+
+    // Act
+    const result = await retryWhileNotTarget(async () => answers[calls++], {
+      retries: 6,
+      intervalMs: 1,
+      label: 'nestlens@0.21.4',
+      sleep: async () => {
+        slept += 1;
+      },
+      log: () => undefined,
+    });
+
+    // Assert
+    expect(result).toEqual({ stderr: '' });
+    expect(calls).toBe(3);
+    expect(slept).toBe(2);
+  });
+
+  it('returns any other failure at once, and the last ETARGET once its retries run out', async () => {
+    // Arrange
+    let calls = 0;
+    const other = { stderr: 'npm error code E404' };
+    const notTarget = { stderr: 'npm error code ETARGET' };
+
+    // Act
+    const failed = await retryWhileNotTarget(async () => (calls++, other), {
+      retries: 6,
+      intervalMs: 1,
+      label: 'x',
+      sleep: async () => undefined,
+      log: () => undefined,
+    });
+    const callsForOther = calls;
+    calls = 0;
+    const exhausted = await retryWhileNotTarget(async () => (calls++, notTarget), {
+      retries: 2,
+      intervalMs: 1,
+      label: 'x',
+      sleep: async () => undefined,
+      log: () => undefined,
+    });
+
+    // Assert
+    expect(failed).toBe(other);
+    expect(callsForOther).toBe(1);
+    expect(exhausted).toBe(notTarget);
+    expect(calls).toBe(3);
+  });
+
+  it('both smoke tests ask the install again on ETARGET', () => {
+    for (const script of ['smoke-published-package.mjs', 'smoke-mcp-package.mjs']) {
+      expect(readFileSync(join(ROOT, 'scripts', script), 'utf8')).toContain('retryWhileNotTarget(');
+    }
   });
 });

@@ -22,3 +22,14 @@ export function waitForInstallable(
     log?: (line: string) => void;
   },
 ): Promise<void>;
+
+export function retryWhileNotTarget<T extends { stderr?: string }>(
+  attempt: () => Promise<T>,
+  options: {
+    retries: number;
+    intervalMs: number;
+    label: string;
+    sleep?: (ms: number) => Promise<void>;
+    log?: (line: string) => void;
+  },
+): Promise<T>;
