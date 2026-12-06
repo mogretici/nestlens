@@ -73,3 +73,32 @@ describe('workflow triggers', () => {
     expect(workflow.source).not.toMatch(/^(on:\s*|\s+)pull_request_target\b/m);
   });
 });
+
+/**
+ * The auto-merge job waits for named workflows to exist before it reads "every
+ * check passed": it once started before CI had created its runs, saw Vercel's
+ * one check complete and merged #173 with the unit suite not yet begun. A name
+ * there that no workflow carries, or one whose pull_request trigger is limited
+ * by paths, would leave a security update waiting forever.
+ */
+describe('Dependabot auto-merge', () => {
+  const autoMerge = workflows().find(
+    ({ file }) => file === 'dependabot-auto-merge.yml',
+  ) as Workflow;
+  const required = /^ {10}required="([^"]+)"$/m.exec(autoMerge.source)?.[1]?.split(' ') ?? [];
+
+  it('waits for named workflows', () => {
+    expect(required.length).toBeGreaterThan(0);
+  });
+
+  it.each(required)('%s runs on every pull request', (name) => {
+    const workflow = workflows().find(({ source }) =>
+      new RegExp(`^name: ${name}$`, 'm').test(source),
+    );
+
+    expect(workflow, `no workflow is named ${name}`).toBeDefined();
+    const trigger = /^ {2}pull_request:\n((?: {4}.*\n)*)/m.exec((workflow as Workflow).source);
+    expect(trigger, `${name} does not run on pull_request`).not.toBeNull();
+    expect(trigger?.[1] ?? '').not.toMatch(/^ {4}paths(-ignore)?:/m);
+  });
+});

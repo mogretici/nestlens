@@ -61,26 +61,46 @@ jobs:
           # Polled rather than `gh pr checks --watch`, which waits on every check
           # including this job — so it waited for itself and timed out forty-five
           # minutes later. This one skips its own name.
-          for attempt in $(seq 1 60); do
-            runs=$(gh api "repos/${{ github.repository }}/commits/$HEAD_SHA/check-runs" \
-              --jq '[.check_runs[] | select(.name != "Enable auto-merge")]')
+          #
+          # "Every check that exists has passed" is not enough on its own: this
+          # job can start before CI has created its runs. On #173 it found one
+          # check, Vercel's, complete, and merged while the unit suite and the
+          # NestJS matrix had not begun. So the workflows that run on every pull
+          # request must exist for this commit first, and every workflow run
+          # this commit started — E2E too, when its paths match — must finish.
+          # Only `pull_request` runs count: Dependabot's own update jobs can land
+          # on the same commit. Checks are read for what Actions does not run,
+          # such as Vercel's; a workflow's jobs are in its run's conclusion.
+          required="CI CodeQL"
 
-            total=$(echo "$runs" | jq 'length')
-            done_count=$(echo "$runs" | jq '[.[] | select(.status == "completed")] | length')
-            failed=$(echo "$runs" | jq -r '[.[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name] | join(", ")')
+          for attempt in $(seq 1 60); do
+            workflows=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event == "pull_request" and .name != "Dependabot auto-merge") | {name, status, conclusion}]')
+            checks=$(gh api "repos/${{ github.repository }}/commits/$HEAD_SHA/check-runs?per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug != "github-actions") | {name, status, conclusion}]')
+
+            missing=""
+            for name in $required; do
+              echo "$workflows" | jq -e --arg name "$name" 'any(.[]; .name == $name)' >/dev/null \
+                || missing="$missing $name"
+            done
+
+            all=$(jq -s 'add' <(echo "$workflows") <(echo "$checks"))
+            pending=$(echo "$all" | jq '[.[] | select(.status != "completed")] | length')
+            failed=$(echo "$all" | jq -r '[.[] | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name] | unique | join(", ")')
 
             if [ -n "$failed" ]; then
               echo "Not merging — failed: $failed"
               exit 1
             fi
 
-            if [ "$total" -gt 0 ] && [ "$total" = "$done_count" ]; then
-              echo "All $total checks passed."
+            if [ -z "$missing" ] && [ "$pending" = 0 ]; then
+              echo "All $(echo "$workflows" | jq length) workflow runs and $(echo "$checks" | jq length) checks passed."
               gh pr merge --merge "$PR_URL"
               exit 0
             fi
 
-            echo "$done_count/$total complete, waiting ($attempt/60)"
+            echo "Waiting ($attempt/60): $pending pending${missing:+, not started:$missing}"
             sleep 30
           done
 
