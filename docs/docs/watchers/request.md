@@ -279,8 +279,12 @@ security: {
 
 `user-agent` masks the header and `userAgent`; `x-forwarded-for` masks the
 header and `ip` on every request, including one whose address came from the
-socket. No other header is read for the address, so a term for `x-real-ip` or
-`Forwarded` hides that header and leaves `ip`.
+socket. Any term covering the name `x-forwarded-for` does the same —
+`forwarded` and `for` both do, by the
+[usual rule](../security/data-masking.md#how-a-field-name-is-matched). No
+other header is read for the address, so a term for `x-real-ip` hides that
+header and leaves `ip`. A masked `ip` matches no `ips` filter, and the IP
+column shows the mask.
 
 A body and query term reaches them as well — by the header's name, as it
 reaches the header, or by the field's own: `sensitiveParams: ['userAgent']` or

@@ -37,9 +37,11 @@ Nothing to edit. More is masked if you set header terms:
 1. **A `user-agent` header term masks `userAgent`** on request and GraphQL
    entries, as `host` has masked `hostname` since 0.21.2. It masked only the
    header, and the same value was stored in the clear beside it.
-2. **An `x-forwarded-for` header term masks `ip`** on request and GraphQL
-   entries, on every one, whether the address came from that header or from
-   the socket. It is the only header the address is read from.
+2. **A header term covering the name `x-forwarded-for` masks `ip`** on
+   request and GraphQL entries — `x-forwarded-for` itself, and a broader one
+   such as `forwarded` — on every entry, whether the address came from that
+   header or from the socket. It is the only header the address is read from.
+   A masked `ip` matches no `ips` filter, and the IP column shows the mask.
 
 Both apply to a `security.dataMasking.sensitiveHeaders` term, to a
 `sensitiveParams` term covering the header's name, and on GraphQL entries to

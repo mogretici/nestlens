@@ -511,8 +511,8 @@ as well as by its own rule:
 | `ip` | Request, GraphQL | `x-forwarded-for` |
 
 `ip` follows `x-forwarded-for` whether or not a request's address came from it
-(the header is read only behind a trusted proxy), and no other header: a term
-for `x-real-ip` hides that header and leaves `ip`. A header term is the
+(the header is read only behind a trusted proxy): any term covering that name,
+`forwarded` or `for` included, masks it, and a term for `x-real-ip` leaves it. A header term is the
 precise way to hide these, as it reaches header names and these fields only;
 see [Client address and user agent](../watchers/request.md#client-address-and-user-agent).
 A WebSocket's `ip` and a message's `remoteAddress` come from the socket and

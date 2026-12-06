@@ -131,8 +131,9 @@ const HOST = 'owned from host header';
  *
  * Tied to that header whether or not this request's address came from it: the
  * masker sees a configuration, not where one value came from, and a reader
- * who hides the header means the address it carries. No other header is ever
- * read for it, so hiding `X-Real-IP` or `Forwarded` leaves it.
+ * who hides the header means the address it carries. Any term covering the
+ * name `x-forwarded-for` masks it — `forwarded` and `for` do. No other header
+ * is ever read for it, so a term for `x-real-ip` leaves it.
  */
 const CLIENT_IP = 'content from x-forwarded-for header';
 
