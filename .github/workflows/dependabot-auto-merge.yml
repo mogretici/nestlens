@@ -19,7 +19,15 @@ name: Dependabot auto-merge
 # release commit itself — protecting the branch blocked the release instead of
 # the bot. On a personal repository there is no way to grant Actions a bypass,
 # so the gate lives where only pull requests pass through.
-on: pull_request_target
+#
+# `pull_request`, not `pull_request_target`: since 2 December 2026 GitHub blocks
+# `pull_request_target` on public repositories unless an Actions policy allows
+# it, and every run of this workflow ended in a startup failure. GitHub's own
+# Dependabot example runs on `pull_request`, where a pull request Dependabot
+# opened gets the write token the `permissions` below ask for, and one from a
+# fork does not.
+on:
+  pull_request:
 
 permissions:
   contents: write
@@ -30,7 +38,7 @@ jobs:
     name: Enable auto-merge
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
 
     steps:
       # Says what kind of update this is, so the log explains any future
