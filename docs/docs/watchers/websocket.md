@@ -26,6 +26,10 @@ One `websocket` entry per message a handler took:
   handler.
 - **The client**: for Socket.IO, the namespace, the socket id and the address
   from the handshake; for `ws`, which keeps neither, only that it was `ws`.
+  The address is the socket's, read from no header, so no header term reaches
+  it: a body and query term covering `ip` does, along with every other field
+  it covers (`['ip']` also masks `zip` and `ship`; see
+  [How a Field Name Is Matched](../security/data-masking.md#how-a-field-name-is-matched)).
 - **The data** the client sent and **what the handler returned** — the
   acknowledgement, or the `{ event, data }` it sends back. Both are masked like
   a request body and bounded by `maxPayloadSize`.
@@ -110,7 +114,7 @@ interface WebSocketEntry {
     adapter?: string;            // 'socket.io' | 'ws'
     namespace?: string;          // Socket.IO
     clientId?: string;           // Socket.IO
-    ip?: string;                 // Socket.IO
+    ip?: string;                 // Socket.IO: the handshake's socket address
     data?: unknown;
     response?: unknown;
     status: 'completed' | 'failed';

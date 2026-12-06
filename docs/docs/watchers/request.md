@@ -54,7 +54,7 @@ NestLensModule.forRoot({
 | `enabled` | boolean | `true` | Enable/disable request tracking |
 | `ignorePaths` | string[] | `[]` | Paths to exclude from tracking: a request is left out when its path starts with one. A plain prefix, so `'/auth/'` covers `/auth/login` and `'/auth/*'` matches nothing |
 | `maxBodySize` | number | `64 * 1024` | Maximum body size to capture (bytes) |
-| `captureHeaders` | boolean | `true` | Capture request headers. The Host is recorded as `hostname` either way: to hide it, add `host` to `security.dataMasking.sensitiveHeaders` |
+| `captureHeaders` | boolean | `true` | Capture request headers. The Host (`hostname`), the client's address (`ip`) and its User-Agent (`userAgent`) are recorded either way, each hidden by a `security.dataMasking.sensitiveHeaders` term for its header — `host`, `x-forwarded-for`, `user-agent`: see [Client address and user agent](#client-address-and-user-agent) |
 | `captureBody` | boolean | `true` | Capture request body |
 | `captureResponse` | boolean | `true` | Capture response body |
 | `captureUser` | boolean | `true` | Capture authenticated user info |
@@ -98,7 +98,9 @@ The Host a request was sent to is recorded as `hostname` whatever
 is masked wherever the `host` header is: a `security.dataMasking`
 `sensitiveHeaders` or `sensitiveParams` term covering `host` hides both. A
 masked hostname matches no hostname filter, and a replay of it goes to
-`localhost`, as one whose Host header was masked always did. An
+`localhost`, as one whose Host header was masked always did. The client's
+address and user agent are recorded whatever `captureHeaders` says too; see
+[Client address and user agent](#client-address-and-user-agent). An
 exception the request threw keeps its body out by the same `captureBody`.
 
 ## Payload Structure
@@ -115,8 +117,8 @@ interface RequestEntry {
     headers?: Record<string, string>; // Absent with captureHeaders: false
     hostname?: string;            // The Host header, port included, recorded whatever captureHeaders says
     body?: unknown;               // Request body
-    ip?: string;                  // Client IP
-    userAgent?: string;           // User agent
+    ip?: string;                  // Client IP, recorded whatever captureHeaders says
+    userAgent?: string;           // The User-Agent header, recorded whatever captureHeaders says
     statusCode: number;           // The status the response went out with (see below)
     failed?: true;                // The handler threw anything but an HttpException below 500
     responseBody?: unknown;       // Response body
@@ -253,6 +255,39 @@ A request's headers and its response's are masked by
 headers are, and by the body and query terms. A masked value is recorded as
 `***REDACTED***`, or your `maskReplacement`. See
 [Data Masking](../security/data-masking.md#masked-header-patterns).
+
+### Client address and user agent
+
+Every request records the client's address as `ip` and its `User-Agent`
+header as `userAgent`, whether or not `captureHeaders` is on. The address is
+read by the rule the [IP whitelist](../security/ip-whitelisting.md) uses: the
+first entry of `X-Forwarded-For` when `trustProxy` is set (or Express's or
+Fastify's own trust-proxy setting, which read the same header), the socket's
+address otherwise.
+
+Each is masked wherever the header it is read from is. The precise way to hide
+them is a header term, which is matched against header names and these two
+fields, never against a body:
+
+```typescript
+security: {
+  dataMasking: {
+    sensitiveHeaders: ['user-agent', 'x-forwarded-for'],
+  },
+}
+```
+
+`user-agent` masks the header and `userAgent`; `x-forwarded-for` masks the
+header and `ip` on every request, including one whose address came from the
+socket. No other header is read for the address, so a term for `x-real-ip` or
+`Forwarded` hides that header and leaves `ip`.
+
+A body and query term reaches them as well — by the header's name, as it
+reaches the header, or by the field's own: `sensitiveParams: ['userAgent']` or
+`['ip']`. That term is matched against every field of every entry, though, and
+[a term under four letters](../security/data-masking.md#how-a-field-name-is-matched)
+also masks names that start or end with it: `['ip']` masks `zip`, `ipAddress`,
+`ship` and `membership` in a body as well, and the `x-real-ip` header.
 
 ## Request Correlation
 
