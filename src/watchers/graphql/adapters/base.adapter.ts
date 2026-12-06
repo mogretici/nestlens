@@ -13,6 +13,7 @@ import { graphqlErrorStatus } from '../utils/error-status';
 import { assignKey } from '../../../core/safe-assign';
 import { createTermMatcher } from '../../../core/term-matcher';
 import { notCaptured } from '../../not-captured';
+import { createHeaderCopyMasker } from '../utils/header-copies';
 
 /** What an error from either server carries, of which four parts are read. */
 export interface GraphQLErrorLike {
@@ -32,6 +33,7 @@ export type OnOperationCollected = (payload: GraphQLPayload, requestId: string) 
 export abstract class BaseGraphQLAdapter {
   protected config!: ResolvedGraphQLConfig;
   private headerMatcher?: (name: string) => boolean;
+  private headerCopyMasker?: <P extends GraphQLPayload>(payload: P) => P;
   protected collector!: CollectorService;
   protected onCollect?: OnOperationCollected;
 
@@ -55,6 +57,7 @@ export abstract class BaseGraphQLAdapter {
   ): void {
     this.config = config;
     this.headerMatcher = undefined;
+    this.headerCopyMasker = undefined;
     this.collector = collector;
     this.onCollect = onCollect;
   }
@@ -93,7 +96,8 @@ export abstract class BaseGraphQLAdapter {
   /**
    * Collect a GraphQL entry
    */
-  protected async collectEntry(payload: GraphQLPayload, requestId: string): Promise<void> {
+  protected async collectEntry(recorded: GraphQLPayload, requestId: string): Promise<void> {
+    const payload = this.maskHeaderCopies(recorded);
     // Use the collector to store the entry
     await this.collector.collect('graphql', payload, requestId);
 
@@ -101,6 +105,15 @@ export abstract class BaseGraphQLAdapter {
     if (this.onCollect) {
       this.onCollect(payload, requestId);
     }
+  }
+
+  /** `ip` and `userAgent`, masked where this watcher's `sensitiveHeaders` hides their header. */
+  private maskHeaderCopies(payload: GraphQLPayload): GraphQLPayload {
+    this.headerCopyMasker ??= createHeaderCopyMasker(
+      this.config.sensitiveHeaders,
+      this.config.maskReplacement,
+    );
+    return this.headerCopyMasker(payload);
   }
 
   /**
@@ -176,7 +189,11 @@ export abstract class BaseGraphQLAdapter {
   /**
    * Collect a GraphQL entry immediately (bypasses buffering)
    */
-  protected async collectEntryImmediate(payload: GraphQLPayload, requestId: string): Promise<void> {
+  protected async collectEntryImmediate(
+    recorded: GraphQLPayload,
+    requestId: string,
+  ): Promise<void> {
+    const payload = this.maskHeaderCopies(recorded);
     // Use immediate collection for important entries
     await this.collector.collectImmediate('graphql', payload, requestId);
 

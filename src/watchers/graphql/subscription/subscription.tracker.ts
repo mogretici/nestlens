@@ -16,6 +16,7 @@ import { ConnectionStore, createConnectionStore } from './connection.store';
 import { InternalLogger } from '../../../core/internal-logger';
 import { capturePayload } from '../../capture-payload';
 import { notCaptured } from '../../not-captured';
+import { createHeaderCopyMasker } from '../utils/header-copies';
 
 /**
  * Subscription metrics for verification
@@ -73,6 +74,10 @@ export class SubscriptionTracker {
   private config: ResolvedSubscriptionConfig;
   private graphqlConfig: ResolvedGraphQLConfig;
   private collector: CollectorService;
+  /** What the connection keeps of a header this watcher's `sensitiveHeaders` hides. */
+  private readonly maskHeaderCopies: <P extends Pick<GraphQLPayload, 'ip' | 'userAgent'>>(
+    payload: P,
+  ) => P;
 
   /** Metrics for verification and debugging */
   private metrics: SubscriptionMetrics = {
@@ -99,6 +104,7 @@ export class SubscriptionTracker {
     this.graphqlConfig = config;
     this.config = config.subscriptions;
     this.connectionStore = createConnectionStore();
+    this.maskHeaderCopies = createHeaderCopyMasker(config.sensitiveHeaders, config.maskReplacement);
 
     if (this.config.debug) {
       this.logger.log(`Subscription tracking initialized (mode: ${this.config.transportMode})`);
@@ -133,8 +139,8 @@ export class SubscriptionTracker {
    */
   handleConnection(
     connectionId: string,
-    ip?: string,
-    userAgent?: string,
+    readIp?: string,
+    readUserAgent?: string,
     protocol?: 'graphql-ws' | 'subscriptions-transport-ws' | 'mercurius',
     transportMode?: 'gateway' | 'adapter',
   ): void {
@@ -143,6 +149,9 @@ export class SubscriptionTracker {
     }
 
     this.metrics.totalConnections++;
+
+    // Masked once, as the connection keeps them for every entry it records.
+    const { ip, userAgent } = this.maskHeaderCopies({ ip: readIp, userAgent: readUserAgent });
 
     // Track by protocol
     const proto = protocol ?? 'unknown';

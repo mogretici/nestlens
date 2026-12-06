@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { isSanitized } from './sanitized-payload';
 import { assignKey } from './safe-assign';
 import { MaskingTerms, resolveMaskingTerms } from './masking-terms';
-import { PayloadShape } from './entry-payload-shapes';
+import { PayloadShape, headerOriginOf } from './entry-payload-shapes';
 import { structureOf } from './payload-structure';
 import { createTermMatcher } from './term-matcher';
 import { maskReplacementOf } from './mask-replacement';
@@ -356,8 +356,11 @@ export class DataMaskerService {
   private readonly matchesParam: (fieldName: string) => boolean;
   private readonly matchesUserField: (fieldName: string) => boolean;
   private readonly namesParam: (fieldName: string) => boolean;
-  /** Whether a request's `host` header is masked: so is the hostname kept beside it. */
-  private readonly masksHostHeader: boolean;
+  /**
+   * Whether a header is masked, by name: so is a value read from it and kept
+   * beside it. Filled as the shapes' few header copies are first met.
+   */
+  private readonly masksHeaderByName = new Map<string, boolean>();
   private readonly namesUserField: (fieldName: string) => boolean;
   private readonly maskReplacement: string;
   private readonly urlPathPatterns: readonly RegExp[];
@@ -377,7 +380,6 @@ export class DataMaskerService {
     this.matchesParam = createTermMatcher(params);
     this.matchesUserField = createTermMatcher(userFields);
     this.namesParam = createExactTermMatcher(params);
-    this.masksHostHeader = this.matchesHeader('host') || this.matchesParam('host');
     this.namesUserField = createExactTermMatcher(userFields);
     this.maskReplacement = maskReplacementOf(config?.maskReplacement);
     this.urlPathPatterns = [...SENSITIVE_URL_PATHS, ...(config?.sensitiveUrlPaths ?? [])].map(
@@ -793,17 +795,18 @@ export class DataMaskerService {
       // NestLens's own only when the shape says so; any other rule, or a
       // value that is not one, is data.
       const nested = typeof rule === 'object' && rule !== null ? rule : undefined;
-      const nestlens = rule === 'owned' || rule === 'host' || nested !== undefined;
+      // A value read from a header is masked wherever that header is, on top
+      // of its own rule.
+      const origin = headerOriginOf(rule);
+      const nestlens = rule === 'owned' || origin?.rule === 'owned' || nested !== undefined;
       const ofUser = userData || rule === 'user';
       const contains =
         this.matchesParam(key) ||
         (ofUser && this.matchesUserField(key)) ||
         (headerNames && this.matchesHeader(key));
-      const masks = nestlens
-        ? this.namesParam(key) ||
-          (ofUser && this.namesUserField(key)) ||
-          (rule === 'host' && this.masksHostHeader)
-        : contains;
+      const masks =
+        (nestlens ? this.namesParam(key) || (ofUser && this.namesUserField(key)) : contains) ||
+        (origin !== undefined && this.masksHeader(origin.header));
       // A structure whose name a term only contains keeps NestLens's fields
       // and hides everything else beneath it.
       const hides = hidden || (nested !== undefined && contains);
@@ -829,6 +832,16 @@ export class DataMaskerService {
       }
     }
 
+    return masked;
+  }
+
+  /** Whether a header of this name is masked, as the collector masks one in an entry. */
+  private masksHeader(name: string): boolean {
+    let masked = this.masksHeaderByName.get(name);
+    if (masked === undefined) {
+      masked = this.matchesHeader(name) || this.matchesParam(name);
+      this.masksHeaderByName.set(name, masked);
+    }
     return masked;
   }
 
