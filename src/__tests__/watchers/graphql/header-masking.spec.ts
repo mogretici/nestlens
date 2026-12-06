@@ -4,6 +4,7 @@ import { resolveGraphQLConfig, ResolvedGraphQLConfig } from '../../../watchers/g
 import { CollectorService } from '../../../core';
 import { DataMaskerService } from '../../../core/data-masker.service';
 import { ENTRY_PAYLOAD_SHAPES } from '../../../core/entry-payload-shapes';
+import { GraphQLPayload } from '../../../types';
 
 /** What storage receives for an operation's headers: the collector masks them. */
 const stored = (headers: Record<string, string> | undefined): Record<string, string> =>
@@ -31,13 +32,56 @@ class TestAdapter extends BaseGraphQLAdapter {
   publicCapture(request: unknown): Record<string, string> | undefined {
     return this.captureRequestHeaders(request);
   }
+  publicCollect(payload: GraphQLPayload, immediate = false): Promise<void> {
+    return immediate ? this.collectEntryImmediate(payload, 'r1') : this.collectEntry(payload, 'r1');
+  }
 }
 
-function makeAdapter(config: ResolvedGraphQLConfig): TestAdapter {
+function makeAdapter(
+  config: ResolvedGraphQLConfig,
+  collector = {} as CollectorService,
+): TestAdapter {
   const adapter = new TestAdapter();
-  adapter.initialize(config, {} as CollectorService);
+  adapter.initialize(config, collector);
   return adapter;
 }
+
+const ADDRESS = '203.0.113.7';
+const CLIENT = 'test-client/1.0';
+
+/** What an adapter hands the collector for an operation from ADDRESS and CLIENT. */
+const handedOver = async (
+  config: ResolvedGraphQLConfig,
+  immediate: boolean,
+): Promise<GraphQLPayload> => {
+  const handed: GraphQLPayload[] = [];
+  const record = async (_type: string, payload: GraphQLPayload): Promise<null> => {
+    handed.push(payload);
+    return null;
+  };
+  const adapter = makeAdapter(config, {
+    collect: record,
+    collectImmediate: record,
+  } as unknown as CollectorService);
+
+  await adapter.publicCollect(
+    {
+      operationType: 'query',
+      query: '{ orders { id } }',
+      queryHash: 'h',
+      duration: 1,
+      statusCode: 200,
+      hasErrors: false,
+      ip: ADDRESS,
+      userAgent: CLIENT,
+    },
+    immediate,
+  );
+
+  const [payload] = handed;
+  if (!payload) throw new Error('nothing collected');
+  return payload;
+};
 
 describe('GraphQL header masking', () => {
   describe('resolveGraphQLConfig sensitiveHeaders', () => {
@@ -86,6 +130,46 @@ describe('GraphQL header masking', () => {
       const adapter = makeAdapter(resolveGraphQLConfig(true));
       const masked = adapter.publicMask({ 'accept-language': ['en', 'tr'] });
       expect(masked['accept-language']).toBe('en, tr');
+    });
+  });
+
+  describe("the values read from a header the watcher's sensitiveHeaders hides", () => {
+    it.each([false, true])(
+      'masks userAgent under user-agent and ip under x-forwarded-for (immediate: %s)',
+      async (immediate) => {
+        const payload = await handedOver(
+          resolveGraphQLConfig({ sensitiveHeaders: ['User-Agent', 'x-forwarded-for'] }),
+          immediate,
+        );
+
+        expect(payload.userAgent).toBe('***REDACTED***');
+        expect(payload.ip).toBe('***REDACTED***');
+      },
+    );
+
+    it('masks each only under its own header', async () => {
+      const agent = await handedOver(
+        resolveGraphQLConfig({ sensitiveHeaders: ['user-agent'] }),
+        false,
+      );
+      const address = await handedOver(
+        resolveGraphQLConfig({ sensitiveHeaders: ['forwarded'] }),
+        false,
+      );
+
+      expect([agent.userAgent, agent.ip]).toEqual(['***REDACTED***', ADDRESS]);
+      expect([address.userAgent, address.ip]).toEqual([CLIENT, '***REDACTED***']);
+    });
+
+    it('leaves both by default and under a header neither is read from', async () => {
+      const plain = await handedOver(resolveGraphQLConfig(true), false);
+      const other = await handedOver(
+        resolveGraphQLConfig({ sensitiveHeaders: ['x-real-ip'] }),
+        false,
+      );
+
+      expect([plain.userAgent, plain.ip]).toEqual([CLIENT, ADDRESS]);
+      expect([other.userAgent, other.ip]).toEqual([CLIENT, ADDRESS]);
     });
   });
 

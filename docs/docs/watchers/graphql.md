@@ -84,8 +84,8 @@ NestLensModule.forRoot({
 | `captureVariables` | boolean | `true` | Capture operation variables |
 | `maxVariablesSize` | number | `65536` | Maximum size of the recorded variables (bytes) |
 | `sensitiveVariables` | string[] \| `{ replace: string[] }` | `['password', 'token', ...]` | Variable names to mask, added to the defaults and to `security.dataMasking.sensitiveParams` |
-| `captureHeaders` | boolean | `true` | Record the operation's request headers, masked as every entry's headers are |
-| `sensitiveHeaders` | string[] | `[]` | Header names to mask on GraphQL operations, added to `security.dataMasking.sensitiveHeaders` and its defaults |
+| `captureHeaders` | boolean | `true` | Record the operation's request headers, masked as every entry's headers are. `ip` and `userAgent` are recorded either way: see [Client address and user agent](#client-address-and-user-agent) |
+| `sensitiveHeaders` | string[] | `[]` | Header names to mask on GraphQL operations, added to `security.dataMasking.sensitiveHeaders` and its defaults. `user-agent` masks `userAgent` too, `x-forwarded-for` masks `ip` |
 | `ignoreIntrospection` | boolean | `true` | Ignore introspection queries |
 | `ignoreOperations` | string[] | `[]` | Operation names to ignore |
 | `recordExceptions` | boolean | `true` | Also record what a resolver threw as an `exception` entry |
@@ -196,8 +196,8 @@ interface GraphQLEntry {
     potentialN1?: PotentialN1Warning[];
 
     // Client context
-    ip?: string;
-    userAgent?: string;
+    ip?: string;                      // Recorded whatever captureHeaders says
+    userAgent?: string;               // The User-Agent header, likewise
     user?: RequestUser;
 
     // Batching
@@ -442,6 +442,24 @@ In the NestLens dashboard, GraphQL entries appear in the GraphQL tab showing:
 Every filter and what it matches: [Filtering](../dashboard/filtering.md#graphql-filters).
 
 ## Sensitive Data Handling
+
+### Client address and user agent
+
+Every operation and subscription entry records the client's address as `ip`
+and its `User-Agent` header as `userAgent`, whether or not `captureHeaders` is
+on. The address is read as the request watcher reads it: the first entry of
+`X-Forwarded-For` when `trustProxy` is set (on Mercurius, Fastify's own
+`trustProxy`, which reads the same header), the socket's address otherwise.
+
+Each is masked wherever the header it is read from is: a `user-agent` term
+masks `userAgent`, an `x-forwarded-for` term masks `ip`, in
+`security.dataMasking.sensitiveHeaders` or in this watcher's own
+`sensitiveHeaders`. That is the precise way to hide them. A body and query
+term covering `userAgent` or `ip` hides them too, along with every other field
+it covers — `['ip']` also masks `zip`, `ipAddress`, `ship` and `membership`;
+see [Client address and user agent](./request.md#client-address-and-user-agent).
+
+### Variables
 
 The GraphQL Watcher automatically masks these sensitive variables by default:
 

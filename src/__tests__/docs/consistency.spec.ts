@@ -13,7 +13,11 @@ import { join } from 'path';
 import { DEFAULT_CONFIG } from '../../nestlens.config';
 import { GRAPHQL_DEFAULTS } from '../../watchers/graphql/types';
 import { DataMaskerService, resolveSensitiveParams } from '../../core/data-masker.service';
-import { ENTRY_PAYLOAD_SHAPES, PayloadShape } from '../../core/entry-payload-shapes';
+import {
+  ENTRY_PAYLOAD_SHAPES,
+  PayloadShape,
+  headerOriginOf,
+} from '../../core/entry-payload-shapes';
 import { compatibility } from '../support/ci-matrix';
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
@@ -407,7 +411,10 @@ describe('Documentation consistency with code', () => {
       // still reaches by its own name.
       const contentKeys = (shape: PayloadShape): string[] =>
         Object.entries(shape).flatMap(([key, rule]) =>
-          rule === 'content' || rule === 'user' || rule === 'headers'
+          rule === 'content' ||
+          rule === 'user' ||
+          rule === 'headers' ||
+          headerOriginOf(rule)?.rule === 'content'
             ? [key]
             : typeof rule === 'object'
               ? contentKeys(rule)
@@ -424,6 +431,30 @@ describe('Documentation consistency with code', () => {
       for (const key of keys) {
         expect(section, key).toContain(`\`${key}\``);
       }
+    });
+
+    it('lists every field read from a header, with that header', () => {
+      // A reader hiding a header has to know which recorded fields go with
+      // it: `userAgent` was stored in the clear beside a masked User-Agent.
+      const copies = new Set(
+        Object.values(ENTRY_PAYLOAD_SHAPES).flatMap((shape: PayloadShape) =>
+          Object.entries(shape).flatMap(([key, rule]) => {
+            const origin = headerOriginOf(rule);
+            return origin ? [`${key} ${origin.header}`] : [];
+          }),
+        ),
+      );
+      const text = masking();
+      const section = text.slice(
+        text.indexOf('### What a Term Is Compared With'),
+        text.indexOf('### Default Masked Body/Query Parameters'),
+      );
+      const rows = [...section.matchAll(/^\| `(\w+)` \| [^|]+ \| `([\w-]+)` \|$/gm)].map(
+        ([, key, header]) => `${key} ${header}`,
+      );
+
+      expect(copies.size).toBeGreaterThan(0);
+      expect(rows.sort()).toEqual([...copies].sort());
     });
   });
 

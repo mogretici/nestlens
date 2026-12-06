@@ -498,6 +498,26 @@ other field, its own name included:
 So a term such as `data` still masks a job's data whole, and
 `headers.authorization` and `body.password` are masked as before.
 
+Three values are read from a request header and recorded in a field of their
+own, whatever `captureHeaders` says, and each is masked wherever that header
+is — by a `sensitiveHeaders` term (on GraphQL entries, the watcher's own
+`sensitiveHeaders` too) or a body and query term covering the header's name —
+as well as by its own rule:
+
+| Field | Entries | Header |
+| --- | --- | --- |
+| `hostname` | Request | `host` |
+| `userAgent` | Request, GraphQL | `user-agent` |
+| `ip` | Request, GraphQL | `x-forwarded-for` |
+
+`ip` follows `x-forwarded-for` whether or not a request's address came from it
+(the header is read only behind a trusted proxy): any term covering that name,
+`forwarded` or `for` included, masks it, and a term for `x-real-ip` leaves it. A header term is the
+precise way to hide these, as it reaches header names and these fields only;
+see [Client address and user agent](../watchers/request.md#client-address-and-user-agent).
+A WebSocket's `ip` and a message's `remoteAddress` come from the socket and
+follow no header.
+
 Two rules apply to NestLens's fields all the same: a URL still has its query
 string and its credentials masked (`url`, `path`), and an object found where
 NestLens records a string is masked as data. A top-level key no entry type

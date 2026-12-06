@@ -19,10 +19,11 @@ import { Entry, EntryType, NotCaptured, TraceCorrelation } from '../types';
  *   call, a GraphQL operation or a message carried them. Masked as `content`,
  *   and each header by `sensitiveHeaders` as well — the one place those terms
  *   apply, so a header is masked the same way in every entry that records it.
- * - `host`: a request's Host as its header named it, which NestLens keeps
- *   apart from the headers. Owned, and masked as well wherever the `host`
- *   header would be — by a header or body term that covers that name — so a
- *   term meant to hide it reaches the copy too.
+ * - a {@link HeaderCopy}: a value NestLens read from a request header and
+ *   keeps in a field of its own, recorded whatever `captureHeaders` says —
+ *   `owned` or `content` as above, and masked as well wherever that header
+ *   would be, by a header or body term that covers its name. So a term meant
+ *   to hide the header reaches the copy too.
  * - a shape: an object NestLens structures itself — an exception's `request`,
  *   a GraphQL error — whose keys are classified the same way. For an array it
  *   describes each item. Its exact name masks it whole; a term its name only
@@ -33,7 +34,32 @@ import { Entry, EntryType, NotCaptured, TraceCorrelation } from '../types';
  * query string masked, and an object found where a string was expected is
  * masked as data.
  */
-export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | 'host' | PayloadShape;
+export type FieldRule = 'owned' | 'content' | 'user' | 'headers' | HeaderCopy | PayloadShape;
+
+/**
+ * A field read from a request header, written `<rule> from <header> header`:
+ * the rule the field follows on its own, and the header, in lower case, whose
+ * masking it follows as well.
+ *
+ * A string rather than an object, so it cannot be read as a nested shape.
+ */
+export type HeaderCopy = `${'owned' | 'content'} from ${string} header`;
+
+/** What a {@link HeaderCopy} says: the rule the field follows, and its header. */
+export interface HeaderOrigin {
+  readonly rule: 'owned' | 'content';
+  readonly header: string;
+}
+
+const HEADER_COPY = /^(owned|content) from (\S+) header$/;
+
+/** The header a field was read from, when its rule is a {@link HeaderCopy}. */
+export const headerOriginOf = (rule: FieldRule | undefined): HeaderOrigin | undefined => {
+  if (typeof rule !== 'string') return undefined;
+
+  const match = HEADER_COPY.exec(rule);
+  return match ? { rule: match[1] as HeaderOrigin['rule'], header: match[2] } : undefined;
+};
 
 /** A payload's keys, each with what it holds. A key not listed is data. */
 export interface PayloadShape {
@@ -47,7 +73,7 @@ type RuleFor<V> =
   | 'content'
   | 'user'
   | 'headers'
-  | 'host'
+  | HeaderCopy
   | (NonNullable<Element<V>> extends object ? ShapeOf<NonNullable<Element<V>>> : never);
 
 /**
@@ -91,6 +117,29 @@ const TRACE_FIELDS = {
  */
 const NOT_CAPTURED = { field: 'owned', option: 'owned' } as const satisfies ShapeOf<NotCaptured>;
 
+/**
+ * The host a request was sent to, from its Host header: the hostname filter
+ * and replay read it.
+ */
+const HOST = 'owned from host header';
+
+/**
+ * The caller's address, as `resolveClientIp` answers: the first entry of
+ * `X-Forwarded-For` when a proxy is trusted — under `trustProxy`, or Express's
+ * and Fastify's own setting, which read the same header — and the socket's
+ * address otherwise. Personal data a reader may have named to hide.
+ *
+ * Tied to that header whether or not this request's address came from it: the
+ * masker sees a configuration, not where one value came from, and a reader
+ * who hides the header means the address it carries. Any term covering the
+ * name `x-forwarded-for` masks it — `forwarded` and `for` do. No other header
+ * is ever read for it, so a term for `x-real-ip` leaves it.
+ */
+const CLIENT_IP = 'content from x-forwarded-for header';
+
+/** The caller's client, as its User-Agent header named it. */
+const USER_AGENT = 'content from user-agent header';
+
 export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadOf<T>> } = {
   request: {
     ...TRACE_FIELDS,
@@ -100,13 +149,10 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     query: 'content',
     params: 'content',
     headers: 'headers',
-    // The host the request was sent to, which the hostname filter reads.
-    hostname: 'host',
+    hostname: HOST,
     body: 'content',
-    // The caller's address and client, as it reported them: personal data a
-    // reader may have named to hide.
-    ip: 'content',
-    userAgent: 'content',
+    ip: CLIENT_IP,
+    userAgent: USER_AGENT,
     statusCode: 'owned',
     responseBody: 'content',
     responseHeaders: 'headers',
@@ -351,8 +397,8 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     fieldCount: 'owned',
     depthReached: 'owned',
     potentialN1: { field: 'owned', parentType: 'owned', count: 'owned', suggestion: 'owned' },
-    ip: 'content',
-    userAgent: 'content',
+    ip: CLIENT_IP,
+    userAgent: USER_AGENT,
     headers: 'headers',
     user: 'user',
     tags: 'owned',
@@ -416,6 +462,7 @@ export const ENTRY_PAYLOAD_SHAPES: { readonly [T in EntryType]: ShapeOf<PayloadO
     adapter: 'owned',
     namespace: 'owned',
     clientId: 'owned',
+    // Socket.IO's handshake address: the socket's, never a header's.
     ip: 'content',
     data: 'content',
     response: 'content',
