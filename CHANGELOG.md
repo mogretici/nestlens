@@ -1,3 +1,15 @@
+## [0.21.4](https://github.com/mogretici/nestlens/compare/v0.21.3...v0.21.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **masking:** hide userAgent and ip wherever their header is hidden ([20d5f3e](https://github.com/mogretici/nestlens/commit/20d5f3e02157c71ea439899e8a475b59101f29ac))
+
+
+### Performance Improvements
+
+* **graphql:** skip the header-copy pass when the watcher hides no header ([06800f9](https://github.com/mogretici/nestlens/commit/06800f974183b737c221b1269dac98a832236712))
+
 ## [0.21.3](https://github.com/mogretici/nestlens/compare/v0.21.2...v0.21.3) (2026-12-01)
 
 
