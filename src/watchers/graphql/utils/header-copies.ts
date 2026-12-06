@@ -23,12 +23,16 @@ export const createHeaderCopyMasker = (
     return origin && hides(origin.header) ? [key as keyof HeaderCopies] : [];
   });
 
-  return <P extends HeaderCopies>(payload: P): P => {
-    const present = keys.filter((key) => payload[key] !== undefined);
-    if (present.length === 0) return payload;
+  // The default: no header of this watcher's own, so nothing to copy.
+  if (keys.length === 0) return <P extends HeaderCopies>(payload: P): P => payload;
 
-    const masked = { ...payload };
-    for (const key of present) masked[key] = replacement as P[typeof key];
-    return masked;
+  return <P extends HeaderCopies>(payload: P): P => {
+    let masked: P | undefined;
+    for (const key of keys) {
+      if (payload[key] === undefined) continue;
+      masked ??= { ...payload };
+      masked[key] = replacement as P[typeof key];
+    }
+    return masked ?? payload;
   };
 };
