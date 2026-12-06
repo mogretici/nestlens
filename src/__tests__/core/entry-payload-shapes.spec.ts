@@ -15,7 +15,12 @@
 import { describe, it, expect } from 'vitest';
 import * as path from 'node:path';
 import * as ts from 'typescript';
-import { ENTRY_PAYLOAD_SHAPES, FieldRule, PayloadShape } from '../../core/entry-payload-shapes';
+import {
+  ENTRY_PAYLOAD_SHAPES,
+  FieldRule,
+  PayloadShape,
+  headerOriginOf,
+} from '../../core/entry-payload-shapes';
 import { ENTRY_TYPES } from '../../types';
 
 const ENTRY_TYPES_FILE = path.join(__dirname, '..', '..', 'types', 'entry.types.ts');
@@ -104,5 +109,28 @@ describe('ENTRY_PAYLOAD_SHAPES', () => {
     // A shape that read no properties would agree with an empty one.
     expect(checker.getPropertiesOfType(payload).length).toBeGreaterThan(0);
     expect(disagreements(payload, ENTRY_PAYLOAD_SHAPES[type], type)).toEqual([]);
+  });
+
+  it('writes every header rule so the masker can read its header', () => {
+    // `HeaderCopy` is a template type, and `${string}` takes a space: a rule
+    // written `content from user agent header` compiles, is not read as a
+    // header copy, and leaves the field masked by its name alone.
+    const BASE = new Set(['owned', 'content', 'user', 'headers']);
+    const unreadable = (shape: PayloadShape, at: string): string[] =>
+      Object.entries(shape).flatMap(([key, rule]) =>
+        typeof rule === 'object'
+          ? unreadable(rule, `${at}.${key}`)
+          : BASE.has(rule) || headerOriginOf(rule)
+            ? []
+            : [`${at}.${key}: ${rule}`],
+      );
+    const copies = Object.values(ENTRY_PAYLOAD_SHAPES).flatMap((shape: PayloadShape) =>
+      Object.values(shape).filter((rule) => headerOriginOf(rule) !== undefined),
+    );
+
+    expect(copies.length).toBeGreaterThan(0);
+    expect(
+      Object.entries(ENTRY_PAYLOAD_SHAPES).flatMap(([type, shape]) => unreadable(shape, type)),
+    ).toEqual([]);
   });
 });

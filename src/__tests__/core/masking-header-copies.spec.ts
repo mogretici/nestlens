@@ -85,7 +85,7 @@ describe.each(['request', 'graphql'] as const)("a %s's user agent", (type) => {
 });
 
 describe.each(['request', 'graphql'] as const)("a %s's client address", (type) => {
-  it.each([['x-forwarded-for'], ['X-Forwarded-For'], ['forwarded']])(
+  it.each([['x-forwarded-for'], ['X-Forwarded-For'], ['forwarded'], ['for']])(
     'is masked with X-Forwarded-For when sensitiveHeaders names %s',
     (term) => {
       const stored = masked(type, { sensitiveHeaders: [term] });
