@@ -58,3 +58,18 @@ describe('workflow concurrency', () => {
     },
   );
 });
+
+/**
+ * GitHub blocks `pull_request_target` on public repositories unless an Actions
+ * policy allows it, enforced from 2 December 2026. A workflow on it starts and
+ * fails before its first job, and the run page is the only place that says
+ * why: the Dependabot auto-merge workflow failed that way twice, silently,
+ * leaving security updates unmerged with every check green.
+ */
+describe('workflow triggers', () => {
+  it.each(workflows().map(({ file }) => file))('%s does not run on pull_request_target', (file) => {
+    const workflow = workflows().find((candidate) => candidate.file === file) as Workflow;
+
+    expect(workflow.source).not.toMatch(/^(on:\s*|\s+)pull_request_target\b/m);
+  });
+});
